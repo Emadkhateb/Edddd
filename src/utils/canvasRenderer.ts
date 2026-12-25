@@ -271,20 +271,54 @@ function drawCaptions(
     const x = w / 2;
 
     if (cap.style === 'bold-pop') {
-      ctx.font = `700 ${Math.round(baseFontSize * 1.15)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
-      const metrics = ctx.measureText(cap.text);
-      const padX = baseFontSize * 0.65;
-      const padY = baseFontSize * 0.34;
-      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
-      const boxH = baseFontSize * 1.6 + padY * 0.4;
-      ctx.fillStyle = 'rgba(13, 17, 23, 0.86)';
+      // EditFast-style synchronized word-by-word animated captions
+      const fontSize = Math.round(baseFontSize * 1.12);
+      ctx.font = `800 ${fontSize}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+      const isRtl = /[\u0600-\u06FF]/.test(cap.text);
+      const words = cap.text.trim().split(/\s+/).filter(Boolean);
+      const totalDur = Math.max(0.2, cap.end - cap.start);
+      const progress = Math.max(0, Math.min(0.999, (timelineTime - cap.start) / totalDur));
+      const activeIdx = Math.floor(progress * Math.max(1, words.length));
+
+      const spaceW = ctx.measureText(' ').width * 1.35;
+      const widths = words.map((word) => ctx.measureText(word).width);
+      const totalTextW = widths.reduce((sum, mw) => sum + mw, 0) + spaceW * Math.max(0, words.length - 1);
+      const padX = fontSize * 0.6;
+      const padY = fontSize * 0.36;
+      const boxW = Math.min(w * 0.92, totalTextW + padX * 2);
+      const boxH = fontSize * 1.65 + padY * 0.35;
+
+      ctx.fillStyle = 'rgba(13, 17, 23, 0.84)';
       roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 10);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(229, 152, 56, 0.65)';
+      ctx.strokeStyle = 'rgba(232, 130, 36, 0.6)';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = cap.color || '#F5D08A';
-      ctx.fillText(cap.text, x, y + 1, w * 0.86);
+
+      const scaleX = totalTextW > w * 0.84 ? (w * 0.84) / totalTextW : 1;
+      ctx.save();
+      ctx.translate(x, y + 1);
+      ctx.scale(scaleX, scaleX);
+      ctx.direction = isRtl ? 'rtl' : 'ltr';
+      ctx.textAlign = 'center';
+
+      let cursor = isRtl ? totalTextW / 2 : -totalTextW / 2;
+      for (let i = 0; i < words.length; i++) {
+        const mw = widths[i];
+        const wordCenter = isRtl ? cursor - mw / 2 : cursor + mw / 2;
+        if (i === activeIdx) {
+          ctx.fillStyle = '#E88224';
+          roundRect(ctx, wordCenter - mw / 2 - 7, -fontSize * 0.68, mw + 14, fontSize * 1.36, 6);
+          ctx.fill();
+          ctx.fillStyle = '#111419';
+          ctx.fillText(words[i], wordCenter, 0);
+        } else {
+          ctx.fillStyle = i < activeIdx ? '#FFFFFF' : 'rgba(226, 232, 240, 0.72)';
+          ctx.fillText(words[i], wordCenter, 0);
+        }
+        cursor = isRtl ? cursor - mw - spaceW : cursor + mw + spaceW;
+      }
+      ctx.restore();
     } else if (cap.style === 'lower-third') {
       ctx.font = `600 ${Math.round(baseFontSize * 0.95)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
       const metrics = ctx.measureText(cap.text);

@@ -9,12 +9,14 @@ import {
   Lock,
   Magnet,
   Mic,
+  Plus,
   Scissors,
   Trash2,
   Type,
   Unlock,
   Volume2,
   VolumeX,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -50,7 +52,10 @@ interface TimelineProps {
   onRemoveMarker: (id: string) => void;
   onDetectBeats: () => void;
   onDetectSilence: () => void;
+  onSmartCutSilence: () => void;
   onToggleAudioMute: () => void;
+  onImportAudioFile: (file: File) => void;
+  onClearAudio: () => void;
   onResizeClip: (id: string, newStart: number, newDuration: number) => void;
 }
 
@@ -91,14 +96,19 @@ export function Timeline({
   onRemoveMarker,
   onDetectBeats,
   onDetectSilence,
+  onSmartCutSilence,
   onToggleAudioMute,
+  onImportAudioFile,
+  onClearAudio,
   onResizeClip,
 }: TimelineProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement>(null);
+  const audioFileInputRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+  const hasAudio = Boolean(audio.src || audio.isAmbientSynth);
 
   // Auto-follow playhead smoothly while playing
   useEffect(() => {
@@ -289,8 +299,18 @@ export function Timeline({
 
           <button
             type="button"
+            onClick={onSmartCutSilence}
+            title={isAr ? 'قص الصمت والفراغات تلقائياً بضغطة واحدة' : 'Smart Cut Silence & Gaps'}
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-sm bg-[#E88224]/20 hover:bg-[#E88224] text-[#F6AD67] hover:text-[#111419] border border-[#E88224]/50 whitespace-nowrap transition-colors"
+          >
+            <Zap className="w-3 h-3" />
+            <span>{isAr ? 'قص الصمت' : 'Smart Cut'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onDetectSilence}
-            className="px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#B3BCC9] hover:text-[#E2E8F0] whitespace-nowrap hidden sm:inline"
+            className="px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#B3BCC9] hover:text-[#E2E8F0] whitespace-nowrap hidden md:inline"
           >
             {copy.detectSilence}
           </button>
@@ -394,6 +414,19 @@ export function Timeline({
 
           {/* Track 3: Audio Waveform Lane */}
           <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+            <input
+              ref={audioFileInputRef}
+              type="file"
+              accept="audio/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  onImportAudioFile(file);
+                  e.target.value = '';
+                }
+              }}
+            />
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -407,14 +440,38 @@ export function Timeline({
                 {isAr ? 'الصوت (3)' : 'Audio (3)'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onToggleAudioMute}
-              title={audio.muted ? copy.unmute : copy.mute}
-              className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
-            >
-              {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => audioFileInputRef.current?.click()}
+                title={isAr ? 'إضافة ملف صوتي أو استخراج الصوت من فيديو' : 'Add audio or extract from video'}
+                aria-label={isAr ? 'إضافة صوت' : 'Add audio'}
+                className="p-0.5 text-[#E88224] hover:text-[#F6AD67]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              {hasAudio && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onClearAudio}
+                    title={isAr ? 'تفريغ مسار الصوت' : 'Clear audio track'}
+                    aria-label={isAr ? 'حذف الصوت' : 'Clear audio'}
+                    className="p-0.5 text-[#8B949E] hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleAudioMute}
+                    title={audio.muted ? copy.unmute : copy.mute}
+                    className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
+                  >
+                    {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Live dB Audio Level Meter in Footer Corner matching screenshot */}
@@ -607,46 +664,65 @@ export function Timeline({
               })}
             </div>
 
-            {/* Track 3: Audio Track with Full Waveform Bars */}
+            {/* Track 3: Audio Track — Clickable empty slot accepts audio OR video audio extraction */}
             <div
               onPointerDown={(e) => {
+                if (!hasAudio) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 setScrubbing(true);
                 onSeek(clientXToTime(e.clientX));
               }}
               onPointerMove={(e) => {
-                if (scrubbing) onSeek(clientXToTime(e.clientX));
+                if (scrubbing && hasAudio) onSeek(clientXToTime(e.clientX));
               }}
               onPointerUp={() => setScrubbing(false)}
-              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer touch-none"
+              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]"
             >
-              <div
-                className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center pointer-events-none ${
-                  audio.muted
-                    ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
-                    : 'bg-[#2D4F6E] border-[#4A7AA8]'
-                }`}
-                style={{
-                  left: audio.start * pxPerSec,
-                  width: Math.max(120, Math.min(duration, audio.duration) * pxPerSec),
-                }}
-              >
-                <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
-                  {audio.peaks.map((p, idx) => (
-                    <span
-                      key={idx}
-                      className="flex-1 bg-[#14202B]/80"
-                      style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
-                    />
-                  ))}
-                </div>
-                <span
-                  dir="auto"
-                  className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+              {!hasAudio ? (
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  dir={isAr ? 'rtl' : 'ltr'}
+                  className="sticky left-2 right-2 my-1 h-[calc(100%-8px)] w-[min(420px,calc(100%-16px))] px-3 rounded-sm border border-dashed border-[#4A7AA8]/70 bg-[#223042]/40 hover:bg-[#2A3D55]/70 hover:border-[#E88224] text-[#C5CDD9] hover:text-[#E2E8F0] text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  {audio.name}
-                </span>
-              </div>
+                  <Plus className="w-3.5 h-3.5 text-[#E88224] shrink-0" />
+                  <span className="truncate">
+                    {isAr
+                      ? 'اضغط لإضافة صوت أو استخراج الصوت من فيديو'
+                      : 'Click to add audio or extract from a video'}
+                  </span>
+                </button>
+              ) : (
+                <div
+                  onDoubleClick={() => audioFileInputRef.current?.click()}
+                  title={isAr ? 'انقر مرتين لتبديل الصوت أو اختيار فيديو' : 'Double-click to replace audio'}
+                  className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
+                    audio.muted
+                      ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
+                      : 'bg-[#2D4F6E] border-[#4A7AA8]'
+                  }`}
+                  style={{
+                    left: audio.start * pxPerSec,
+                    width: Math.max(96, Math.max(2, audio.duration || duration) * pxPerSec),
+                  }}
+                >
+                  <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                    {audio.peaks.map((p, idx) => (
+                      <span
+                        key={idx}
+                        className="flex-1 bg-[#14202B]/80"
+                        style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
+                      />
+                    ))}
+                  </div>
+                  <span
+                    dir="auto"
+                    className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+                  >
+                    {audio.name}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Bottom Timecode Ruler & Markers */}

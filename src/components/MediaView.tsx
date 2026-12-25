@@ -13,6 +13,7 @@ interface MediaViewProps {
   onRestoreSnapshot: (id: string) => void;
   onDeleteSnapshot: (id: string) => void;
   onNewProject: () => void;
+  onExtractAudioFromAsset?: (asset: MediaAsset) => void;
 }
 
 export function MediaView({
@@ -25,6 +26,7 @@ export function MediaView({
   onRestoreSnapshot,
   onDeleteSnapshot,
   onNewProject,
+  onExtractAudioFromAsset,
 }: MediaViewProps) {
   const copy = UI_COPY[locale];
   const fileRef = useRef<HTMLInputElement>(null);
@@ -132,14 +134,26 @@ export function MediaView({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onAddAssetToTimeline(asset)}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded text-xs font-medium bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[#E59838]" />
-                    <span>{copy.addToTimeline}</span>
-                  </button>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onAddAssetToTimeline(asset)}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-sm text-xs font-medium bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#E88224]" />
+                      <span>{copy.addToTimeline}</span>
+                    </button>
+                    {asset.kind === 'video' && onExtractAudioFromAsset && (
+                      <button
+                        type="button"
+                        onClick={() => onExtractAudioFromAsset(asset)}
+                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-sm text-[11px] font-medium bg-[#223042]/70 hover:bg-[#2D4F6E] text-[#C5CDD9] hover:text-white border border-[#4A7AA8]/45 transition-colors"
+                      >
+                        <Music2 className="w-3 h-3 text-[#60A5FA]" />
+                        <span>{locale === 'ar' ? 'استخراج الصوت فقط' : 'Extract Audio Only'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clapperboard,
   Flag,
   Loader2,
   Mic,
+  MicOff,
   Palette,
   Scissors,
   Sparkles,
+  Subtitles,
   Type,
   Upload,
   Wand2,
@@ -25,12 +27,15 @@ import {
 
 export interface AutoEditFeatures {
   autoPacing: boolean;
+  autoCutSilence: boolean;
   autoTransitions: boolean;
   autoMotion: boolean;
   autoColor: boolean;
   autoCaptions: boolean;
+  wordByWord: boolean;
   autoVoiceover: boolean;
   autoMarkers: boolean;
+  addCtaCard: boolean;
 }
 
 export interface AutoEditPlan {
@@ -94,6 +99,30 @@ const MOODS_EN = [
   'Modern & Punchy',
 ];
 
+const QUICK_COMMANDS_AR = [
+  'قص الصمت واجعله ريلز سريع',
+  'ترجمة كلمة بكلمة مع ألوان سينمائية',
+  'أضف انتقالات ناعمة وتعليق صوتي قصير',
+  'أسلوب وثائقي هادئ مع بطاقة متابعة',
+];
+const QUICK_COMMANDS_EN = [
+  'Cut pauses and make it fast for Reels',
+  'Word-by-word captions with cinema color',
+  'Add smooth transitions & short voiceover',
+  'Calm documentary style with follow card',
+];
+
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+
 export function AiAutoEditModal({
   open,
   project,
@@ -104,30 +133,39 @@ export function AiAutoEditModal({
 }: AiAutoEditModalProps) {
   const isAr = locale === 'ar';
   const moods = isAr ? MOODS_AR : MOODS_EN;
+  const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
   const [prompt, setPrompt] = useState('');
   const [mood, setMood] = useState(moods[0]);
-  const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('medium');
+  const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
   const [voice, setVoice] = useState(AI_VOICES[0].id);
   const [features, setFeatures] = useState<AutoEditFeatures>({
     autoPacing: true,
+    autoCutSilence: true,
     autoTransitions: true,
     autoMotion: true,
     autoColor: true,
     autoCaptions: true,
+    wordByWord: true,
     autoVoiceover: true,
     autoMarkers: true,
+    addCtaCard: true,
   });
 
+  const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stepText, setStepText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
     if (open) {
       setError(null);
       setStepText('');
-      setMood(isAr ? MOODS_AR[0] : MOODS_EN[0]);
+      setMood(isAr ? MOODS_AR[1] : MOODS_EN[1]);
+    } else {
+      recRef.current?.stop();
+      setListening(false);
     }
   }, [open, isAr]);
 
@@ -146,12 +184,65 @@ export function AiAutoEditModal({
     setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleVoiceCommand = () => {
+    if (listening && recRef.current) {
+      recRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      setError(
+        isAr
+          ? 'المتصفح الحالي لا يدعم الأوامر الصوتية — يمكنك الكتابة مباشرة أو اختيار أمر سريع.'
+          : 'Voice commands are not supported in this browser — type or pick a quick command.'
+      );
+      return;
+    }
+    setError(null);
+    const rec = new SR();
+    rec.lang = isAr ? 'ar-SA' : 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (ev) => {
+      const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
+      if (spoken) {
+        setPrompt((prev) => (prev ? `${prev} ${spoken}` : spoken));
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  };
+
   const featureItems: {
     key: keyof AutoEditFeatures;
     label: string;
     desc: string;
     icon: React.ReactNode;
   }[] = [
+    {
+      key: 'autoCutSilence',
+      label: isAr ? 'قص الصمت والفراغات تلقائياً' : 'Auto Cut Silence & Pauses',
+      desc: isAr ? 'حذف الفترات الصامتة وضغط الإيقاع' : 'Strip dead air & tighten gaps',
+      icon: <Zap className="w-4 h-4 text-[#FACC15]" />,
+    },
+    {
+      key: 'wordByWord',
+      label: isAr ? 'ترجمة كلمة بكلمة (ريلز)' : 'Word-by-Word Captions',
+      desc: isAr ? 'إبراز الكلمة المنطوقة بلون متفاعل' : 'Dynamic active-word highlight',
+      icon: <Subtitles className="w-4 h-4 text-[#87B95D]" />,
+    },
     {
       key: 'autoPacing',
       label: isAr ? 'تقطيع وضبط مدد اللقطات' : 'Smart Pacing & Trim',
@@ -161,38 +252,44 @@ export function AiAutoEditModal({
     {
       key: 'autoTransitions',
       label: isAr ? 'انتقالات سينمائية تلقائية' : 'Auto Transitions',
-      desc: isAr ? 'دمج ناعم وحركات بين اللقطات' : 'Smooth cuts and wipes between clips',
+      desc: isAr ? 'دمج ناعم وحركات بين اللقطات' : 'Smooth cuts and wipes',
       icon: <Clapperboard className="w-4 h-4 text-[#60A5FA]" />,
     },
     {
       key: 'autoMotion',
       label: isAr ? 'حركة ديناميكية وتكبير' : 'Dynamic Motion & Zoom',
-      desc: isAr ? 'Ken Burns ومنحنيات سرعة جذابة' : 'Subtle pans, zooms & speed ramps',
-      icon: <Zap className="w-4 h-4 text-[#FACC15]" />,
+      desc: isAr ? 'Ken Burns ومنحنيات سرعة' : 'Pans, zooms & speed ramps',
+      icon: <Sparkles className="w-4 h-4 text-[#F6AD67]" />,
     },
     {
       key: 'autoColor',
       label: isAr ? 'تلوين وتنسيق لوني متكامل' : 'Cohesive Color Grade',
-      desc: isAr ? 'توحيد الإضاءة والمزاج اللوني' : 'Unified exposure, contrast & tone',
+      desc: isAr ? 'توحيد الإضاءة والمزاج اللوني' : 'Unified exposure & tone',
       icon: <Palette className="w-4 h-4 text-[#F472B6]" />,
     },
     {
       key: 'autoCaptions',
-      label: isAr ? 'كتابة وإدراج الترجمات' : 'Auto Captions',
-      desc: isAr ? 'نصوص متزامنة على المسار الأخضر' : 'Synced on-screen captions track',
+      label: isAr ? 'كتابة وإدراج النصوص تلقائياً' : 'Auto Script Captions',
+      desc: isAr ? 'جمل قصيرة متزامنة على المسار' : 'Synced captions lane',
       icon: <Type className="w-4 h-4 text-[#87B95D]" />,
     },
     {
       key: 'autoVoiceover',
       label: isAr ? 'تعليق صوتي ذكي وإضافته' : 'AI Voiceover Track',
-      desc: isAr ? 'توليد صوت حقيقي وإدراجه بالتايملاين' : 'Generate narration WAV onto audio lane',
+      desc: isAr ? 'توليد صوت حقيقي وإدراجه بالتايملاين' : 'Generate WAV narration',
       icon: <Mic className="w-4 h-4 text-[#E88224]" />,
+    },
+    {
+      key: 'addCtaCard',
+      label: isAr ? 'كرت متابعة / اشتراك بالآخر' : 'Add Follow / Subscribe Card',
+      desc: isAr ? 'بطاقة دعوة تفاعل في نهاية الفيديو' : 'Clean closing CTA badge',
+      icon: <Flag className="w-4 h-4 text-[#34D399]" />,
     },
     {
       key: 'autoMarkers',
       label: isAr ? 'علامات الإيقاع والمشاهد' : 'Beat & Highlight Markers',
-      desc: isAr ? 'تثبيت علامات مهمة على المسطرة' : 'Place key timeline rhythm markers',
-      icon: <Flag className="w-4 h-4 text-[#34D399]" />,
+      desc: isAr ? 'تثبيت علامات مهمة على المسطرة' : 'Place key timeline markers',
+      icon: <Flag className="w-4 h-4 text-[#60A5FA]" />,
     },
   ];
 
@@ -204,8 +301,8 @@ export function AiAutoEditModal({
     setError(null);
     setStepText(
       isAr
-        ? '1/3 — جاري تحليل اللقطات وتصميم خطة المونتاج…'
-        : '1/3 — Analyzing clips and crafting montage plan…'
+        ? '1/3 — جاري تحليل اللقطات وبناء خطة المونتاج (EditFast AI)…'
+        : '1/3 — Analyzing clips and building EditFast AI plan…'
     );
 
     try {
@@ -260,8 +357,8 @@ export function AiAutoEditModal({
 
       setStepText(
         isAr
-          ? '3/3 — جاري تطبيق المونتاج والألوان على المخطط الزمني…'
-          : '3/3 — Applying edits onto your timeline…'
+          ? '3/3 — جاري قص الصمت وتطبيق المونتاج والترجمات على الخط الزمني…'
+          : '3/3 — Cutting pauses and applying edits onto timeline…'
       );
       await onApplyAutoEdit(plan, features, voiceoverResult);
       onClose();
@@ -283,7 +380,7 @@ export function AiAutoEditModal({
       <form
         onSubmit={handleRunAutoEdit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[92dvh] overflow-y-auto studio-scroll bg-[#232730] border border-[#E88224]/50 rounded-sm shadow-2xl flex flex-col"
+        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto studio-scroll bg-[#232730] border border-[#E88224]/50 rounded-sm shadow-2xl flex flex-col"
       >
         {/* Header */}
         <div className="px-4 py-3 bg-[#2A2F3A] border-b border-[#111419] flex items-center justify-between gap-2 shrink-0">
@@ -293,12 +390,12 @@ export function AiAutoEditModal({
             </span>
             <div>
               <h2 id="ai-auto-edit-title" className="text-sm font-bold text-[#E2E8F0]">
-                {isAr ? 'المونتاج الذكي التلقائي' : 'AI Auto-Montage'}
+                {isAr ? 'المونتاج الذكي (أسلوب EditFast)' : 'AI Auto-Montage (EditFast Mode)'}
               </h2>
               <p className="text-[11px] text-[#98A3B3]">
                 {isAr
-                  ? 'اختر الميزات المطلوبة وسينفّذ الذكاء الاصطناعي المونتاج كاملاً لوحده'
-                  : 'Select what you want and AI will edit the entire timeline automatically'}
+                  ? 'اكتب أو تحدّث بصوتك واختر الميزات وسينفّذ الذكاء الاصطناعي المونتاج كاملاً'
+                  : 'Type or speak commands, toggle features, and AI edits everything automatically'}
               </p>
             </div>
           </div>
@@ -314,7 +411,7 @@ export function AiAutoEditModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-4 text-xs">
+        <div className="p-4 space-y-3.5 text-xs">
           {project.clips.length === 0 ? (
             <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
               <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />
@@ -340,29 +437,65 @@ export function AiAutoEditModal({
             </div>
           ) : (
             <>
-              {/* Freeform Prompt */}
-              <label className="block space-y-1.5">
-                <span className="text-[#E2E8F0] font-semibold">
-                  {isAr ? 'ماذا تريد أن يصنع الذكاء الاصطناعي؟ (اختياري)' : 'What style or story do you want? (optional)'}
+              {/* Quick 1-Tap Command Chips */}
+              <div className="space-y-1.5">
+                <span className="text-[#C5CDD9] font-semibold block">
+                  {isAr ? 'أوامر سريعة جاهزة:' : 'Quick commands:'}
                 </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickCommands.map((cmd) => (
+                    <button
+                      key={cmd}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setPrompt(cmd)}
+                      className="px-2.5 py-1 rounded-sm bg-[#1B1F26] hover:bg-[#2F3644] text-[#C5CDD9] hover:text-[#E88224] border border-[rgba(180,194,214,0.16)] text-[11px] transition-colors"
+                    >
+                      {cmd}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Plain-language Prompt + Voice Command Microphone */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="ai-auto-prompt" className="text-[#E2E8F0] font-semibold">
+                    {isAr ? 'اكتب أو تحدّث بما تريد:' : 'Type or speak your edit command:'}
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleVoiceCommand}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-sm text-[11px] font-semibold border transition-colors ${
+                      listening
+                        ? 'bg-rose-500/20 border-rose-500 text-rose-200'
+                        : 'bg-[#2D333F] border-[rgba(180,194,214,0.18)] text-[#E2E8F0] hover:text-[#E88224]'
+                    }`}
+                  >
+                    {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3 text-[#E88224]" />}
+                    <span>{listening ? (isAr ? 'جاري الاستماع…' : 'Listening…') : isAr ? 'أمر صوتي' : 'Speak'}</span>
+                  </button>
+                </div>
                 <textarea
+                  id="ai-auto-prompt"
                   rows={2}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   disabled={busy}
                   placeholder={
                     isAr
-                      ? 'مثال: اجعل الفيديو سريع وحماسي لريلز مع ألوان سينمائية دافئة وتعليق صوتي قصير...'
-                      : 'e.g. Fast cinematic travel reel with warm color grade and crisp captions...'
+                      ? 'مثال: اقطع الصمت وأضف ترجمة كلمة بكلمة مع انتقالات سريعة وتعليق صوتي…'
+                      : 'e.g. Cut silence, add word-by-word captions, fast transitions, and voiceover…'
                   }
                   className="w-full p-2.5 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] focus:outline-none focus:border-[#E88224] resize-none"
                 />
-              </label>
+              </div>
 
               {/* Features Checklist Grid */}
               <div className="space-y-1.5">
                 <span className="text-[#E2E8F0] font-semibold block">
-                  {isAr ? 'الميزات التي تريد تنفيذها تلقائياً:' : 'Features to apply automatically:'}
+                  {isAr ? 'ميزات EditFast التي تريد تنفيذها تلقائياً:' : 'Features to apply automatically:'}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {featureItems.map((item) => {
@@ -393,11 +526,11 @@ export function AiAutoEditModal({
                 </div>
               </div>
 
-              {/* Mood & Pacing */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Mood, Pacing & Voice */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="space-y-1">
                   <span className="text-[#C5CDD9] font-semibold block">
-                    {isAr ? 'المزاج والأسلوب اللوني' : 'Mood & Look'}
+                    {isAr ? 'المزاج اللوني' : 'Mood & Look'}
                   </span>
                   <select
                     value={mood}
@@ -421,7 +554,7 @@ export function AiAutoEditModal({
                     {(
                       [
                         { id: 'fast', label: isAr ? 'سريع' : 'Fast' },
-                        { id: 'medium', label: isAr ? 'متوازن' : 'Medium' },
+                        { id: 'medium', label: isAr ? 'وسط' : 'Mid' },
                         { id: 'cinematic', label: isAr ? 'هادئ' : 'Slow' },
                       ] as const
                     ).map((p) => (
@@ -441,19 +574,16 @@ export function AiAutoEditModal({
                     ))}
                   </div>
                 </div>
-              </div>
 
-              {/* Voice selector if voiceover enabled */}
-              {features.autoVoiceover && (
-                <label className="block space-y-1">
-                  <span className="text-[#C5CDD9] font-semibold">
-                    {isAr ? 'صوت المعلّق الذكي' : 'Narrator Voice'}
+                <label className="space-y-1">
+                  <span className="text-[#C5CDD9] font-semibold block">
+                    {isAr ? 'صوت المعلّق' : 'Narrator Voice'}
                   </span>
                   <select
                     value={voice}
-                    disabled={busy}
+                    disabled={busy || !features.autoVoiceover}
                     onChange={(e) => setVoice(e.target.value)}
-                    className="w-full h-8 px-2 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0]"
+                    className="w-full h-8 px-2 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] disabled:opacity-40"
                   >
                     {AI_VOICES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -462,7 +592,7 @@ export function AiAutoEditModal({
                     ))}
                   </select>
                 </label>
-              )}
+              </div>
 
               {/* Live step status */}
               {busy && (
@@ -485,8 +615,8 @@ export function AiAutoEditModal({
         <div className="px-4 py-3 bg-[#1F232B] border-t border-[#111419] flex items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] text-[#98A3B3]">
             {isAr
-              ? `${project.clips.length} لقطة على المخطط — يمكنك التراجع في أي وقت`
-              : `${project.clips.length} clips — fully undoable (Ctrl+Z)`}
+              ? `${project.clips.length} لقطة — قابل للتراجع في أي وقت`
+              : `${project.clips.length} clips — undoable anytime`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -504,7 +634,7 @@ export function AiAutoEditModal({
                 className="h-8 px-4 rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-                <span>{busy ? (isAr ? 'جاري المونتاج…' : 'Editing…') : isAr ? 'ابدأ المونتاج التلقائي' : 'Auto-Edit Now'}</span>
+                <span>{busy ? (isAr ? 'جاري المونتاج…' : 'Editing…') : isAr ? 'ابدأ المونتاج الآن' : 'Auto-Edit Now'}</span>
               </button>
             )}
           </div>

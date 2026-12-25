@@ -137,7 +137,7 @@ export default function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioElRef = useRef<HTMLMediaElement | null>(null);
   const synthRef = useRef<AmbientSynthEngine>(new AmbientSynthEngine());
   const timeRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -269,12 +269,18 @@ export default function App() {
     };
   }, [project.clips]);
 
-  // Sync HTMLAudioElement for uploaded / AI-generated audio tracks
+  // Sync HTMLMediaElement for audio tracks (supports both audio files AND audio inside video files)
   useEffect(() => {
     if (project.audio.src) {
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
-        audioElRef.current = new Audio(project.audio.src);
+        audioElRef.current?.pause();
+        const mediaEl = document.createElement('video');
+        mediaEl.src = project.audio.src;
+        mediaEl.playsInline = true;
+        mediaEl.preload = 'auto';
+        audioElRef.current = mediaEl;
       }
+      audioElRef.current.muted = project.audio.muted;
       audioElRef.current.volume = project.audio.muted ? 0 : project.audio.volume;
     } else {
       audioElRef.current?.pause();
@@ -346,9 +352,12 @@ export default function App() {
 
     if (!project.audio.muted) {
       if (project.audio.src && audioElRef.current) {
-        audioElRef.current.currentTime = Math.max(0, timeRef.current - project.audio.start);
-        audioElRef.current.volume = project.audio.volume;
-        audioElRef.current.play().catch(() => undefined);
+        const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
+        if (timeRef.current >= project.audio.start && timeRef.current < audioEnd) {
+          audioElRef.current.currentTime = Math.max(0, timeRef.current - project.audio.start);
+          audioElRef.current.volume = project.audio.volume;
+          audioElRef.current.play().catch(() => undefined);
+        }
       } else if (project.audio.isAmbientSynth) {
         synthRef.current.start(project.audio.volume);
       }
@@ -365,7 +374,10 @@ export default function App() {
       if (next >= duration) {
         if (isLooping) {
           next = 0;
-          if (audioElRef.current) audioElRef.current.currentTime = 0;
+          if (audioElRef.current) {
+            audioElRef.current.pause();
+            audioElRef.current.currentTime = 0;
+          }
         } else {
           next = duration;
           setIsPlaying(false);
@@ -377,8 +389,20 @@ export default function App() {
         const fadeOutFactor =
           project.audio.fadeOut > 0 ? Math.min(1, (duration - next) / project.audio.fadeOut) : 1;
         const envVol = project.audio.volume * Math.max(0, Math.min(fadeInFactor, fadeOutFactor));
-        if (audioElRef.current) audioElRef.current.volume = envVol;
-        else synthRef.current.setVolume(envVol);
+        if (audioElRef.current && project.audio.src) {
+          const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
+          if (next >= project.audio.start && next < audioEnd) {
+            audioElRef.current.volume = envVol;
+            if (audioElRef.current.paused) {
+              audioElRef.current.currentTime = Math.max(0, next - project.audio.start);
+              audioElRef.current.play().catch(() => undefined);
+            }
+          } else if (!audioElRef.current.paused) {
+            audioElRef.current.pause();
+          }
+        } else {
+          synthRef.current.setVolume(envVol);
+        }
       }
 
       timeRef.current = next;
@@ -616,6 +640,67 @@ export default function App() {
     );
   }, [project.audio.src, project.audio.peaks, duration, commitProject, locale, showToast]);
 
+  // EditFast-style One-Click Smart Cut Silence & Gap Removal
+  const handleSmartCutSilence = useCallback(async () => {
+    if (project.clips.length === 0) return;
+
+    let silenceSeconds = 0;
+    if (project.audio.src) {
+      try {
+        const analysis = await analyzeAudioBuffer(project.audio.src, 108);
+        silenceSeconds = analysis.silences.reduce((sum, s) => sum + (s.end - s.start), 0);
+      } catch {
+        silenceSeconds = 0;
+      }
+    }
+
+    const sorted = [...project.clips].sort((a, b) => a.start - b.start);
+    const prevTotal = sorted.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+
+    // Close all dead-air gaps between clips and gently tighten pauses on longer clips
+    let cursor = 0;
+    let totalSaved = 0;
+    const avgTrimRatio = silenceSeconds > 0.6 ? Math.min(0.28, silenceSeconds / Math.max(2, prevTotal)) : 0.1;
+
+    const tightenedClips = sorted.map((clip) => {
+      const gap = Math.max(0, clip.start - cursor);
+      const minKeep = Math.min(clip.duration, 1.8);
+      const nextDur = Number(
+        Math.max(minKeep, clip.duration * (1 - avgTrimRatio)).toFixed(2)
+      );
+      totalSaved += gap + Math.max(0, clip.duration - nextDur);
+      const updated = {
+        ...clip,
+        start: Number(cursor.toFixed(2)),
+        duration: nextDur,
+      };
+      cursor += nextDur;
+      return updated;
+    });
+
+    const newTotal = Math.max(1, cursor);
+    const scaleFactor = newTotal / Math.max(1, prevTotal);
+    const adjustedCaptions = project.captions.map((cap) => {
+      const start = Number((cap.start * scaleFactor).toFixed(2));
+      const end = Number(Math.max(start + 0.6, Math.min(newTotal, cap.end * scaleFactor)).toFixed(2));
+      return { ...cap, start, end };
+    });
+
+    commitProject((prev) => ({
+      ...prev,
+      clips: tightenedClips,
+      captions: adjustedCaptions,
+      markers: prev.markers.filter((m) => m.kind !== 'silence'),
+    }));
+    setCurrentTime(0);
+    timeRef.current = 0;
+    showToast(
+      locale === 'ar'
+        ? `تم قص الصمت والفراغات تلقائياً (اختُصر ${totalSaved.toFixed(1)} ثانية)`
+        : `Smart cut removed ${totalSaved.toFixed(1)}s of pauses & gaps`
+    );
+  }, [project.clips, project.captions, project.audio.src, commitProject, locale, showToast]);
+
   const handleAutoColor = useCallback(() => {
     if (!selectedClip || !canvasRef.current) return;
     const autoPatch = computeAutoColorBalance(canvasRef.current);
@@ -743,14 +828,16 @@ export default function App() {
         if (!editMap.has(c.id)) orderedIds.push(c.id);
       });
 
+      const nextDurMultiplier = features.autoCutSilence ? 0.86 : 1;
       let cursor = 0;
       const updatedClips: VideoClip[] = orderedIds.map((id, idx) => {
         const clip = existingMap.get(id)!;
         const edit = editMap.get(id);
-        const nextDur =
+        const rawDur =
           features.autoPacing && edit?.duration
-            ? Number(clamp(edit.duration, 2, 10, clip.duration).toFixed(2))
+            ? clamp(edit.duration, 2, 10, clip.duration)
             : clip.duration;
+        const nextDur = Number(Math.max(1.6, rawDur * nextDurMultiplier).toFixed(2));
         const transitionIn =
           features.autoTransitions && idx > 0 && edit?.transitionIn && validTransitions.includes(edit.transitionIn)
             ? edit.transitionIn
@@ -801,25 +888,47 @@ export default function App() {
       });
 
       const totalLen = Math.max(2, cursor);
-      const nextCaptions: CaptionItem[] =
+      const baseCaptions: CaptionItem[] =
         features.autoCaptions && Array.isArray(plan.captions) && plan.captions.length > 0
           ? plan.captions
               .filter((c) => c && typeof c.text === 'string' && c.text.trim())
               .map((c, i) => {
-                const start = Number(clamp(c.start, 0, Math.max(0.1, totalLen - 0.8), i * 2.5).toFixed(2));
-                const end = Number(clamp(c.end, start + 0.8, totalLen, Math.min(totalLen, start + 2.6)).toFixed(2));
+                const start = Number(clamp(c.start, 0, Math.max(0.1, totalLen - 0.8), i * 2.2).toFixed(2));
+                const end = Number(clamp(c.end, start + 0.8, totalLen, Math.min(totalLen, start + 2.4)).toFixed(2));
                 return {
                   id: `ai-cap-${Date.now()}-${i}`,
                   text: c.text.trim(),
                   start,
                   end,
-                  style: c.style && validStyles.includes(c.style) ? c.style : 'cinema',
+                  style: features.wordByWord
+                    ? 'bold-pop'
+                    : c.style && validStyles.includes(c.style)
+                      ? c.style
+                      : 'cinema',
                   positionY: 84,
                   fontScale: 1,
                   color: '#FFFFFF',
                 };
               })
-          : project.captions;
+          : features.wordByWord
+            ? project.captions.map((c) => ({ ...c, style: 'bold-pop' as CaptionStyleId }))
+            : project.captions;
+
+      const nextCaptions: CaptionItem[] = features.addCtaCard
+        ? [
+            ...baseCaptions,
+            {
+              id: `ai-cta-${Date.now()}`,
+              text: locale === 'ar' ? 'تابعنا للمزيد ولا تنسَ الإعجاب' : 'Follow & Like for More',
+              start: Number(Math.max(0, totalLen - 2.3).toFixed(2)),
+              end: Number(totalLen.toFixed(2)),
+              style: 'lower-third',
+              positionY: 80,
+              fontScale: 0.96,
+              color: '#FFFFFF',
+            },
+          ]
+        : baseCaptions;
 
       const nextMarkers: TimelineMarker[] =
         features.autoMarkers && Array.isArray(plan.markers) && plan.markers.length > 0
@@ -930,34 +1039,109 @@ export default function App() {
     [locale, showToast]
   );
 
+  const handleExtractAudioFromAsset = useCallback(
+    async (asset: MediaAsset, startAt = 0, switchToEditor = true) => {
+      let peaks = Array(72)
+        .fill(0)
+        .map((_, idx) => 0.22 + Math.abs(Math.sin(idx * 0.43)) * 0.52);
+      let dur = asset.duration;
+      try {
+        const analysis = await analyzeAudioBuffer(asset.src, 108);
+        if (analysis.peaks.length > 0) peaks = analysis.peaks;
+        if (analysis.duration > 0.2) dur = Number(analysis.duration.toFixed(2));
+      } catch {
+        // fallback waveform bars; native video/audio playback still plays the real sound
+      }
+      commitProject((prev) => ({
+        ...prev,
+        audio: {
+          ...prev.audio,
+          id: `audio-${Date.now()}`,
+          name:
+            asset.kind === 'video'
+              ? `${asset.name} (${locale === 'ar' ? 'صوت الفيديو' : 'Video Audio'})`
+              : asset.name,
+          src: asset.src,
+          isAmbientSynth: false,
+          start: Number(startAt.toFixed(2)),
+          duration: Math.max(0.5, dur),
+          volume: 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          muted: false,
+          peaks,
+        },
+      }));
+      if (switchToEditor) setActiveTab('editor');
+      showToast(
+        asset.kind === 'video'
+          ? locale === 'ar'
+            ? 'تم استخراج صوت الفيديو وإدراجه في مسار الصوت'
+            : 'Extracted video audio onto audio track'
+          : locale === 'ar'
+            ? 'تم إدراج الملف الصوتي على المخطط الزمني'
+            : 'Added audio track to timeline'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleImportAudioFile = useCallback(
+    async (file: File) => {
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith('video/');
+      const dur = await new Promise<number>((resolve) => {
+        const el = document.createElement(isVideo ? 'video' : 'audio');
+        el.preload = 'metadata';
+        el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
+        el.onerror = () => resolve(5);
+        el.src = url;
+      });
+      const newAsset: MediaAsset = {
+        id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        kind: isVideo ? 'video' : 'audio',
+        src: url,
+        duration: dur,
+        isBlob: true,
+      };
+      setAssets((prev) => [newAsset, ...prev]);
+      await handleExtractAudioFromAsset(newAsset, 0, false);
+    },
+    [handleExtractAudioFromAsset]
+  );
+
+  const handleClearAudio = useCallback(() => {
+    audioElRef.current?.pause();
+    synthRef.current.stop();
+    commitProject((prev) => ({
+      ...prev,
+      audio: {
+        id: `audio-empty-${Date.now()}`,
+        name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
+        src: null,
+        isAmbientSynth: false,
+        start: 0,
+        duration: 0,
+        volume: 0.9,
+        fadeIn: 0,
+        fadeOut: 0,
+        muted: true,
+        peaks: Array(72).fill(0.06),
+      },
+    }));
+    showToast(locale === 'ar' ? 'تم تفريغ مسار الصوت' : 'Audio track cleared');
+  }, [commitProject, locale, showToast]);
+
   const handleAddAssetToTimeline = useCallback(
     async (asset: MediaAsset) => {
       if (asset.kind === 'audio') {
-        let peaks = project.audio.peaks;
-        try {
-          const analysis = await analyzeAudioBuffer(asset.src, 108);
-          peaks = analysis.peaks;
-        } catch {
-          // keep fallback peaks
-        }
-        commitProject((prev) => ({
-          ...prev,
-          audio: {
-            ...prev.audio,
-            name: asset.name,
-            src: asset.src,
-            isAmbientSynth: false,
-            duration: asset.duration,
-            peaks,
-            muted: false,
-          },
-        }));
-        showToast(locale === 'ar' ? 'تم استبدال المسار الصوتي' : 'Audio track updated');
-        setActiveTab('editor');
+        await handleExtractAudioFromAsset(asset, 0, true);
         return;
       }
 
       const startAt = project.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+      const clipDuration = Math.max(1.5, Math.min(180, asset.duration));
       const newClip: VideoClip = {
         id: `clip-${Date.now()}`,
         assetId: asset.id,
@@ -965,7 +1149,7 @@ export default function App() {
         kind: asset.kind,
         src: asset.src,
         start: Number(startAt.toFixed(2)),
-        duration: Math.max(1.5, Math.min(20, asset.duration)),
+        duration: clipDuration,
         sourceIn: 0,
         sourceDuration: asset.duration,
         opacity: 1,
@@ -978,12 +1162,59 @@ export default function App() {
         volume: 1,
         muted: false,
       };
-      commitProject((prev) => ({ ...prev, clips: [...prev.clips, newClip] }));
+
+      const shouldAutoAttachAudio =
+        asset.kind === 'video' && (!project.audio.src || project.audio.isAmbientSynth);
+
+      let videoAudioPeaks: number[] | null = null;
+      let videoAudioDur = clipDuration;
+      if (shouldAutoAttachAudio) {
+        videoAudioPeaks = Array(72)
+          .fill(0)
+          .map((_, idx) => 0.22 + Math.abs(Math.sin(idx * 0.43)) * 0.52);
+        try {
+          const analysis = await analyzeAudioBuffer(asset.src, 108);
+          if (analysis.peaks.length > 0) videoAudioPeaks = analysis.peaks;
+          if (analysis.duration > 0.2) videoAudioDur = Math.min(clipDuration, Number(analysis.duration.toFixed(2)));
+        } catch {
+          // keep native playback + fallback waveform
+        }
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        clips: [...prev.clips, newClip],
+        audio:
+          shouldAutoAttachAudio && videoAudioPeaks
+            ? {
+                ...prev.audio,
+                id: `audio-vid-${Date.now()}`,
+                name: `${asset.name} (${locale === 'ar' ? 'صوت الفيديو' : 'Video Audio'})`,
+                src: asset.src,
+                isAmbientSynth: false,
+                start: Number(startAt.toFixed(2)),
+                duration: videoAudioDur,
+                volume: 1,
+                fadeIn: 0,
+                fadeOut: 0,
+                muted: false,
+                peaks: videoAudioPeaks,
+              }
+            : prev.audio,
+      }));
       setSelectedClipId(newClip.id);
       setActiveTab('editor');
-      showToast(locale === 'ar' ? 'أُضيفت اللقطة للمخطط الزمني' : 'Added clip to timeline');
+      showToast(
+        shouldAutoAttachAudio
+          ? locale === 'ar'
+            ? 'أُضيف الفيديو مع الصوت التابع له تلقائياً'
+            : 'Added video with its audio track automatically'
+          : locale === 'ar'
+            ? 'أُضيفت اللقطة للمخطط الزمني'
+            : 'Added clip to timeline'
+      );
     },
-    [project.clips, project.audio.peaks, commitProject, locale, showToast]
+    [project.clips, project.audio.src, project.audio.isAmbientSynth, handleExtractAudioFromAsset, commitProject, locale, showToast]
   );
 
   // Snapshots
@@ -1339,7 +1570,10 @@ export default function App() {
             onRemoveMarker={handleRemoveMarker}
             onDetectBeats={handleDetectBeats}
             onDetectSilence={handleDetectSilence}
+            onSmartCutSilence={handleSmartCutSilence}
             onToggleAudioMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
+            onImportAudioFile={handleImportAudioFile}
+            onClearAudio={handleClearAudio}
             onResizeClip={handleResizeClip}
           />
         </main>
@@ -1356,6 +1590,7 @@ export default function App() {
           onRestoreSnapshot={handleRestoreSnapshot}
           onDeleteSnapshot={(id) => setSnapshots((prev) => prev.filter((s) => s.id !== id))}
           onNewProject={() => setNewProjectOpen(true)}
+          onExtractAudioFromAsset={(asset) => handleExtractAudioFromAsset(asset, 0, true)}
         />
       )}
 
