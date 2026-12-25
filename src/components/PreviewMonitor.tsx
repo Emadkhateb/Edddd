@@ -13,6 +13,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ interface PreviewMonitorProps {
   aspectRatio: AspectRatio;
   safeZone: SafeZoneMode;
   compareSplit: number | null;
+  isEmpty?: boolean;
   locale: Locale;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
@@ -43,6 +45,7 @@ interface PreviewMonitorProps {
   onCompareSplitChange: (split: number | null) => void;
   onGrabFrame: () => void;
   onOpenAiColor: () => void;
+  onImportClick?: () => void;
 }
 
 export function PreviewMonitor({
@@ -56,6 +59,7 @@ export function PreviewMonitor({
   aspectRatio,
   safeZone,
   compareSplit,
+  isEmpty = false,
   locale,
   onTogglePlay,
   onSeek,
@@ -67,6 +71,7 @@ export function PreviewMonitor({
   onCompareSplitChange,
   onGrabFrame,
   onOpenAiColor,
+  onImportClick,
 }: PreviewMonitorProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
@@ -264,7 +269,7 @@ export function PreviewMonitor({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => setDraggingSplit(false)}
-          className={`flex-1 min-w-0 min-h-0 p-1.5 lg:p-3 flex items-center justify-center overflow-hidden ${
+          className={`relative flex-1 min-w-0 min-h-0 p-1.5 lg:p-3 flex items-center justify-center overflow-hidden ${
             compareSplit !== null ? 'cursor-ew-resize select-none' : ''
           }`}
         >
@@ -276,6 +281,17 @@ export function PreviewMonitor({
               compareSplit !== null ? 'border-[#E88224]' : 'border-[#333A48]'
             }`}
           />
+          {isEmpty && onImportClick && (
+            <button
+              type="button"
+              onClick={onImportClick}
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="absolute top-[60%] left-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 px-3.5 py-1.5 rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] text-xs font-bold shadow-lg whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isAr ? 'استيراد فيديو أو صورة' : 'Import Media'}</span>
+            </button>
+          )}
         </div>
       </div>
 

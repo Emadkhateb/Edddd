@@ -5,6 +5,7 @@ export interface RenderOptions {
   compareSplit?: number | null; // 0..1 vertical divider position, null = off
   compareLabels?: { original: string; graded: string };
   safeZoneLabel?: string;
+  emptyStateText?: string;
   mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>;
   forceFullQuality?: boolean;
 }
@@ -485,6 +486,29 @@ export function renderProjectFrame(
 ) {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
+
+  // Clean empty project state
+  if (project.clips.length === 0) {
+    ctx.save();
+    ctx.fillStyle = '#14171D';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(180, 194, 214, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.strokeRect(20, 20, w - 40, h - 40);
+    ctx.setLineDash([]);
+    if (options.emptyStateText) {
+      ctx.fillStyle = '#98A3B3';
+      ctx.font = '600 18px "IBM Plex Sans Arabic", "Manrope", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = /[\u0600-\u06FF]/.test(options.emptyStateText) ? 'rtl' : 'ltr';
+      ctx.fillText(options.emptyStateText, w / 2, h / 2 - 22);
+    }
+    ctx.restore();
+    drawCaptions(ctx, project.captions, time, w, h);
+    return;
+  }
 
   // Main graded pass
   drawFramePass(ctx, project, time, w, h, options.mediaMap, true);

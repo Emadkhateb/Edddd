@@ -10,6 +10,7 @@ import { CaptionsView } from './components/CaptionsView';
 import { ExportView } from './components/ExportView';
 import { InspectorPanel } from './components/InspectorPanel';
 import { MediaView } from './components/MediaView';
+import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
 import { PreviewMonitor } from './components/PreviewMonitor';
 import { Timeline } from './components/Timeline';
 import { TopBar } from './components/TopBar';
@@ -62,7 +63,7 @@ function loadInitialProject(): ProjectState {
     const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
-      if (parsed && Array.isArray(parsed.clips) && parsed.clips.length > 0) {
+      if (parsed && Array.isArray(parsed.clips)) {
         return parsed;
       }
     }
@@ -127,6 +128,7 @@ export default function App() {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [renderTick, setRenderTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
@@ -215,9 +217,7 @@ export default function App() {
           ? { ...project.audio, src: null, isAmbientSynth: true }
           : project.audio,
       };
-      if (serializable.clips.length > 0) {
-        localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(serializable));
-      }
+      localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(serializable));
     } catch {
       // ignore storage quota errors
     }
@@ -316,9 +316,13 @@ export default function App() {
           graded: copy.compareGraded,
         },
         safeZoneLabel,
+        emptyStateText:
+          locale === 'ar'
+            ? 'مشروع جديد فارغ — أضف فيديو أو صورة للبدء'
+            : 'Empty project — import video or images to begin',
       });
     },
-    [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel]
+    [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel, locale]
   );
 
   useEffect(() => {
@@ -814,6 +818,74 @@ export default function App() {
     [snapshots, commitProject, locale, showToast]
   );
 
+  const handleCreateNewProject = useCallback(
+    (opts: NewProjectOptions) => {
+      if (opts.saveBackup && project.clips.length > 0) {
+        const snap: ProjectSnapshot = {
+          id: `snap-${Date.now()}`,
+          name: `${project.title} (${locale === 'ar' ? 'نسخة تلقائية' : 'Auto Backup'})`,
+          savedAt: new Date().toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          project: JSON.parse(JSON.stringify(project)) as ProjectState,
+        };
+        setSnapshots((prev) => [snap, ...prev].slice(0, 12));
+      }
+
+      const nextProject: ProjectState =
+        opts.mode === 'demo'
+          ? {
+              ...createInitialProject(),
+              title: opts.title,
+              aspectRatio: opts.aspectRatio,
+              fps: opts.fps,
+            }
+          : {
+              title: opts.title,
+              fps: opts.fps,
+              aspectRatio: opts.aspectRatio,
+              safeZone: 'none',
+              clips: [],
+              captions: [],
+              markers: [],
+              audio: {
+                id: `audio-empty-${Date.now()}`,
+                name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
+                src: null,
+                isAmbientSynth: false,
+                start: 0,
+                duration: 0,
+                volume: 0.9,
+                muted: true,
+                fadeIn: 0,
+                fadeOut: 0,
+                peaks: Array(72).fill(0.06),
+              },
+            };
+
+      setIsPlaying(false);
+      synthRef.current.stop();
+      audioElRef.current?.pause();
+      setCurrentTime(0);
+      timeRef.current = 0;
+      setPast([]);
+      setFuture([]);
+      setCompareSplit(null);
+      setProject(nextProject);
+      setSelectedClipId(nextProject.clips[0]?.id ?? null);
+      setSelectedCaptionId(null);
+      setNewProjectOpen(false);
+      setActiveTab('editor');
+      showToast(
+        locale === 'ar'
+          ? `تم إنشاء المشروع "${opts.title}"`
+          : `Created project "${opts.title}"`
+      );
+    },
+    [project, locale, showToast]
+  );
+
   // Captions
   const handleAddCaption = useCallback(() => {
     const start = Number(timeRef.current.toFixed(2));
@@ -943,6 +1015,7 @@ export default function App() {
         fps={project.fps}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onNewProject={() => setNewProjectOpen(true)}
         onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
         onToggleFullscreen={handleToggleLandscapeFullscreen}
       />
@@ -1018,6 +1091,7 @@ export default function App() {
               aspectRatio={project.aspectRatio}
               safeZone={project.safeZone}
               compareSplit={compareSplit}
+              isEmpty={project.clips.length === 0}
               locale={locale}
               onTogglePlay={() => setIsPlaying((p) => !p)}
               onSeek={(t) => setCurrentTime(Math.max(0, Math.min(duration, t)))}
@@ -1031,6 +1105,7 @@ export default function App() {
               onCompareSplitChange={setCompareSplit}
               onGrabFrame={handleGrabFrame}
               onOpenAiColor={() => setActiveTab('ai')}
+              onImportClick={() => setActiveTab('media')}
             />
           </div>
 
@@ -1082,6 +1157,7 @@ export default function App() {
           onSaveSnapshot={handleSaveSnapshot}
           onRestoreSnapshot={handleRestoreSnapshot}
           onDeleteSnapshot={(id) => setSnapshots((prev) => prev.filter((s) => s.id !== id))}
+          onNewProject={() => setNewProjectOpen(true)}
         />
       )}
 
@@ -1162,6 +1238,14 @@ export default function App() {
           }}
         />
       )}
+
+      <NewProjectModal
+        open={newProjectOpen}
+        locale={locale}
+        hasCurrentClips={project.clips.length > 0}
+        onClose={() => setNewProjectOpen(false)}
+        onCreate={handleCreateNewProject}
+      />
 
       {/* Subtle transient feedback toast */}
       {toast && (

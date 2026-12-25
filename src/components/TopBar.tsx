@@ -1,4 +1,4 @@
-import { Film, Languages, Maximize2, Minimize2, Redo2, Sparkles, Undo2 } from 'lucide-react';
+import { FilePlus2, Film, Languages, Maximize2, Minimize2, Redo2, Sparkles, Undo2 } from 'lucide-react';
 import { UI_COPY, formatTimecode } from '../data/presets';
 import { Locale, WorkspaceTab } from '../types/editor';
 
@@ -15,6 +15,7 @@ interface TopBarProps {
   fps: number;
   onUndo: () => void;
   onRedo: () => void;
+  onNewProject: () => void;
   onToggleLocale: () => void;
   onToggleFullscreen: () => void;
 }
@@ -32,6 +33,7 @@ export function TopBar({
   fps,
   onUndo,
   onRedo,
+  onNewProject,
   onToggleLocale,
   onToggleFullscreen,
 }: TopBarProps) {
@@ -51,6 +53,17 @@ export function TopBar({
             <Film className="w-3.5 h-3.5" />
           </span>
           <span>{copy.brand}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onNewProject}
+          title={isAr ? 'بدء مشروع جديد' : 'Start New Project'}
+          aria-label={isAr ? 'مشروع جديد' : 'New Project'}
+          className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-sm bg-[#2D333F] text-[#E2E8F0] hover:bg-[#3A4252] hover:text-[#E88224] border border-[rgba(180,194,214,0.18)] whitespace-nowrap shrink-0"
+        >
+          <FilePlus2 className="w-3.5 h-3.5 text-[#E88224]" />
+          <span className="hidden sm:inline">{isAr ? 'مشروع جديد' : 'New'}</span>
         </button>
 
         <div className="flex items-center gap-0.5">

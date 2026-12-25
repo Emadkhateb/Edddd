@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Film, Music2, Plus, RotateCcw, Save, Trash2, Upload } from 'lucide-react';
+import { FilePlus2, Film, Music2, Plus, RotateCcw, Save, Trash2, Upload } from 'lucide-react';
 import { UI_COPY, formatShortTime } from '../data/presets';
 import { Locale, MediaAsset, ProjectSnapshot } from '../types/editor';
 
@@ -12,6 +12,7 @@ interface MediaViewProps {
   onSaveSnapshot: (name: string) => void;
   onRestoreSnapshot: (id: string) => void;
   onDeleteSnapshot: (id: string) => void;
+  onNewProject: () => void;
 }
 
 export function MediaView({
@@ -23,6 +24,7 @@ export function MediaView({
   onSaveSnapshot,
   onRestoreSnapshot,
   onDeleteSnapshot,
+  onNewProject,
 }: MediaViewProps) {
   const copy = UI_COPY[locale];
   const fileRef = useRef<HTMLInputElement>(null);
@@ -50,7 +52,15 @@ export function MediaView({
                   : 'Import videos, images, or audio directly from your device with zero cloud upload.'}
               </p>
             </div>
-            <div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onNewProject}
+                className="flex items-center gap-2 px-3.5 py-2.5 text-sm font-semibold rounded-sm bg-[#2D333F] text-[#E2E8F0] hover:bg-[#3A4252] border border-[rgba(180,194,214,0.18)] transition-colors whitespace-nowrap shrink-0"
+              >
+                <FilePlus2 className="w-4 h-4 text-[#E88224]" />
+                <span>{locale === 'ar' ? 'مشروع جديد' : 'New Project'}</span>
+              </button>
               <input
                 ref={fileRef}
                 type="file"
@@ -67,7 +77,7 @@ export function MediaView({
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] transition-colors whitespace-nowrap shrink-0"
               >
                 <Upload className="w-4 h-4" />
                 <span>{copy.uploadMedia}</span>
