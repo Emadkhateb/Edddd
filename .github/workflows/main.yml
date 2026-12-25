@@ -31,8 +31,9 @@ jobs:
 
       - name: Initialize Capacitor and build Android APK
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android typescript --legacy-peer-deps
-          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          rm -f capacitor.config.ts capacitor.config.js
+          if [ ! -f "capacitor.config.json" ]; then
             npx cap init "CapCraft" "com.capcraft.app" --web-dir=dist
           fi
           if [ ! -d "android" ]; then
