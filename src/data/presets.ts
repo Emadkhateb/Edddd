@@ -149,7 +149,7 @@ export const LUT_PRESETS: LutPreset[] = [
   },
   {
     id: 'nordic-slate',
-    labelAr: 'بارد رمادي',
+    labelAr: 'رمادي بارد',
     labelEn: 'Nordic Slate',
     swatch: 'linear-gradient(135deg, #1c2939 0%, #7d96b3 100%)',
     values: {
@@ -205,9 +205,9 @@ export interface SpeedPreset {
 }
 
 export const SPEED_PRESETS: SpeedPreset[] = [
-  { id: 'normal', labelAr: 'ثابت', labelEn: 'Normal', speed: 1, descAr: 'حركة خطّية متوازنة', descEn: 'Linear constant pace' },
+  { id: 'normal', labelAr: 'سرعة ثابتة', labelEn: 'Normal', speed: 1, descAr: 'حركة خطّية متوازنة', descEn: 'Linear constant pace' },
   { id: 'slow-mo', labelAr: 'بطيء ناعم', labelEn: 'Slow Mo', speed: 0.5, descAr: 'نصف السرعة الأساسية', descEn: 'Half-speed playback' },
-  { id: 'hyper', labelAr: 'سريع متسارع', labelEn: 'Hyper 2x', speed: 2, descAr: 'مضاعفة الإيقاع للقطات', descEn: 'Double-time montage' },
+  { id: 'hyper', labelAr: 'تسريع مضاعف', labelEn: 'Hyper 2x', speed: 2, descAr: 'مضاعفة الإيقاع للقطات', descEn: 'Double-time montage' },
   { id: 'flash-in', labelAr: 'دخول خاطف', labelEn: 'Flash In', speed: 1.25, descAr: 'سريع بالبداية ثم يستقر', descEn: 'Fast start, smooth hold' },
   { id: 'hero-slow', labelAr: 'لحظة بطولية', labelEn: 'Hero Slow', speed: 0.75, descAr: 'يتباطأ في منتصف اللقطة', descEn: 'Dips slow at mid-clip' },
   { id: 'ease-out', labelAr: 'تهدئة ختامية', labelEn: 'Ease Out', speed: 1, descAr: 'يتباطأ بنعومة في النهاية', descEn: 'Decelerates into the cut' },
@@ -215,46 +215,54 @@ export const SPEED_PRESETS: SpeedPreset[] = [
 ];
 
 export const TRANSITION_OPTIONS: { id: TransitionType; labelAr: string; labelEn: string }[] = [
-  { id: 'none', labelAr: 'بدون انتقال', labelEn: 'Cut' },
+  { id: 'none', labelAr: 'بدون انتقال (قطع مباشر)', labelEn: 'Cut' },
   { id: 'crossfade', labelAr: 'تلاشي متداخل', labelEn: 'Crossfade' },
-  { id: 'dip-black', labelAr: 'خفوت للأسود', labelEn: 'Dip to Black' },
-  { id: 'dip-white', labelAr: 'وميض للأبيض', labelEn: 'Dip to White' },
+  { id: 'dip-black', labelAr: 'خفوت إلى الأسود', labelEn: 'Dip to Black' },
+  { id: 'dip-white', labelAr: 'وميض إلى الأبيض', labelEn: 'Dip to White' },
   { id: 'wipe-right', labelAr: 'مسح جانبي', labelEn: 'Side Wipe' },
   { id: 'wipe-up', labelAr: 'مسح عمودي', labelEn: 'Vertical Wipe' },
   { id: 'zoom-in', labelAr: 'تقريب سينمائي', labelEn: 'Zoom In' },
-  { id: 'slide-left', labelAr: 'انزلاق', labelEn: 'Slide' },
+  { id: 'slide-left', labelAr: 'انزلاق جانبي', labelEn: 'Slide' },
 ];
 
 export const BLEND_MODES: { id: BlendMode; labelAr: string; labelEn: string }[] = [
   { id: 'source-over', labelAr: 'عادي', labelEn: 'Normal' },
-  { id: 'multiply', labelAr: 'ضرب (داكن)', labelEn: 'Multiply' },
-  { id: 'screen', labelAr: 'شاشة (مضيء)', labelEn: 'Screen' },
-  { id: 'overlay', labelAr: 'تراكب', labelEn: 'Overlay' },
+  { id: 'multiply', labelAr: 'مضاعفة (تغميق)', labelEn: 'Multiply' },
+  { id: 'screen', labelAr: 'شاشة (تفتيح)', labelEn: 'Screen' },
+  { id: 'overlay', labelAr: 'تراكب متوازن', labelEn: 'Overlay' },
   { id: 'hard-light', labelAr: 'إضاءة قوية', labelEn: 'Hard Light' },
   { id: 'soft-light', labelAr: 'إضاءة ناعمة', labelEn: 'Soft Light' },
   { id: 'difference', labelAr: 'فرق لوني', labelEn: 'Difference' },
 ];
 
-export const ASPECT_RATIOS: { id: AspectRatio; label: string; width: number; height: number; descAr: string; descEn: string }[] = [
-  { id: '16:9', label: '16:9', width: 1280, height: 720, descAr: 'يوتيوب / سينمائي', descEn: 'YouTube / Widescreen' },
-  { id: '9:16', label: '9:16', width: 720, height: 1280, descAr: 'ريلز / تيك توك', descEn: 'Reels / TikTok' },
-  { id: '1:1', label: '1:1', width: 1080, height: 1080, descAr: 'مربّع إنستغرام', descEn: 'Square Feed' },
-  { id: '4:5', label: '4:5', width: 864, height: 1080, descAr: 'منشور عمودي', descEn: 'Portrait Post' },
+export const ASPECT_RATIOS: { id: AspectRatio; label: string; labelAr: string; width: number; height: number; descAr: string; descEn: string }[] = [
+  { id: '16:9', label: '16:9', labelAr: 'أفقي 16:9', width: 1280, height: 720, descAr: 'يوتيوب وعرض سينمائي', descEn: 'YouTube / Widescreen' },
+  { id: '9:16', label: '9:16', labelAr: 'عمودي 9:16', width: 720, height: 1280, descAr: 'ريلز وتيك توك وشورتس', descEn: 'Reels / TikTok' },
+  { id: '1:1', label: '1:1', labelAr: 'مربّع 1:1', width: 1080, height: 1080, descAr: 'منشور مربّع', descEn: 'Square Feed' },
+  { id: '4:5', label: '4:5', labelAr: 'طولي 4:5', width: 864, height: 1080, descAr: 'منشور عمودي', descEn: 'Portrait Post' },
 ];
 
 export const SAFE_ZONES: { id: SafeZoneMode; labelAr: string; labelEn: string }[] = [
   { id: 'none', labelAr: 'بدون إطار أمان', labelEn: 'No Guides' },
-  { id: 'reels', labelAr: 'مناطق ريلز', labelEn: 'Reels Zones' },
-  { id: 'tiktok', labelAr: 'مناطق تيك توك', labelEn: 'TikTok Zones' },
-  { id: 'shorts', labelAr: 'مناطق شورتس', labelEn: 'Shorts Zones' },
-  { id: 'broadcast', labelAr: 'أمان البث', labelEn: 'Title Safe' },
+  { id: 'reels', labelAr: 'مناطق أمان ريلز', labelEn: 'Reels Zones' },
+  { id: 'tiktok', labelAr: 'مناطق أمان تيك توك', labelEn: 'TikTok Zones' },
+  { id: 'shorts', labelAr: 'مناطق أمان شورتس', labelEn: 'Shorts Zones' },
+  { id: 'broadcast', labelAr: 'منطقة أمان العناوين', labelEn: 'Title Safe' },
 ];
 
 export const CAPTION_STYLES: { id: CaptionStyleId; labelAr: string; labelEn: string }[] = [
-  { id: 'cinema', labelAr: 'سينمائي', labelEn: 'Cinema' },
+  { id: 'cinema', labelAr: 'شريط سينمائي', labelEn: 'Cinema' },
   { id: 'bold-pop', labelAr: 'بودكاست بارز', labelEn: 'Bold Pop' },
   { id: 'lower-third', labelAr: 'شريط تعريفي', labelEn: 'Lower Third' },
-  { id: 'minimal', labelAr: 'بسيط شفاف', labelEn: 'Minimal' },
+  { id: 'minimal', labelAr: 'نص شفاف بسيط', labelEn: 'Minimal' },
+];
+
+export const AI_VOICES: { id: string; labelAr: string; labelEn: string; toneAr: string; toneEn: string }[] = [
+  { id: 'Charon', labelAr: 'معلّق وثائقي عميق', labelEn: 'Charon (Deep)', toneAr: 'صوت رجالي هادئ ورزين', toneEn: 'Calm documentary narrator' },
+  { id: 'Kore', labelAr: 'مقدّمة واضحة وناعمة', labelEn: 'Kore (Clear)', toneAr: 'صوت نسائي احترافي نقي', toneEn: 'Crisp studio presenter' },
+  { id: 'Puck', labelAr: 'راوٍ شاب حماسي', labelEn: 'Puck (Upbeat)', toneAr: 'مثالي لمقاطع ريلز وتيك توك', toneEn: 'Energetic social host' },
+  { id: 'Fenrir', labelAr: 'صوت إذاعي قوي', labelEn: 'Fenrir (Bold)', toneAr: 'مناسب للإعلانات والعناوين', toneEn: 'Confident promo voice' },
+  { id: 'Zephyr', labelAr: 'حكي قصصي دافئ', labelEn: 'Zephyr (Warm)', toneAr: 'إلقاء هادئ للسرد القصصي', toneEn: 'Warm storytelling tone' },
 ];
 
 export function generateSynthPeaks(length = 96): number[] {
@@ -420,7 +428,7 @@ export function createInitialProject(): ProjectState {
       },
       {
         id: 'cap-4',
-        text: 'صُنعت بعناية · ClearCut Studio',
+        text: 'صُنعت بعناية عبر كلير كات',
         start: 13.2,
         end: 16.6,
         style: 'minimal',
@@ -453,9 +461,11 @@ export function createInitialProject(): ProjectState {
 export const UI_COPY: Record<
   Locale,
   {
+    brand: string;
     navEditor: string;
     navMedia: string;
     navCaptions: string;
+    navAi: string;
     navExport: string;
     exportBtn: string;
     langSwitch: string;
@@ -463,6 +473,15 @@ export const UI_COPY: Record<
     redo: string;
     play: string;
     pause: string;
+    jumpStart: string;
+    jumpEnd: string;
+    prevFrame: string;
+    nextFrame: string;
+    loop: string;
+    mute: string;
+    unmute: string;
+    landscapeLock: string;
+    exitFullscreen: string;
     split: string;
     duplicate: string;
     deleteClip: string;
@@ -470,6 +489,8 @@ export const UI_COPY: Record<
     detectBeats: string;
     detectSilence: string;
     snap: string;
+    zoomIn: string;
+    zoomOut: string;
     compare: string;
     compareOriginal: string;
     compareGraded: string;
@@ -478,6 +499,7 @@ export const UI_COPY: Record<
     autoColor: string;
     resetGrade: string;
     saveSnapshot: string;
+    grabFrameShort: string;
     tabColor: string;
     tabMotion: string;
     tabComposite: string;
@@ -511,31 +533,45 @@ export const UI_COPY: Record<
   }
 > = {
   ar: {
+    brand: 'كلير كات',
     navEditor: 'المحرّر',
     navMedia: 'الوسائط',
     navCaptions: 'الترجمات',
+    navAi: 'استوديو الذكاء',
     navExport: 'التصدير',
     exportBtn: 'تصدير الفيديو',
     langSwitch: 'EN',
     undo: 'تراجع',
     redo: 'إعادة',
     play: 'تشغيل',
-    pause: 'إيقاف',
+    pause: 'إيقاف مؤقت',
+    jumpStart: 'البداية',
+    jumpEnd: 'النهاية',
+    prevFrame: 'الإطار السابق',
+    nextFrame: 'الإطار التالي',
+    loop: 'تكرار العرض',
+    mute: 'كتم الصوت',
+    unmute: 'إلغاء الكتم',
+    landscapeLock: 'الوضع الأفقي',
+    exitFullscreen: 'إنهاء الملء',
     split: 'تقسيم عند المؤشر',
-    duplicate: 'تكرار',
+    duplicate: 'تكرار اللقطة',
     deleteClip: 'حذف اللقطة',
-    addMarker: 'علامة',
+    addMarker: 'إضافة علامة',
     detectBeats: 'رصد الإيقاع',
     detectSilence: 'رصد الصمت',
-    snap: 'التقاط',
+    snap: 'التقاط مغناطيسي',
+    zoomIn: 'تكبير المخطط',
+    zoomOut: 'تصغير المخطط',
     compare: 'مقارنة قبل / بعد',
     compareOriginal: 'الأصل',
     compareGraded: 'بعد التعديل',
     aspectRatio: 'الأبعاد',
     safeZones: 'مناطق الأمان',
     autoColor: 'موازنة لونية تلقائية',
-    resetGrade: 'إعادة ضبط',
-    saveSnapshot: 'حفظ لقطة مشروع',
+    resetGrade: 'إعادة ضبط الألوان',
+    saveSnapshot: 'حفظ نسخة مشروع',
+    grabFrameShort: 'لقطة إطار',
     tabColor: 'الألوان',
     tabMotion: 'الحركة',
     tabComposite: 'المزج والكروما',
@@ -544,21 +580,21 @@ export const UI_COPY: Record<
     videoTrack: 'الفيديو',
     captionTrack: 'الترجمات',
     audioTrack: 'الصوت',
-    uploadMedia: 'استيراد ملفات فيديو أو صور أو صوت',
+    uploadMedia: 'استيراد فيديو أو صور أو صوت',
     addToTimeline: 'إضافة للمخطط الزمني',
     snapshots: 'النسخ المحفوظة محلياً',
     restore: 'استعادة',
     delete: 'حذف',
-    importSrt: 'استيراد SRT',
-    exportSrt: 'تحميل SRT',
-    exportVtt: 'تحميل VTT',
-    exportEdl: 'تصدير EDL',
-    exportJson: 'تصدير JSON',
-    exportPng: 'حفظ الإطار PNG',
-    exportWebm: 'تصدير فيديو WebM',
+    importSrt: 'استيراد ترجمة',
+    exportSrt: 'تحميل ملف ترجمة قياسي',
+    exportVtt: 'تحميل ترجمة الويب',
+    exportEdl: 'قائمة تقطيع احترافية',
+    exportJson: 'ملف أرشيف المشروع',
+    exportPng: 'حفظ الإطار الحالي كصورة',
+    exportWebm: 'تصدير الفيديو النهائي',
     addCaption: 'إضافة ترجمة عند المؤشر',
     noClipSelected: 'اختر لقطة من المخطط الزمني لتعديل خصائصها.',
-    noCaptionsYet: 'لا توجد ترجمات بعد. أضف أول جملة أو استورد ملف SRT.',
+    noCaptionsYet: 'لا توجد ترجمات بعد. أضف أول جملة أو استورد ملف ترجمة.',
     duration: 'المدة',
     clipsCount: 'اللقطات',
     captionsCount: 'الترجمات',
@@ -568,9 +604,11 @@ export const UI_COPY: Record<
     downloadReady: 'اكتمل التصدير وتم تحميل الملف.',
   },
   en: {
+    brand: 'ClearCut',
     navEditor: 'Editor',
     navMedia: 'Media',
     navCaptions: 'Captions',
+    navAi: 'AI Studio',
     navExport: 'Export',
     exportBtn: 'Export Video',
     langSwitch: 'عربي',
@@ -578,6 +616,15 @@ export const UI_COPY: Record<
     redo: 'Redo',
     play: 'Play',
     pause: 'Pause',
+    jumpStart: 'Start',
+    jumpEnd: 'End',
+    prevFrame: 'Prev Frame',
+    nextFrame: 'Next Frame',
+    loop: 'Loop',
+    mute: 'Mute',
+    unmute: 'Unmute',
+    landscapeLock: 'Landscape',
+    exitFullscreen: 'Exit Full',
     split: 'Split',
     duplicate: 'Duplicate',
     deleteClip: 'Delete',
@@ -585,6 +632,8 @@ export const UI_COPY: Record<
     detectBeats: 'Detect Beats',
     detectSilence: 'Find Silence',
     snap: 'Snap',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
     compare: 'Before / After',
     compareOriginal: 'Original',
     compareGraded: 'Graded',
@@ -593,6 +642,7 @@ export const UI_COPY: Record<
     autoColor: 'Auto Color',
     resetGrade: 'Reset',
     saveSnapshot: 'Save Snapshot',
+    grabFrameShort: 'Grab Frame',
     tabColor: 'Color',
     tabMotion: 'Motion',
     tabComposite: 'Blend & Key',

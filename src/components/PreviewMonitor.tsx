@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Columns2,
   Languages,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Redo2,
@@ -26,6 +28,7 @@ interface PreviewMonitorProps {
   isPlaying: boolean;
   isLooping: boolean;
   isMuted: boolean;
+  isFullscreen: boolean;
   aspectRatio: AspectRatio;
   safeZone: SafeZoneMode;
   compareSplit: number | null;
@@ -37,6 +40,7 @@ interface PreviewMonitorProps {
   onStepFrame: (delta: number) => void;
   onToggleLoop: () => void;
   onToggleMute: () => void;
+  onToggleLandscapeFullscreen: () => void;
   onAspectChange: (ratio: AspectRatio) => void;
   onSafeZoneChange: (zone: SafeZoneMode) => void;
   onCompareSplitChange: (split: number | null) => void;
@@ -54,6 +58,7 @@ export function PreviewMonitor({
   isPlaying,
   isLooping,
   isMuted,
+  isFullscreen,
   aspectRatio,
   safeZone,
   compareSplit,
@@ -65,6 +70,7 @@ export function PreviewMonitor({
   onStepFrame,
   onToggleLoop,
   onToggleMute,
+  onToggleLandscapeFullscreen,
   onAspectChange,
   onSafeZoneChange,
   onCompareSplitChange,
@@ -74,6 +80,7 @@ export function PreviewMonitor({
   onToggleLocale,
 }: PreviewMonitorProps) {
   const copy = UI_COPY[locale];
+  const isAr = locale === 'ar';
   const stageRef = useRef<HTMLDivElement>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
 
@@ -105,27 +112,29 @@ export function PreviewMonitor({
 
   return (
     <section className="flex-1 min-w-0 flex flex-col bg-[#0D1117]">
-      {/* Compact monitor utility bar */}
-      <div className="min-h-11 px-4 py-1.5 bg-[#141921] border-b border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
+      {/* Monitor utility bar — natural RTL flow in Arabic */}
+      <div className="min-h-11 px-3 lg:px-4 py-1.5 bg-[#141921] border-b border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center gap-1 border-e border-[rgba(148,163,184,0.14)] pe-2">
             <button
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
               title={`${copy.undo} (Ctrl+Z)`}
+              aria-label={copy.undo}
               className="p-1.5 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] disabled:opacity-35 disabled:pointer-events-none transition-colors"
             >
-              <Undo2 className="w-4 h-4" />
+              {isAr ? <Redo2 className="w-4 h-4" /> : <Undo2 className="w-4 h-4" />}
             </button>
             <button
               type="button"
               onClick={onRedo}
               disabled={!canRedo}
               title={`${copy.redo} (Ctrl+Y)`}
+              aria-label={copy.redo}
               className="p-1.5 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] disabled:opacity-35 disabled:pointer-events-none transition-colors"
             >
-              <Redo2 className="w-4 h-4" />
+              {isAr ? <Undo2 className="w-4 h-4" /> : <Redo2 className="w-4 h-4" />}
             </button>
           </div>
 
@@ -134,11 +143,11 @@ export function PreviewMonitor({
             <select
               value={aspectRatio}
               onChange={(e) => onAspectChange(e.target.value as AspectRatio)}
-              className="bg-[#1A212C] text-[#E6EDF3] text-xs px-2 py-1 rounded border border-[rgba(148,163,184,0.18)] font-mono"
+              className="bg-[#1A212C] text-[#E6EDF3] text-xs px-2 py-1 rounded border border-[rgba(148,163,184,0.18)]"
             >
               {ASPECT_RATIOS.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.label}
+                  {isAr ? r.labelAr : r.label}
                 </option>
               ))}
             </select>
@@ -153,14 +162,14 @@ export function PreviewMonitor({
             >
               {SAFE_ZONES.map((z) => (
                 <option key={z.id} value={z.id}>
-                  {locale === 'ar' ? z.labelAr : z.labelEn}
+                  {isAr ? z.labelAr : z.labelEn}
                 </option>
               ))}
             </select>
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => onCompareSplitChange(compareSplit === null ? 0.5 : null)}
@@ -181,13 +190,13 @@ export function PreviewMonitor({
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
           >
             <Camera className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">PNG</span>
+            <span>{copy.grabFrameShort}</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleLocale}
-            title="Switch Language / تغيير اللغة"
+            title={isAr ? 'التبديل إلى الإنجليزية' : 'Switch to Arabic'}
             className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded bg-[#1A212C] text-[#E6EDF3] hover:bg-[#212936] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
           >
             <Languages className="w-3.5 h-3.5 text-[#E59838]" />
@@ -203,7 +212,7 @@ export function PreviewMonitor({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        className={`flex-1 min-h-[240px] p-4 lg:p-5 flex items-center justify-center overflow-hidden bg-[#0A0E13] ${
+        className={`flex-1 min-h-[180px] p-3 lg:p-5 flex items-center justify-center overflow-hidden bg-[#0A0E13] ${
           compareSplit !== null ? 'cursor-ew-resize select-none' : ''
         }`}
       >
@@ -226,80 +235,106 @@ export function PreviewMonitor({
         </div>
       </div>
 
-      {/* Precision Transport Bar */}
-      <div
-        dir="ltr"
-        className="h-12 shrink-0 px-4 bg-[#141921] border-t border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-4"
-      >
-        <div className="flex items-center gap-2 font-mono tabular-nums text-xs shrink-0">
+      {/* Precision Transport Bar — authentic RTL button order for Arabic */}
+      <div className="h-12 shrink-0 px-3 lg:px-4 bg-[#141921] border-t border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-3">
+        {/* RTL Start: Timecode */}
+        <div dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums text-xs shrink-0">
           <span className="text-[#E6EDF3] font-semibold">{formatTimecode(currentTime, fps)}</span>
           <span className="text-[#8B949E]">/</span>
           <span className="text-[#8B949E]">{formatTimecode(duration, fps)}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Center: Playback controls mirrored properly in Arabic RTL */}
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => onSeek(0)}
             className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
-            title="Start"
+            title={copy.jumpStart}
+            aria-label={copy.jumpStart}
           >
-            <SkipBack className="w-4 h-4" />
+            {isAr ? <SkipForward className="w-4 h-4" /> : <SkipBack className="w-4 h-4" />}
           </button>
+
           <button
             type="button"
             onClick={() => onStepFrame(-1)}
             className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
-            title="Prev Frame (←)"
+            title={copy.prevFrame}
+            aria-label={copy.prevFrame}
           >
-            <ChevronLeft className="w-4 h-4" />
+            {isAr ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
+
           <button
             type="button"
             onClick={onTogglePlay}
             aria-label={isPlaying ? copy.pause : copy.play}
+            title={isPlaying ? copy.pause : copy.play}
             className="w-9 h-9 rounded-full bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] flex items-center justify-center transition-colors shrink-0"
           >
-            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ms-0.5" />}
+            {isPlaying ? (
+              <Pause className="w-4 h-4 fill-current" />
+            ) : (
+              <Play className={`w-4 h-4 fill-current ${isAr ? 'scale-x-[-1] me-0.5' : 'ms-0.5'}`} />
+            )}
           </button>
+
           <button
             type="button"
             onClick={() => onStepFrame(1)}
             className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
-            title="Next Frame (→)"
+            title={copy.nextFrame}
+            aria-label={copy.nextFrame}
           >
-            <ChevronRight className="w-4 h-4" />
+            {isAr ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
           </button>
+
           <button
             type="button"
             onClick={() => onSeek(duration)}
             className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
-            title="End"
+            title={copy.jumpEnd}
+            aria-label={copy.jumpEnd}
           >
-            <SkipForward className="w-4 h-4" />
+            {isAr ? <SkipBack className="w-4 h-4" /> : <SkipForward className="w-4 h-4" />}
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* RTL End: Loop, Mute, Landscape Fullscreen */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={onToggleLoop}
             className={`p-2 rounded transition-colors ${
               isLooping ? 'text-[#E59838] bg-[#E59838]/12' : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C]'
             }`}
-            title="Loop"
+            title={copy.loop}
+            aria-label={copy.loop}
           >
             <Repeat className="w-4 h-4" />
           </button>
+
           <button
             type="button"
             onClick={onToggleMute}
             className={`p-2 rounded transition-colors ${
               isMuted ? 'text-rose-400 bg-rose-500/10' : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C]'
             }`}
-            title="Mute"
+            title={isMuted ? copy.unmute : copy.mute}
+            aria-label={isMuted ? copy.unmute : copy.mute}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleLandscapeFullscreen}
+            className="p-2 rounded text-[#8B949E] hover:text-[#E59838] hover:bg-[#1A212C] transition-colors"
+            title={isFullscreen ? copy.exitFullscreen : copy.landscapeLock}
+            aria-label={isFullscreen ? copy.exitFullscreen : copy.landscapeLock}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
         </div>
       </div>

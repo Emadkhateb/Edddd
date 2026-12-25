@@ -1,6 +1,6 @@
 export type Locale = 'ar' | 'en';
 
-export type WorkspaceTab = 'editor' | 'media' | 'captions' | 'export';
+export type WorkspaceTab = 'editor' | 'media' | 'captions' | 'ai' | 'export';
 
 export type InspectorTab = 'color' | 'motion' | 'composite' | 'audio' | 'scopes';
 

@@ -250,7 +250,7 @@ export function InspectorPanel({
             {/* LUT Presets */}
             <div className="space-y-2">
               <span className="text-xs font-medium text-[#8B949E]">
-                {locale === 'ar' ? 'أنماط الألوان (LUTs)' : 'Look Presets (LUTs)'}
+                {locale === 'ar' ? 'أنماط الألوان الجاهزة' : 'Look Presets (LUTs)'}
               </span>
               <div className="grid grid-cols-3 gap-2">
                 {LUT_PRESETS.map((lut) => {
@@ -387,7 +387,7 @@ export function InspectorPanel({
 
             <div className="space-y-2 pt-3 border-t border-[rgba(148,163,184,0.12)]">
               <span className="text-xs font-medium text-[#8B949E]">
-                {locale === 'ar' ? 'منحنى السرعة (Speed Ramp)' : 'Speed Ramp Preset'}
+                {locale === 'ar' ? 'منحنى السرعة الحركي' : 'Speed Ramp Preset'}
               </span>
               <div className="grid grid-cols-2 gap-1.5">
                 {SPEED_PRESETS.map((sp) => {
@@ -596,7 +596,7 @@ export function InspectorPanel({
                   </div>
 
                   <SliderRow
-                    label={locale === 'ar' ? 'الحساسية (Tolerance)' : 'Tolerance'}
+                    label={locale === 'ar' ? 'درجة الحساسية' : 'Tolerance'}
                     value={clip.chromaKey.tolerance}
                     min={0}
                     max={100}

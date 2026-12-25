@@ -4,6 +4,8 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCw } from 'lucide-react';
+import { AiStudioView } from './components/AiStudioView';
 import { CaptionsView } from './components/CaptionsView';
 import { ExportView } from './components/ExportView';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -15,6 +17,7 @@ import {
   DEFAULT_CHROMA,
   DEFAULT_GRADE,
   DEFAULT_MOTION,
+  SAFE_ZONES,
   SAMPLE_MEDIA_ASSETS,
   UI_COPY,
   createInitialProject,
@@ -23,6 +26,7 @@ import {
   AspectRatio,
   AudioTrackState,
   CaptionItem,
+  ColorGrade,
   InspectorTab,
   Locale,
   MediaAsset,
@@ -81,6 +85,23 @@ function loadSnapshots(): ProjectSnapshot[] {
   return [];
 }
 
+async function lockLandscapeOrientation(): Promise<boolean> {
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+    const orient = screen.orientation as ScreenOrientation & {
+      lock?: (mode: 'landscape') => Promise<void>;
+    };
+    if (orient && typeof orient.lock === 'function') {
+      await orient.lock('landscape');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [locale, setLocale] = useState<Locale>('ar');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
@@ -95,6 +116,10 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [dismissedPortraitGate, setDismissedPortraitGate] = useState(false);
+
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [compareSplit, setCompareSplit] = useState<number | null>(null);
@@ -120,8 +145,59 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
+
+  // Track portrait mobile state & attempt automatic landscape orientation lock
+  useEffect(() => {
+    const checkOrientation = () => {
+      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 900;
+      setIsPortraitMobile(portrait);
+      if (!portrait) setDismissedPortraitGate(false);
+    };
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    document.addEventListener('fullscreenchange', handleFsChange);
+
+    // Best-effort auto-lock when opened inside supporting browsers/PWAs
+    const orient = screen.orientation as ScreenOrientation & {
+      lock?: (mode: 'landscape') => Promise<void>;
+    };
+    if (orient && typeof orient.lock === 'function') {
+      orient.lock('landscape').catch(() => undefined);
+    }
+
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+      document.removeEventListener('fullscreenchange', handleFsChange);
+    };
+  }, []);
+
+  const handleToggleLandscapeFullscreen = useCallback(async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => undefined);
+      const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      if (orient && typeof orient.unlock === 'function') orient.unlock();
+      return;
+    }
+    const ok = await lockLandscapeOrientation();
+    if (ok) {
+      setDismissedPortraitGate(true);
+      showToast(locale === 'ar' ? 'تم تفعيل الوضع الأفقي بملء الشاشة' : 'Landscape fullscreen enabled');
+    } else {
+      showToast(
+        locale === 'ar'
+          ? 'يرجى تدوير الجهاز يدوياً للوضع الأفقي'
+          : 'Please rotate your device horizontally'
+      );
+    }
+  }, [locale, showToast]);
 
   // Sync HTML direction & language for authentic Arabic RTL / English LTR
   useEffect(() => {
@@ -188,7 +264,7 @@ export default function App() {
     };
   }, [project.clips]);
 
-  // Sync HTMLAudioElement for uploaded custom audio tracks
+  // Sync HTMLAudioElement for uploaded / AI-generated audio tracks
   useEffect(() => {
     if (project.audio.src) {
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
@@ -201,6 +277,13 @@ export default function App() {
     }
   }, [project.audio.src, project.audio.volume, project.audio.muted]);
 
+  // Safe zone localized label
+  const safeZoneLabel = useMemo(() => {
+    const found = SAFE_ZONES.find((z) => z.id === project.safeZone);
+    if (!found || found.id === 'none') return undefined;
+    return locale === 'ar' ? found.labelAr : found.labelEn;
+  }, [project.safeZone, locale]);
+
   // Render helper
   const drawFrame = useCallback(
     (time: number) => {
@@ -209,7 +292,6 @@ export default function App() {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      // Sync video element time if active clip is video
       const activeClip = project.clips.find((c) => time >= c.start && time < c.start + c.duration);
       if (activeClip && activeClip.kind === 'video') {
         const vid = mediaMapRef.current.get(activeClip.src);
@@ -233,9 +315,10 @@ export default function App() {
           original: copy.compareOriginal,
           graded: copy.compareGraded,
         },
+        safeZoneLabel,
       });
     },
-    [project, compareSplit, copy.compareOriginal, copy.compareGraded]
+    [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel]
   );
 
   useEffect(() => {
@@ -280,7 +363,6 @@ export default function App() {
         }
       }
 
-      // Apply fade-in / fade-out envelope on audio playback
       if (!project.audio.muted) {
         const fadeInFactor = project.audio.fadeIn > 0 ? Math.min(1, next / project.audio.fadeIn) : 1;
         const fadeOutFactor =
@@ -304,17 +386,14 @@ export default function App() {
   }, [isPlaying, duration, isLooping, project.audio.muted, project.audio.src, project.audio.isAmbientSynth, project.audio.volume, project.audio.fadeIn, project.audio.fadeOut, project.audio.start]);
 
   // History-aware project updater
-  const commitProject = useCallback(
-    (updater: (prev: ProjectState) => ProjectState) => {
-      setProject((prev) => {
-        const next = updater(prev);
-        setPast((p) => [...p.slice(-39), prev]);
-        setFuture([]);
-        return next;
-      });
-    },
-    []
-  );
+  const commitProject = useCallback((updater: (prev: ProjectState) => ProjectState) => {
+    setProject((prev) => {
+      const next = updater(prev);
+      setPast((p) => [...p.slice(-39), prev]);
+      setFuture([]);
+      return next;
+    });
+  }, []);
 
   const handleUndo = useCallback(() => {
     setPast((p) => {
@@ -406,7 +485,6 @@ export default function App() {
       const remaining = prev.clips
         .filter((c) => c.id !== selectedClip.id)
         .sort((a, b) => a.start - b.start);
-      // Ripple close timeline gaps smoothly
       let cursor = 0;
       const rippled = remaining.map((c) => {
         const next = { ...c, start: Number(cursor.toFixed(2)) };
@@ -508,7 +586,6 @@ export default function App() {
         // fallback below
       }
     }
-    // Find quiet dips from existing waveform peaks
     const quiet = project.audio.peaks
       .map((p, idx) => ({ p, t: Number(((idx / project.audio.peaks.length) * duration).toFixed(2)) }))
       .filter((x) => x.p < 0.28)
@@ -543,6 +620,74 @@ export default function App() {
       locale === 'ar' ? 'تمت الموازنة اللونية التلقائية للقطة' : 'Applied auto color balance'
     );
   }, [selectedClip, commitProject, locale, showToast]);
+
+  // Capture clean current frame (JPEG base64) for AI Smart Color Director
+  const handleCaptureFrameBase64 = useCallback((): string | null => {
+    const off = document.createElement('canvas');
+    off.width = 640;
+    off.height = 360;
+    const ctx = off.getContext('2d');
+    if (!ctx) return null;
+    renderProjectFrame(ctx, project, timeRef.current, {
+      mediaMap: mediaMapRef.current,
+      showSafeZone: false,
+      compareSplit: null,
+    });
+    return off.toDataURL('image/jpeg', 0.8);
+  }, [project]);
+
+  // Apply AI Voiceover directly onto Timeline Audio Track
+  const handleApplyVoiceover = useCallback(
+    async (audioUrl: string, label: string) => {
+      let peaks = project.audio.peaks;
+      let dur = duration;
+      try {
+        const analysis = await analyzeAudioBuffer(audioUrl, 108);
+        peaks = analysis.peaks;
+        dur = Math.max(2, Number(analysis.duration.toFixed(2)));
+      } catch {
+        // fallback if decoding fails
+      }
+      commitProject((prev) => ({
+        ...prev,
+        audio: {
+          ...prev.audio,
+          name: label,
+          src: audioUrl,
+          isAmbientSynth: false,
+          start: 0,
+          duration: dur,
+          volume: 0.9,
+          muted: false,
+          peaks,
+        },
+      }));
+      setActiveTab('editor');
+      showToast(
+        locale === 'ar'
+          ? 'تم إدراج التعليق الصوتي على المخطط الزمني'
+          : 'AI voiceover added to timeline'
+      );
+    },
+    [project.audio.peaks, duration, commitProject, locale, showToast]
+  );
+
+  // Apply AI Color Grade to selected clip
+  const handleApplyAiGrade = useCallback(
+    (patch: Partial<ColorGrade>, note: string) => {
+      if (!selectedClip) return;
+      commitProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) =>
+          c.id === selectedClip.id ? { ...c, grade: { ...c.grade, ...patch, lutId: 'custom' } } : c
+        ),
+      }));
+      setActiveTab('editor');
+      setInspectorTab('color');
+      showToast(note || (locale === 'ar' ? 'تم تطبيق التلوين الذكي' : 'Applied AI color grade'));
+    },
+    [selectedClip, commitProject, locale, showToast]
+  );
 
   // Media Import
   const handleImportFiles = useCallback(
@@ -653,7 +798,7 @@ export default function App() {
         project: JSON.parse(JSON.stringify(project)) as ProjectState,
       };
       setSnapshots((prev) => [snap, ...prev].slice(0, 12));
-      showToast(locale === 'ar' ? 'تم حفظ لقطة المشروع محلياً' : 'Snapshot saved locally');
+      showToast(locale === 'ar' ? 'تم حفظ نسخة المشروع محلياً' : 'Snapshot saved locally');
     },
     [project, locale, showToast]
   );
@@ -707,7 +852,7 @@ export default function App() {
     (raw: string) => {
       const items = importSRTText(raw);
       if (items.length === 0) {
-        showToast(locale === 'ar' ? 'تعذّرت قراءة ملف SRT' : 'No captions found in file');
+        showToast(locale === 'ar' ? 'تعذّرت قراءة ملف الترجمة' : 'No captions found in file');
         return;
       }
       commitProject((prev) => ({ ...prev, captions: items }));
@@ -725,7 +870,7 @@ export default function App() {
   const handleGrabFrame = useCallback(() => {
     if (canvasRef.current) {
       exportCurrentFramePNG(canvasRef.current, project.title);
-      showToast(locale === 'ar' ? 'تم حفظ الإطار PNG' : 'Saved frame PNG');
+      showToast(locale === 'ar' ? 'تم حفظ الإطار الحالي كصورة' : 'Saved frame PNG');
     } else {
       const off = document.createElement('canvas');
       off.width = 1280;
@@ -734,7 +879,7 @@ export default function App() {
       if (ctx) {
         renderProjectFrame(ctx, project, currentTime, { mediaMap: mediaMapRef.current });
         exportCurrentFramePNG(off, project.title);
-        showToast(locale === 'ar' ? 'تم حفظ الإطار PNG' : 'Saved frame PNG');
+        showToast(locale === 'ar' ? 'تم حفظ الإطار الحالي كصورة' : 'Saved frame PNG');
       }
     }
   }, [project, currentTime, locale, showToast]);
@@ -756,10 +901,17 @@ export default function App() {
         handleAddMarker();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setCurrentTime((t) => Math.min(duration, Number((t + 1 / project.fps).toFixed(3))));
+        // Respect RTL vs LTR frame step direction
+        const dirDelta = locale === 'ar' ? -1 : 1;
+        setCurrentTime((t) =>
+          Math.max(0, Math.min(duration, Number((t + dirDelta / project.fps).toFixed(3))))
+        );
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setCurrentTime((t) => Math.max(0, Number((t - 1 / project.fps).toFixed(3))));
+        const dirDelta = locale === 'ar' ? 1 : -1;
+        setCurrentTime((t) =>
+          Math.max(0, Math.min(duration, Number((t + dirDelta / project.fps).toFixed(3))))
+        );
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -774,7 +926,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [duration, project.fps, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip]);
+  }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip]);
 
   return (
     <div className="h-screen w-full overflow-hidden bg-[#0D1117] text-[#E6EDF3] flex flex-col">
@@ -786,8 +938,44 @@ export default function App() {
       />
 
       {activeTab === 'editor' && (
-        <main className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        <main className="flex-1 min-h-0 flex flex-col relative">
+          {/* Portrait mobile gate encouraging / forcing horizontal landscape editing */}
+          {isPortraitMobile && !dismissedPortraitGate && (
+            <div className="fixed inset-0 z-50 bg-[#0D1117]/96 flex flex-col items-center justify-center p-6 text-center gap-5">
+              <div className="w-16 h-16 rounded-full bg-[#1A212C] border border-[#E59838]/50 flex items-center justify-center text-[#E59838]">
+                <RotateCw className="w-8 h-8" />
+              </div>
+              <div className="space-y-2 max-w-xs">
+                <h2 className="text-lg font-semibold text-[#E6EDF3]">
+                  {locale === 'ar' ? 'شاشة المونتاج تعمل بالوضع الأفقي' : 'Rotate to Landscape'}
+                </h2>
+                <p className="text-sm text-[#8B949E] leading-relaxed">
+                  {locale === 'ar'
+                    ? 'لأفضل مساحة معاينة وتحكّم كامل في المخطط الزمني، اضغط لتفعيل الوضع الأفقي أو أدِر جهازك.'
+                    : 'For full monitor visibility and timeline control, lock landscape orientation or rotate your device.'}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2.5 w-full max-w-xs">
+                <button
+                  type="button"
+                  onClick={handleToggleLandscapeFullscreen}
+                  className="w-full py-3 px-4 rounded-md bg-[#E59838] text-[#0D1117] text-sm font-semibold hover:bg-[#F0A84D]"
+                >
+                  {locale === 'ar' ? 'تفعيل الوضع الأفقي الآن' : 'Enter Landscape Mode'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedPortraitGate(true)}
+                  className="w-full py-2.5 px-4 rounded-md text-xs text-[#8B949E] hover:text-[#E6EDF3]"
+                >
+                  {locale === 'ar' ? 'متابعة بدون تدوير' : 'Continue anyway'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Horizontal editing layout on both desktop and landscape mobile */}
+          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row">
             <PreviewMonitor
               canvasRef={canvasRef}
               currentTime={currentTime}
@@ -796,6 +984,7 @@ export default function App() {
               isPlaying={isPlaying}
               isLooping={isLooping}
               isMuted={project.audio.muted}
+              isFullscreen={isFullscreen}
               aspectRatio={project.aspectRatio}
               safeZone={project.safeZone}
               compareSplit={compareSplit}
@@ -809,6 +998,7 @@ export default function App() {
               }
               onToggleLoop={() => setIsLooping((l) => !l)}
               onToggleMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
+              onToggleLandscapeFullscreen={handleToggleLandscapeFullscreen}
               onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
               onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
               onCompareSplitChange={setCompareSplit}
@@ -902,6 +1092,30 @@ export default function App() {
           onExportVTT={() => {
             exportVTT(project);
             showToast(copy.downloadReady);
+          }}
+        />
+      )}
+
+      {activeTab === 'ai' && (
+        <AiStudioView
+          project={project}
+          duration={duration}
+          locale={locale}
+          onCaptureFrameBase64={handleCaptureFrameBase64}
+          onApplyCaptions={(items) => {
+            commitProject((prev) => ({ ...prev, captions: items }));
+            setActiveTab('editor');
+            showToast(
+              locale === 'ar'
+                ? `تم إدراج ${items.length} جملة ترجمة على المخطط الزمني`
+                : `Inserted ${items.length} captions onto timeline`
+            );
+          }}
+          onApplyVoiceover={handleApplyVoiceover}
+          onApplyAiGrade={handleApplyAiGrade}
+          onUpdateProjectTitle={(title) => {
+            setProject((prev) => ({ ...prev, title }));
+            showToast(locale === 'ar' ? 'تم تحديث اسم المشروع' : 'Project title updated');
           }}
         />
       )}

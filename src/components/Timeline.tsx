@@ -258,7 +258,8 @@ export function Timeline({
               type="button"
               onClick={() => onZoomChange(Math.max(0.5, Number((zoom - 0.2).toFixed(2))))}
               className="p-1 text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label="Zoom out"
+              aria-label={copy.zoomOut}
+              title={copy.zoomOut}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -275,7 +276,8 @@ export function Timeline({
               type="button"
               onClick={() => onZoomChange(Math.min(2.4, Number((zoom + 0.2).toFixed(2))))}
               className="p-1 text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label="Zoom in"
+              aria-label={copy.zoomIn}
+              title={copy.zoomIn}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -302,7 +304,8 @@ export function Timeline({
               type="button"
               onClick={onToggleAudioMute}
               className="p-1 rounded hover:bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label="Mute audio track"
+              aria-label={audio.muted ? copy.unmute : copy.mute}
+              title={audio.muted ? copy.unmute : copy.mute}
             >
               {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>

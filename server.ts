@@ -1,0 +1,371 @@
+import express from 'express';
+import dotenv from 'dotenv';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+const app = express();
+app.use(express.json({ limit: '20mb' }));
+
+// Shared Gemini client for text & multimodal tasks
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+// Dedicated v1beta client for TTS & Audio Transcription models
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+function ensureApiKey(res: express.Response): boolean {
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(500).json({
+      error: 'مفتاح الذكاء الاصطناعي غير مضبوط على الخادم. يرجى التحقق من لوحة الإعدادات والأسرار.',
+    });
+    return false;
+  }
+  return true;
+}
+
+function formatApiError(err: unknown): { status: number; message: string } {
+  const e = err as { status?: number; message?: string };
+  const msg = e?.message || 'حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي.';
+  if (e?.status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+    return { status: 429, message: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' };
+  }
+  if (e?.status === 403 || e?.status === 400 || msg.includes('API_KEY_INVALID')) {
+    return { status: e?.status || 400, message: 'تعذّر التحقق من صلاحية مفتاح الذكاء الاصطناعي.' };
+  }
+  return { status: e?.status && e.status >= 400 ? e.status : 500, message: msg };
+}
+
+// 1. AI Script & Scene Planner
+app.post('/api/ai/script', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { topic, tone, platform, durationSec, locale } = req.body || {};
+  if (!topic || typeof topic !== 'string' || topic.trim().length < 2) {
+    res.status(400).json({ error: 'يرجى كتابة موضوع الفيديو أولاً.' });
+    return;
+  }
+
+  const targetDur = Math.max(8, Math.min(180, Number(durationSec) || 18));
+  const langLabel = locale === 'en' ? 'English' : 'Arabic (Modern Standard, crisp and natural)';
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: `You are a senior video director and scriptwriter. Write engaging, tight, ready-to-record video scripts in ${langLabel}. Keep narration punchy and fit cleanly within ${targetDur} seconds. Output strictly valid JSON matching the schema.`,
+      input: `Topic: ${topic.trim()}\nTone: ${String(tone || 'سينمائي')}\nPlatform: ${String(platform || 'ريلز / تيك توك')}\nTarget Duration: ${targetDur} seconds`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Short catchy video title' },
+            hook: { type: 'string', description: 'Strong opening hook for the first 3 seconds' },
+            voiceoverText: {
+              type: 'string',
+              description: 'Complete natural voiceover script ready for narration',
+            },
+            scenes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  start: { type: 'number', description: 'Start time in seconds' },
+                  end: { type: 'number', description: 'End time in seconds' },
+                  caption: { type: 'string', description: 'Short on-screen caption text' },
+                  visualNote: { type: 'string', description: 'Brief camera/editing direction' },
+                },
+                required: ['start', 'end', 'caption', 'visualNote'],
+              },
+            },
+          },
+          required: ['title', 'hook', 'voiceoverText', 'scenes'],
+        },
+      },
+      store: false,
+    });
+
+    const raw = interaction.output_text?.trim() || '{}';
+    res.json(JSON.parse(raw));
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 2. AI Voiceover Generator (TTS -> complete WAV file)
+app.post('/api/ai/voiceover', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { text, voice, style, locale } = req.body || {};
+  if (!text || typeof text !== 'string' || text.trim().length < 2) {
+    res.status(400).json({ error: 'يرجى إدخال نص التعليق الصوتي أولاً.' });
+    return;
+  }
+
+  const allowedVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+  const selectedVoice = allowedVoices.includes(voice) ? voice : 'Charon';
+  const styleDesc =
+    typeof style === 'string' && style.trim()
+      ? style.trim()
+      : 'Clear, warm, expressive Arabic documentary narrator with natural pacing';
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: text.trim().slice(0, 2200),
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: styleDesc,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: locale === 'en' ? 'en-US' : 'ar-XA',
+            voice: selectedVoice,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      res.status(502).json({ error: 'لم يتم إرجاع ملف صوتي من الخدمة. حاول صياغة النص مجدداً.' });
+      return;
+    }
+
+    res.json({
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+    });
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 3. AI Smart Color Director (multimodal frame analysis -> exact grading sliders)
+app.post('/api/ai/auto-color', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { imageBase64, mood, locale } = req.body || {};
+  if (!imageBase64 || typeof imageBase64 !== 'string') {
+    res.status(400).json({ error: 'لم تتوفّر لقطة إطار لتحليلها.' });
+    return;
+  }
+
+  const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  const langLabel = locale === 'en' ? 'English' : 'Arabic';
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: `You are a professional DaVinci Resolve colorist. Analyze the video frame and return refined, cinematic color-grading adjustments matching the requested mood. Keep values subtle and tasteful. Write "note" in ${langLabel}.`,
+      input: [
+        {
+          type: 'image',
+          mime_type: 'image/jpeg',
+          data: cleanBase64,
+        },
+        {
+          type: 'text',
+          text: `Target mood: ${String(mood || 'سينمائي متوازن')}`,
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            exposure: { type: 'integer' },
+            contrast: { type: 'integer' },
+            highlights: { type: 'integer' },
+            shadows: { type: 'integer' },
+            saturation: { type: 'integer' },
+            temperature: { type: 'integer' },
+            tint: { type: 'integer' },
+            fade: { type: 'integer' },
+            vignette: { type: 'integer' },
+            grain: { type: 'integer' },
+            note: { type: 'string', description: 'Short explanation of the look applied' },
+          },
+          required: [
+            'exposure',
+            'contrast',
+            'highlights',
+            'shadows',
+            'saturation',
+            'temperature',
+            'tint',
+            'fade',
+            'vignette',
+            'grain',
+            'note',
+          ],
+        },
+      },
+      store: false,
+    });
+
+    const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+    const clamp = (n: unknown, min: number, max: number) =>
+      Math.max(min, Math.min(max, Math.round(Number(n) || 0)));
+
+    res.json({
+      exposure: clamp(parsed.exposure, -45, 45),
+      contrast: clamp(parsed.contrast, -30, 50),
+      highlights: clamp(parsed.highlights, -50, 40),
+      shadows: clamp(parsed.shadows, -40, 50),
+      saturation: clamp(parsed.saturation, -100, 50),
+      temperature: clamp(parsed.temperature, -50, 50),
+      tint: clamp(parsed.tint, -35, 35),
+      fade: clamp(parsed.fade, 0, 45),
+      vignette: clamp(parsed.vignette, 0, 60),
+      grain: clamp(parsed.grain, 0, 45),
+      note: String(parsed.note || ''),
+    });
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 4. AI Publishing Pack (Titles, Description, Hashtags, Editing Tips)
+app.post('/api/ai/viral-pack', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { projectTitle, captions, platform, locale } = req.body || {};
+  const captionText = Array.isArray(captions) ? captions.join(' | ') : '';
+  const langLabel = locale === 'en' ? 'English' : 'Arabic';
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: `You are a social video packaging specialist. Create high-retention titles, description, hashtags, and practical editing tips in ${langLabel}. Output strictly valid JSON.`,
+      input: `Project Title: ${String(projectTitle || '')}\nPlatform: ${String(platform || 'ريلز / يوتيوب')}\nTimeline Captions: ${captionText}`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            titles: { type: 'array', items: { type: 'string' } },
+            description: { type: 'string' },
+            hashtags: { type: 'array', items: { type: 'string' } },
+            pinnedComment: { type: 'string' },
+            editingTips: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['titles', 'description', 'hashtags', 'pinnedComment', 'editingTips'],
+        },
+      },
+      store: false,
+    });
+
+    res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 5. AI Audio Transcription -> Timeline Captions
+app.post('/api/ai/transcribe', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { audioBase64, mimeType, locale } = req.body || {};
+  if (!audioBase64 || typeof audioBase64 !== 'string') {
+    res.status(400).json({ error: 'يرجى اختيار ملف صوتي للتفريغ.' });
+    return;
+  }
+
+  const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+  const prompt =
+    locale === 'en'
+      ? 'Transcribe this audio accurately with natural punctuation.'
+      : 'فرّغ هذا المقطع الصوتي بدقّة تامة وباللغة التي يتحدث بها المتكلم مع علامات الترقيم.';
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        {
+          type: 'audio',
+          data: cleanBase64,
+          mime_type: String(mimeType || 'audio/wav'),
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      store: false,
+    });
+
+    res.json({ text: interaction.output_text?.trim() || '' });
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+async function startServer() {
+  const isProd = process.env.NODE_ENV === 'production';
+  if (isProd) {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+
+    app.get('*', async (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (e) {
+        next(e);
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`ClearCut Studio server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

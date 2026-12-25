@@ -26,9 +26,9 @@ export function ScopesPanel({ sourceCanvasRef, renderTick, locale }: ScopesPanel
   }, [mode, renderTick, sourceCanvasRef]);
 
   const modes: { id: ScopeMode; labelAr: string; labelEn: string }[] = [
-    { id: 'histogram', labelAr: 'هستوغرام RGB', labelEn: 'Histogram' },
-    { id: 'waveform', labelAr: 'موجة إضاءة', labelEn: 'Waveform' },
-    { id: 'parade', labelAr: 'عرض قنوات', labelEn: 'RGB Parade' },
+    { id: 'histogram', labelAr: 'التوزيع اللوني', labelEn: 'Histogram' },
+    { id: 'waveform', labelAr: 'موجة الإضاءة', labelEn: 'Waveform' },
+    { id: 'parade', labelAr: 'قنوات الألوان', labelEn: 'RGB Parade' },
   ];
 
   return (

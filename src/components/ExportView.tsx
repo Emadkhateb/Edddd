@@ -50,7 +50,7 @@ export function ExportView({
       } else {
         setErrMsg(
           locale === 'ar'
-            ? 'المتصفح لا يدعم تسجيل WebM حالياً. يمكنك حفظ الإطار بصيغة PNG أو تصدير EDL.'
+            ? 'المتصفح لا يدعم تسجيل الفيديو حالياً. يمكنك حفظ الإطار كصورة أو تصدير قائمة التقطيع.'
             : 'WebM MediaRecorder is unavailable in this browser. Try PNG or EDL export.'
         );
       }
@@ -210,7 +210,7 @@ export function ExportView({
               <div className="space-y-0.5">
                 <div className="text-sm font-medium text-[#E6EDF3]">{copy.exportVtt}</div>
                 <div className="text-xs text-[#8B949E]">
-                  {locale === 'ar' ? 'ترجمات الويب (WebVTT)' : 'Web video text tracks'}
+                  {locale === 'ar' ? 'ملف ترجمة متوافق مع المتصفح والمنصّات' : 'Web video text tracks'}
                 </div>
               </div>
               <Subtitles className="w-4 h-4 text-[#8B949E] shrink-0" />
@@ -224,7 +224,7 @@ export function ExportView({
               <div className="space-y-0.5">
                 <div className="text-sm font-medium text-[#E6EDF3]">{copy.exportEdl}</div>
                 <div className="text-xs text-[#8B949E]">
-                  {locale === 'ar' ? 'CMX 3600 لبريمير ودا فينشي' : 'CMX 3600 timeline list'}
+                  {locale === 'ar' ? 'مناسب لفتحه في برامج المونتاج المكتبية' : 'CMX 3600 timeline list'}
                 </div>
               </div>
               <FileCode2 className="w-4 h-4 text-[#E59838] shrink-0" />
@@ -238,7 +238,7 @@ export function ExportView({
               <div className="space-y-0.5">
                 <div className="text-sm font-medium text-[#E6EDF3]">{copy.exportJson}</div>
                 <div className="text-xs text-[#8B949E]">
-                  {locale === 'ar' ? 'أرشيف المشروع الكامل للاستعادة' : 'Complete ClearCut JSON project'}
+                  {locale === 'ar' ? 'أرشيف المشروع الكامل للاستعادة لاحقاً' : 'Complete ClearCut JSON project'}
                 </div>
               </div>
               <FileJson className="w-4 h-4 text-[#8B949E] shrink-0" />

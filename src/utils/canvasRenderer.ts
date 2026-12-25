@@ -4,6 +4,7 @@ export interface RenderOptions {
   showSafeZone?: boolean;
   compareSplit?: number | null; // 0..1 vertical divider position, null = off
   compareLabels?: { original: string; graded: string };
+  safeZoneLabel?: string;
   mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>;
   forceFullQuality?: boolean;
 }
@@ -320,7 +321,13 @@ function drawCaptions(
   }
 }
 
-function drawSafeZoneOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, mode: SafeZoneMode) {
+function drawSafeZoneOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mode: SafeZoneMode,
+  label?: string
+) {
   if (mode === 'none') return;
   ctx.save();
   ctx.strokeStyle = 'rgba(229, 152, 56, 0.65)';
@@ -350,8 +357,12 @@ function drawSafeZoneOverlay(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(229, 152, 56, 0.95)';
   ctx.font = '600 12px "IBM Plex Sans Arabic", "JetBrains Mono", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(mode === 'broadcast' ? 'Action / Title Safe' : `${mode.toUpperCase()} Safe Area`, 14, 22);
+  const displayLabel =
+    label ||
+    (mode === 'broadcast' ? 'Action / Title Safe' : `${mode.toUpperCase()} Safe Area`);
+  ctx.direction = /[\u0600-\u06FF]/.test(displayLabel) ? 'rtl' : 'ltr';
+  ctx.textAlign = ctx.direction === 'rtl' ? 'right' : 'left';
+  ctx.fillText(displayLabel, ctx.direction === 'rtl' ? w - 16 : 16, 22);
   ctx.restore();
 }
 
@@ -536,7 +547,7 @@ export function renderProjectFrame(
 
   // Platform Safe Zones overlay
   if (options.showSafeZone && project.safeZone !== 'none') {
-    drawSafeZoneOverlay(ctx, w, h, project.safeZone);
+    drawSafeZoneOverlay(ctx, w, h, project.safeZone, options.safeZoneLabel);
   }
 }
 
