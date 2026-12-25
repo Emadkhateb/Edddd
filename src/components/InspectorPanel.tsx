@@ -1,5 +1,18 @@
-import React from 'react';
-import { Activity, RotateCcw, Wand2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  FolderOpen,
+  Layers,
+  Music,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Type,
+  Wand2,
+  Zap,
+} from 'lucide-react';
 import {
   BLEND_MODES,
   DEFAULT_GRADE,
@@ -11,37 +24,47 @@ import {
 import {
   AudioTrackState,
   BlendMode,
+  CaptionItem,
   ColorGrade,
   InspectorTab,
   Locale,
+  MediaAsset,
   SpeedRampId,
   TransitionType,
   VideoClip,
 } from '../types/editor';
 import { ScopesPanel } from './ScopesPanel';
 
+type ExtendedInspectorTab = InspectorTab | 'library' | 'titles';
+
 interface InspectorPanelProps {
   activeTab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   clip: VideoClip | null;
+  captions: CaptionItem[];
+  assets: MediaAsset[];
   audio: AudioTrackState;
   sourceCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   renderTick: number;
   locale: Locale;
   onUpdateClip: (id: string, updater: (clip: VideoClip) => VideoClip) => void;
   onUpdateAudio: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onAddAssetToTimeline: (asset: MediaAsset) => void;
+  onAddCaption: () => void;
+  onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
   onAutoColor: () => void;
+  onOpenAiStudio: () => void;
   onDetectBeats: () => void;
   onDetectSilence: () => void;
 }
 
-function SliderRow({
+function ParameterRow({
   label,
   value,
   min,
   max,
   step = 1,
-  unit = '',
+  resetTo = 0,
   onChange,
 }: {
   label: string;
@@ -49,18 +72,12 @@ function SliderRow({
   min: number;
   max: number;
   step?: number;
-  unit?: string;
+  resetTo?: number;
   onChange: (next: number) => void;
 }) {
   return (
-    <label className="block space-y-1.5">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-[#8B949E]">{label}</span>
-        <span className="font-mono tabular-nums text-[#E6EDF3]">
-          {step < 1 ? value.toFixed(2) : Math.round(value)}
-          {unit}
-        </span>
-      </div>
+    <div className="grid grid-cols-[minmax(76px,98px)_1fr_56px_18px_12px] items-center gap-2 py-1 text-[11px]">
+      <span className="text-[#C5CDD9] truncate">{label}</span>
       <input
         type="range"
         min={min}
@@ -70,7 +87,32 @@ function SliderRow({
         onChange={(e) => onChange(Number(e.target.value))}
         className="studio-range w-full"
       />
-    </label>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={step < 1 ? Number(value.toFixed(2)) : Math.round(value)}
+        onChange={(e) => {
+          const parsed = Number(e.target.value);
+          if (!Number.isNaN(parsed)) onChange(Math.max(min, Math.min(max, parsed)));
+        }}
+        dir="ltr"
+        className="w-full h-6 px-1.5 text-center bg-[#191C22] text-[#E2E8F0] font-mono tabular-nums text-[11px] rounded-sm border border-[rgba(180,194,214,0.2)]"
+      />
+      <button
+        type="button"
+        onClick={() => onChange(resetTo)}
+        title="Reset"
+        className="text-[#8B949E] hover:text-[#E88224] flex items-center justify-center"
+      >
+        <RotateCcw className="w-3 h-3" />
+      </button>
+      <span
+        aria-hidden="true"
+        className={`w-2 h-2 rotate-45 mx-auto ${value !== resetTo ? 'bg-[#E88224]' : 'bg-[#5C6676]'}`}
+      />
+    </div>
   );
 }
 
@@ -78,564 +120,590 @@ export function InspectorPanel({
   activeTab,
   onTabChange,
   clip,
+  captions,
+  assets,
   audio,
   sourceCanvasRef,
   renderTick,
   locale,
   onUpdateClip,
   onUpdateAudio,
+  onAddAssetToTimeline,
+  onAddCaption,
+  onUpdateCaption,
   onAutoColor,
+  onOpenAiStudio,
   onDetectBeats,
   onDetectSilence,
 }: InspectorPanelProps) {
   const copy = UI_COPY[locale];
+  const isAr = locale === 'ar';
+  const [panelMode, setPanelMode] = useState<ExtendedInspectorTab>(activeTab);
 
-  const tabs: { id: InspectorTab; label: string }[] = [
-    { id: 'color', label: copy.tabColor },
-    { id: 'motion', label: copy.tabMotion },
-    { id: 'composite', label: copy.tabComposite },
-    { id: 'audio', label: copy.tabAudio },
-    { id: 'scopes', label: copy.tabScopes },
-  ];
+  useEffect(() => {
+    setPanelMode(activeTab);
+  }, [activeTab]);
+
+  const selectMode = (mode: ExtendedInspectorTab) => {
+    setPanelMode(mode);
+    if (mode !== 'library' && mode !== 'titles') {
+      onTabChange(mode);
+    }
+  };
 
   const patchGrade = (patch: Partial<ColorGrade>) => {
     if (!clip) return;
     onUpdateClip(clip.id, (c) => ({ ...c, grade: { ...c.grade, ...patch } }));
   };
 
+  const railTools: { id: ExtendedInspectorTab; icon: React.ReactNode; label: string }[] = [
+    { id: 'library', icon: <FolderOpen className="w-4 h-4" />, label: isAr ? 'المكتبة' : 'Library' },
+    { id: 'color', icon: <SlidersHorizontal className="w-4 h-4" />, label: copy.tabColor },
+    { id: 'motion', icon: <Zap className="w-4 h-4" />, label: copy.tabMotion },
+    { id: 'composite', icon: <Layers className="w-4 h-4" />, label: copy.tabComposite },
+    { id: 'titles', icon: <Type className="w-4 h-4" />, label: copy.captionTrack },
+    { id: 'audio', icon: <Music className="w-4 h-4" />, label: copy.tabAudio },
+    { id: 'scopes', icon: <BarChart3 className="w-4 h-4" />, label: copy.tabScopes },
+  ];
+
+  const headerTabs: { id: ExtendedInspectorTab; label: string }[] = [
+    { id: 'library', label: isAr ? 'المكتبة' : 'Library' },
+    { id: 'color', label: isAr ? 'الألوان' : 'Color' },
+    { id: 'composite', label: isAr ? 'الكروما' : 'Key/Mask' },
+    { id: 'motion', label: isAr ? 'الحركة' : 'Motion' },
+    { id: 'titles', label: isAr ? 'النصوص' : 'Title' },
+  ];
+
   return (
-    <aside className="w-full lg:w-[340px] xl:w-[360px] shrink-0 bg-[#141921] border-s border-[rgba(148,163,184,0.14)] flex flex-col min-h-0">
-      {/* Inspector Tab Strip */}
-      <div className="px-3 pt-2.5 border-b border-[rgba(148,163,184,0.14)] flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onTabChange(tab.id)}
-              className={`relative px-2.5 pb-2.5 pt-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                isActive ? 'text-[#E59838]' : 'text-[#8B949E] hover:text-[#E6EDF3]'
-              }`}
-            >
-              {tab.label}
-              {isActive && <span className="absolute inset-x-1 bottom-0 h-[2px] bg-[#E59838]" />}
-            </button>
-          );
-        })}
+    <aside className="w-full lg:w-[44%] xl:w-[42%] shrink-0 bg-[#232730] border border-[#111419] flex flex-col min-h-0">
+      {/* Top Panel Mode Bar (Library | Editor | Mask/Key | Title) */}
+      <div className="h-8 shrink-0 bg-[#2A2F3A] border-b border-[#111419] px-1.5 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-0.5">
+          {headerTabs.map((t) => {
+            const active = panelMode === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectMode(t.id)}
+                className={`px-2.5 h-8 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  active
+                    ? 'text-[#E88224] border-[#E88224] bg-[#232730]'
+                    : 'text-[#B3BCC9] border-transparent hover:text-[#E2E8F0]'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenAiStudio}
+          className="flex items-center gap-1 px-2 py-0.5 rounded-sm text-[11px] font-semibold text-[#E88224] hover:bg-[#323845] whitespace-nowrap shrink-0"
+        >
+          <Sparkles className="w-3 h-3" />
+          <span>{isAr ? 'الذكاء' : 'AI'}</span>
+        </button>
       </div>
 
-      {/* Scrollable Inspector Body */}
-      <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-5">
-        {activeTab === 'scopes' ? (
-          <ScopesPanel sourceCanvasRef={sourceCanvasRef} renderTick={renderTick} locale={locale} />
-        ) : activeTab === 'audio' ? (
-          <div className="space-y-5">
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-[#E6EDF3]">
-                {locale === 'ar' ? 'إعدادات المسار الصوتي' : 'Audio Track Mixer'}
-              </h3>
-              <p className="text-xs text-[#8B949E] truncate">{audio.name}</p>
-            </div>
+      {/* Main Dock Body: Vertical Icon Tool Rail + Parameter Surface */}
+      <div className="flex-1 min-h-0 flex">
+        {/* Classic Narrow Icon Rail */}
+        <div className="w-9 shrink-0 bg-[#1F232B] border-e border-[#14171D] py-1.5 flex flex-col items-center gap-1 overflow-y-auto no-scrollbar">
+          {railTools.map((tool) => {
+            const active = panelMode === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => selectMode(tool.id)}
+                title={tool.label}
+                aria-label={tool.label}
+                className={`w-7 h-7 rounded-sm flex items-center justify-center transition-colors shrink-0 ${
+                  active
+                    ? 'bg-[#E88224] text-[#111419]'
+                    : 'text-[#98A3B3] hover:text-[#E2E8F0] hover:bg-[#2F3542]'
+                }`}
+              >
+                {tool.icon}
+              </button>
+            );
+          })}
+        </div>
 
-            <SliderRow
-              label={locale === 'ar' ? 'مستوى الصوت الرئيسي' : 'Master Volume'}
-              value={Math.round(audio.volume * 100)}
-              min={0}
-              max={100}
-              unit="%"
-              onChange={(v) => onUpdateAudio((a) => ({ ...a, volume: v / 100 }))}
-            />
-            <SliderRow
-              label={locale === 'ar' ? 'تلاشي الدخول' : 'Fade In'}
-              value={audio.fadeIn}
-              min={0}
-              max={4}
-              step={0.1}
-              unit="s"
-              onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeIn: v }))}
-            />
-            <SliderRow
-              label={locale === 'ar' ? 'تلاشي الخروج' : 'Fade Out'}
-              value={audio.fadeOut}
-              min={0}
-              max={4}
-              step={0.1}
-              unit="s"
-              onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeOut: v }))}
-            />
-
-            <label className="flex items-center justify-between text-xs py-2 border-t border-[rgba(148,163,184,0.12)]">
-              <span className="text-[#8B949E]">{locale === 'ar' ? 'كتم الصوت الرئيسي' : 'Mute Audio Track'}</span>
-              <input
-                type="checkbox"
-                checked={audio.muted}
-                onChange={(e) => onUpdateAudio((a) => ({ ...a, muted: e.target.checked }))}
-                className="accent-[#E59838] w-4 h-4"
-              />
-            </label>
-
-            {clip && (
-              <div className="pt-3 border-t border-[rgba(148,163,184,0.12)] space-y-3">
-                <h4 className="text-xs font-semibold text-[#E6EDF3]">
-                  {locale === 'ar' ? `صوت اللقطة: ${clip.name}` : `Clip Audio: ${clip.name}`}
-                </h4>
-                <SliderRow
-                  label={locale === 'ar' ? 'مستوى اللقطة' : 'Clip Gain'}
-                  value={Math.round(clip.volume * 100)}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => onUpdateClip(clip.id, (c) => ({ ...c, volume: v / 100 }))}
-                />
+        {/* Dense Classic Parameter Inspector */}
+        <div className="flex-1 min-w-0 overflow-y-auto studio-scroll p-2.5 space-y-3 bg-[#242933]">
+          {panelMode === 'library' ? (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-semibold text-[#E2E8F0] pb-1 border-b border-[rgba(180,194,214,0.14)]">
+                {isAr ? 'الوسائط الجاهزة والمستوردة' : 'Project Media Bin'}
               </div>
-            )}
-
-            <div className="pt-3 border-t border-[rgba(148,163,184,0.12)] space-y-2">
-              <h4 className="text-xs font-semibold text-[#E6EDF3]">
-                {locale === 'ar' ? 'تحليل الإيقاع والصمت' : 'Audio Analysis'}
-              </h4>
-              <p className="text-xs text-[#8B949E] leading-relaxed">
-                {locale === 'ar'
-                  ? 'يضيف علامات التقاط تلقائية عند نبضات الإيقاع أو مناطق الصمت على المخطط الزمني.'
-                  : 'Drops snap markers at rhythmic peaks or detected quiet intervals on the timeline.'}
-              </p>
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-2 gap-2">
+                {assets.map((asset) => (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    onClick={() => onAddAssetToTimeline(asset)}
+                    className="group rounded-sm overflow-hidden bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] hover:border-[#E88224] text-start transition-colors"
+                  >
+                    <div className="aspect-video bg-[#111419] relative overflow-hidden">
+                      {asset.kind === 'image' ? (
+                        <img
+                          src={asset.src}
+                          alt={asset.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#98A3B3] text-[10px]">
+                          {asset.kind === 'video' ? (isAr ? 'فيديو' : 'VIDEO') : isAr ? 'صوت' : 'AUDIO'}
+                        </div>
+                      )}
+                      <span className="absolute bottom-1 end-1 w-5 h-5 rounded-sm bg-[#E88224] text-[#111419] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                    <div className="px-1.5 py-1 flex items-center justify-between gap-1 text-[10px]">
+                      <span className="text-[#E2E8F0] truncate font-medium">{asset.name}</span>
+                      <span dir="ltr" className="text-[#8B949E] font-mono shrink-0">
+                        {asset.duration.toFixed(1)}s
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : panelMode === 'titles' ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between pb-1.5 border-b border-[rgba(180,194,214,0.14)]">
+                <span className="text-[11px] font-semibold text-[#E2E8F0]">
+                  {isAr ? 'محرّر النصوص السريع' : 'Quick Titles'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onAddCaption}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-semibold bg-[#E88224] text-[#111419] hover:bg-[#F29238]"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{isAr ? 'إضافة نص' : 'Add'}</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {captions.map((cap, idx) => (
+                  <div
+                    key={cap.id}
+                    className="p-2 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[10px] text-[#98A3B3] font-mono" dir="ltr">
+                      <span>#{String(idx + 1).padStart(2, '0')}</span>
+                      <span>
+                        {cap.start.toFixed(1)}s – {cap.end.toFixed(1)}s
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={cap.text}
+                      onChange={(e) => onUpdateCaption(cap.id, { text: e.target.value })}
+                      className="w-full px-2 py-1 text-xs bg-[#262B35] text-[#E2E8F0] rounded-sm border border-[rgba(180,194,214,0.16)]"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : panelMode === 'scopes' ? (
+            <ScopesPanel sourceCanvasRef={sourceCanvasRef} renderTick={renderTick} locale={locale} />
+          ) : panelMode === 'audio' ? (
+            <div className="space-y-2.5">
+              <div className="px-2 py-1.5 bg-[#1B1F26] border border-[rgba(180,194,214,0.14)] rounded-sm flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#E2E8F0] truncate">{audio.name}</span>
+                <label className="flex items-center gap-1 text-[#98A3B3] shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={audio.muted}
+                    onChange={(e) => onUpdateAudio((a) => ({ ...a, muted: e.target.checked }))}
+                    className="accent-[#E88224]"
+                  />
+                  <span>{copy.mute}</span>
+                </label>
+              </div>
+              <ParameterRow
+                label={isAr ? 'مستوى الصوت' : 'Volume'}
+                value={Math.round(audio.volume * 100)}
+                min={0}
+                max={100}
+                resetTo={80}
+                onChange={(v) => onUpdateAudio((a) => ({ ...a, volume: v / 100 }))}
+              />
+              <ParameterRow
+                label={isAr ? 'تلاشي الدخول' : 'Fade In'}
+                value={audio.fadeIn}
+                min={0}
+                max={4}
+                step={0.1}
+                resetTo={0.5}
+                onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeIn: v }))}
+              />
+              <ParameterRow
+                label={isAr ? 'تلاشي الخروج' : 'Fade Out'}
+                value={audio.fadeOut}
+                min={0}
+                max={4}
+                step={0.1}
+                resetTo={0.5}
+                onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeOut: v }))}
+              />
+              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[rgba(180,194,214,0.14)]">
                 <button
                   type="button"
                   onClick={onDetectBeats}
-                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-[#1A212C] hover:bg-[#212936] text-xs font-medium text-[#E6EDF3] border border-[rgba(148,163,184,0.18)]"
+                  className="py-1.5 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[11px] font-medium text-[#E2E8F0] flex items-center justify-center gap-1"
                 >
-                  <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                  <Activity className="w-3 h-3 text-emerald-400" />
                   <span>{copy.detectBeats}</span>
                 </button>
                 <button
                   type="button"
                   onClick={onDetectSilence}
-                  className="py-2 px-3 rounded bg-[#1A212C] hover:bg-[#212936] text-xs font-medium text-[#E6EDF3] border border-[rgba(148,163,184,0.18)]"
+                  className="py-1.5 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[11px] font-medium text-[#E2E8F0]"
                 >
                   {copy.detectSilence}
                 </button>
               </div>
             </div>
-          </div>
-        ) : !clip ? (
-          <div className="py-10 text-center text-xs text-[#8B949E] leading-relaxed">
-            {copy.noClipSelected}
-          </div>
-        ) : activeTab === 'color' ? (
-          <div className="space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#E6EDF3] truncate">{clip.name}</span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onAutoColor}
-                  className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-[#E59838]/15 text-[#E59838] hover:bg-[#E59838]/25 transition-colors whitespace-nowrap"
-                >
-                  <Wand2 className="w-3 h-3" />
-                  <span>{locale === 'ar' ? 'تلقائي' : 'Auto'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => patchGrade({ ...DEFAULT_GRADE })}
-                  title={copy.resetGrade}
-                  className="p-1.5 rounded bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3]"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* LUT Presets */}
-            <div className="space-y-2">
-              <span className="text-xs font-medium text-[#8B949E]">
-                {locale === 'ar' ? 'أنماط الألوان الجاهزة' : 'Look Presets (LUTs)'}
-              </span>
-              <div className="grid grid-cols-3 gap-2">
-                {LUT_PRESETS.map((lut) => {
-                  const active = clip.grade.lutId === lut.id;
-                  return (
-                    <button
-                      key={lut.id}
-                      type="button"
-                      onClick={() => patchGrade({ ...DEFAULT_GRADE, ...lut.values, lutId: lut.id })}
-                      className={`p-1.5 rounded border text-center transition-colors ${
-                        active
-                          ? 'border-[#E59838] bg-[#E59838]/10 text-[#E6EDF3]'
-                          : 'border-[rgba(148,163,184,0.14)] bg-[#0D1117] text-[#8B949E] hover:text-[#E6EDF3]'
-                      }`}
-                    >
-                      <span
-                        className="block h-5 w-full rounded-sm mb-1"
-                        style={{ background: lut.swatch }}
-                      />
-                      <span className="block text-[10px] font-medium truncate">
-                        {locale === 'ar' ? lut.labelAr : lut.labelEn}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Color Sliders */}
-            <div className="space-y-3.5 pt-2 border-t border-[rgba(148,163,184,0.12)]">
-              <SliderRow
-                label={locale === 'ar' ? 'التعرّض الضوئي' : 'Exposure'}
-                value={clip.grade.exposure}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ exposure: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'التباين' : 'Contrast'}
-                value={clip.grade.contrast}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ contrast: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'الإضاءات العالية' : 'Highlights'}
-                value={clip.grade.highlights}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ highlights: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'الظلال' : 'Shadows'}
-                value={clip.grade.shadows}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ shadows: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'التشبّع اللوني' : 'Saturation'}
-                value={clip.grade.saturation}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ saturation: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'حرارة اللون' : 'Temperature'}
-                value={clip.grade.temperature}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ temperature: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'الصبغة (أخضر/أرجواني)' : 'Tint'}
-                value={clip.grade.tint}
-                min={-100}
-                max={100}
-                onChange={(v) => patchGrade({ tint: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'بهتان سينمائي' : 'Matte Fade'}
-                value={clip.grade.fade}
-                min={0}
-                max={100}
-                onChange={(v) => patchGrade({ fade: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'تعتيم الحواف' : 'Vignette'}
-                value={clip.grade.vignette}
-                min={0}
-                max={100}
-                onChange={(v) => patchGrade({ vignette: v, lutId: 'custom' })}
-              />
-              <SliderRow
-                label={locale === 'ar' ? 'حبيبات الفيلم' : 'Film Grain'}
-                value={clip.grade.grain}
-                min={0}
-                max={100}
-                onChange={(v) => patchGrade({ grain: v, lutId: 'custom' })}
-              />
-            </div>
-          </div>
-        ) : activeTab === 'motion' ? (
-          <div className="space-y-5">
-            <div className="space-y-2">
-              <span className="text-xs font-medium text-[#8B949E]">
-                {locale === 'ar' ? 'الانتقال عند دخول اللقطة' : 'Transition In'}
-              </span>
-              <select
-                value={clip.transitionIn}
-                onChange={(e) =>
-                  onUpdateClip(clip.id, (c) => ({ ...c, transitionIn: e.target.value as TransitionType }))
-                }
-                className="w-full bg-[#0D1117] text-[#E6EDF3] text-xs px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
-              >
-                {TRANSITION_OPTIONS.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {locale === 'ar' ? t.labelAr : t.labelEn}
-                  </option>
-                ))}
-              </select>
-              {clip.transitionIn !== 'none' && (
-                <SliderRow
-                  label={locale === 'ar' ? 'مدة الانتقال' : 'Transition Duration'}
-                  value={clip.transitionDuration}
-                  min={0.2}
-                  max={1.8}
-                  step={0.05}
-                  unit="s"
-                  onChange={(v) => onUpdateClip(clip.id, (c) => ({ ...c, transitionDuration: v }))}
-                />
-              )}
-            </div>
-
-            <div className="space-y-2 pt-3 border-t border-[rgba(148,163,184,0.12)]">
-              <span className="text-xs font-medium text-[#8B949E]">
-                {locale === 'ar' ? 'منحنى السرعة الحركي' : 'Speed Ramp Preset'}
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {SPEED_PRESETS.map((sp) => {
-                  const active = clip.motion.speedRamp === sp.id;
-                  return (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateClip(clip.id, (c) => ({
-                          ...c,
-                          motion: { ...c.motion, speedRamp: sp.id as SpeedRampId, speed: sp.speed },
-                        }))
-                      }
-                      className={`p-2 rounded border text-start transition-colors ${
-                        active
-                          ? 'border-[#E59838] bg-[#E59838]/12 text-[#E6EDF3]'
-                          : 'border-[rgba(148,163,184,0.14)] bg-[#0D1117] text-[#8B949E] hover:text-[#E6EDF3]'
-                      }`}
-                    >
-                      <div className="text-[11px] font-semibold truncate">
-                        {locale === 'ar' ? sp.labelAr : sp.labelEn}
-                      </div>
-                      <div className="text-[10px] text-[#8B949E] truncate">
-                        {locale === 'ar' ? sp.descAr : sp.descEn}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-3.5 pt-3 border-t border-[rgba(148,163,184,0.12)]">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#8B949E]">{locale === 'ar' ? 'طريقة الملاءمة' : 'Fit Mode'}</span>
-                <div className="flex gap-1 p-0.5 rounded bg-[#0D1117] border border-[rgba(148,163,184,0.14)]">
-                  {(['cover', 'contain'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() =>
-                        onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, fitMode: m } }))
-                      }
-                      className={`px-2.5 py-1 text-[11px] rounded ${
-                        clip.motion.fitMode === m ? 'bg-[#212936] text-[#E6EDF3]' : 'text-[#8B949E]'
-                      }`}
-                    >
-                      {m === 'cover'
-                        ? locale === 'ar'
-                          ? 'ملء'
-                          : 'Cover'
-                        : locale === 'ar'
-                          ? 'احتواء'
-                          : 'Fit'}
-                    </button>
-                  ))}
+          ) : !clip ? (
+            <div className="py-8 text-center text-xs text-[#98A3B3]">{copy.noClipSelected}</div>
+          ) : panelMode === 'color' ? (
+            <div className="space-y-2.5">
+              {/* Group Header mimicking reference screenshot */}
+              <div className="px-2 py-1 bg-[#2D333F] rounded-sm flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-[#E2E8F0] truncate">
+                  {isAr ? `الألوان: ${clip.name}` : `Color: ${clip.name}`}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onAutoColor}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[#E88224] text-[#111419] font-semibold text-[10px]"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>{isAr ? 'موازنة' : 'Auto'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patchGrade({ ...DEFAULT_GRADE })}
+                    title={copy.resetGrade}
+                    className="p-1 text-[#98A3B3] hover:text-[#E2E8F0]"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
 
-              <SliderRow
-                label={locale === 'ar' ? 'تكبير البداية' : 'Start Scale'}
+              {/* Compact LUT swatches */}
+              <div className="grid grid-cols-6 gap-1">
+                {LUT_PRESETS.map((lut) => (
+                  <button
+                    key={lut.id}
+                    type="button"
+                    title={isAr ? lut.labelAr : lut.labelEn}
+                    onClick={() => patchGrade({ ...DEFAULT_GRADE, ...lut.values, lutId: lut.id })}
+                    className={`h-6 rounded-sm border transition-all ${
+                      clip.grade.lutId === lut.id
+                        ? 'border-[#E88224] ring-1 ring-[#E88224]'
+                        : 'border-[rgba(180,194,214,0.2)] opacity-80 hover:opacity-100'
+                    }`}
+                    style={{ background: lut.swatch }}
+                  />
+                ))}
+              </div>
+
+              <div className="divide-y divide-[rgba(180,194,214,0.08)]">
+                <ParameterRow
+                  label={isAr ? 'التعرّض' : 'Exposure'}
+                  value={clip.grade.exposure}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ exposure: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'التباين' : 'Contrast'}
+                  value={clip.grade.contrast}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ contrast: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'الإضاءات' : 'Highlights'}
+                  value={clip.grade.highlights}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ highlights: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'الظلال' : 'Shadows'}
+                  value={clip.grade.shadows}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ shadows: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'التشبّع' : 'Saturation'}
+                  value={clip.grade.saturation}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ saturation: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'الحرارة' : 'Temp'}
+                  value={clip.grade.temperature}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ temperature: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'الصبغة' : 'Tint'}
+                  value={clip.grade.tint}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => patchGrade({ tint: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'تعتيم الحواف' : 'Vignette'}
+                  value={clip.grade.vignette}
+                  min={0}
+                  max={100}
+                  onChange={(v) => patchGrade({ vignette: v, lutId: 'custom' })}
+                />
+                <ParameterRow
+                  label={isAr ? 'حبيبات الفيلم' : 'Grain'}
+                  value={clip.grade.grain}
+                  min={0}
+                  max={100}
+                  onChange={(v) => patchGrade({ grain: v, lutId: 'custom' })}
+                />
+              </div>
+            </div>
+          ) : panelMode === 'motion' ? (
+            <div className="space-y-2.5">
+              <div className="px-2 py-1 bg-[#2D333F] rounded-sm text-[11px] font-semibold text-[#E2E8F0]">
+                {isAr ? 'الموضع والحجم والسرعة' : 'Position, Scale & Speed'}
+              </div>
+              <ParameterRow
+                label={isAr ? 'تكبير البداية' : 'Scale Start'}
                 value={clip.motion.scaleStart}
                 min={0.7}
                 max={2.0}
                 step={0.02}
-                unit="x"
+                resetTo={1}
                 onChange={(v) =>
                   onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, scaleStart: v } }))
                 }
               />
-              <SliderRow
-                label={locale === 'ar' ? 'تكبير النهاية' : 'End Scale'}
+              <ParameterRow
+                label={isAr ? 'تكبير النهاية' : 'Scale End'}
                 value={clip.motion.scaleEnd}
                 min={0.7}
                 max={2.0}
                 step={0.02}
-                unit="x"
+                resetTo={1}
                 onChange={(v) =>
                   onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, scaleEnd: v } }))
                 }
               />
-              <SliderRow
-                label={locale === 'ar' ? 'تحريك أفقي (النهاية)' : 'Pan X (End)'}
+              <ParameterRow
+                label={isAr ? 'الموضع الأفقي' : 'Position X'}
                 value={clip.motion.panXEnd}
                 min={-25}
                 max={25}
-                unit="%"
                 onChange={(v) =>
                   onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, panXEnd: v } }))
                 }
               />
-              <SliderRow
-                label={locale === 'ar' ? 'تحريك عمودي (النهاية)' : 'Pan Y (End)'}
+              <ParameterRow
+                label={isAr ? 'الموضع العمودي' : 'Position Y'}
                 value={clip.motion.panYEnd}
                 min={-25}
                 max={25}
-                unit="%"
                 onChange={(v) =>
                   onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, panYEnd: v } }))
                 }
               />
-              <SliderRow
-                label={locale === 'ar' ? 'الدوران' : 'Rotation'}
+              <ParameterRow
+                label={isAr ? 'الدوران' : 'Rotation'}
                 value={clip.motion.rotation}
                 min={-180}
                 max={180}
-                unit="°"
                 onChange={(v) =>
                   onUpdateClip(clip.id, (c) => ({ ...c, motion: { ...c.motion, rotation: v } }))
                 }
               />
+
+              <div className="pt-2 border-t border-[rgba(180,194,214,0.14)] grid grid-cols-2 gap-2 text-[11px]">
+                <label className="space-y-1">
+                  <span className="text-[#98A3B3]">{isAr ? 'الانتقال' : 'Transition'}</span>
+                  <select
+                    value={clip.transitionIn}
+                    onChange={(e) =>
+                      onUpdateClip(clip.id, (c) => ({ ...c, transitionIn: e.target.value as TransitionType }))
+                    }
+                    className="w-full h-7 bg-[#191C22] text-[#E2E8F0] px-1.5 rounded-sm border border-[rgba(180,194,214,0.18)]"
+                  >
+                    {TRANSITION_OPTIONS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {isAr ? t.labelAr : t.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[#98A3B3]">{isAr ? 'منحنى السرعة' : 'Speed Ramp'}</span>
+                  <select
+                    value={clip.motion.speedRamp}
+                    onChange={(e) => {
+                      const sp = SPEED_PRESETS.find((p) => p.id === e.target.value);
+                      onUpdateClip(clip.id, (c) => ({
+                        ...c,
+                        motion: { ...c.motion, speedRamp: e.target.value as SpeedRampId, speed: sp?.speed ?? 1 },
+                      }));
+                    }}
+                    className="w-full h-7 bg-[#191C22] text-[#E2E8F0] px-1.5 rounded-sm border border-[rgba(180,194,214,0.18)]"
+                  >
+                    {SPEED_PRESETS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {isAr ? s.labelAr : s.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </div>
-          </div>
-        ) : (
-          /* Composite & Live Chroma Key */
-          <div className="space-y-5">
-            <div className="space-y-3.5">
-              <SliderRow
-                label={locale === 'ar' ? 'الشفافية' : 'Opacity'}
+          ) : (
+            /* Mask / Chroma Key & Blend Modes */
+            <div className="space-y-2.5">
+              <div className="px-2 py-1 bg-[#2D333F] rounded-sm flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#E2E8F0]">
+                  {isAr ? 'عزل الكروما ومزج الطبقات' : 'Chroma Key & Blending'}
+                </span>
+                <label className="flex items-center gap-1.5 text-[#E88224] font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={clip.chromaKey.enabled}
+                    onChange={(e) =>
+                      onUpdateClip(clip.id, (c) => ({
+                        ...c,
+                        chromaKey: { ...c.chromaKey, enabled: e.target.checked },
+                      }))
+                    }
+                    className="accent-[#E88224]"
+                  />
+                  <span>{isAr ? 'تفعيل' : 'Active'}</span>
+                </label>
+              </div>
+
+              <ParameterRow
+                label={isAr ? 'الشفافية' : 'Opacity'}
                 value={Math.round(clip.opacity * 100)}
                 min={10}
                 max={100}
-                unit="%"
+                resetTo={100}
                 onChange={(v) => onUpdateClip(clip.id, (c) => ({ ...c, opacity: v / 100 }))}
               />
 
-              <label className="block space-y-1.5">
-                <span className="text-xs text-[#8B949E]">
-                  {locale === 'ar' ? 'وضع مزج الطبقات' : 'Composite Blend Mode'}
-                </span>
+              <label className="flex items-center justify-between gap-2 text-[11px] py-1">
+                <span className="text-[#C5CDD9]">{isAr ? 'وضع المزج' : 'Blend Mode'}</span>
                 <select
                   value={clip.blendMode}
                   onChange={(e) =>
                     onUpdateClip(clip.id, (c) => ({ ...c, blendMode: e.target.value as BlendMode }))
                   }
-                  className="w-full bg-[#0D1117] text-[#E6EDF3] text-xs px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
+                  className="bg-[#191C22] text-[#E2E8F0] px-2 py-1 rounded-sm border border-[rgba(180,194,214,0.18)]"
                 >
                   {BLEND_MODES.map((bm) => (
                     <option key={bm.id} value={bm.id}>
-                      {locale === 'ar' ? bm.labelAr : bm.labelEn}
+                      {isAr ? bm.labelAr : bm.labelEn}
                     </option>
                   ))}
                 </select>
               </label>
-            </div>
 
-            <div className="pt-4 border-t border-[rgba(148,163,184,0.12)] space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs font-semibold text-[#E6EDF3]">
-                    {locale === 'ar' ? 'إزالة الخلفية اللونية (كروما)' : 'Live Chroma Key'}
-                  </h4>
-                  <p className="text-[11px] text-[#8B949E]">
-                    {locale === 'ar' ? 'عزل لون محدّد لحظياً مع تنعيم الحواف' : 'Pixel-level keying with edge feathering'}
-                  </p>
+              <div className="pt-2 border-t border-[rgba(180,194,214,0.14)] space-y-2">
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <label className="flex items-center justify-between gap-1.5 bg-[#1B1F26] px-2 py-1 rounded-sm border border-[rgba(180,194,214,0.14)]">
+                    <span className="text-[#98A3B3]">{isAr ? 'اللون المعزول' : 'Key Color'}</span>
+                    <input
+                      type="color"
+                      value={clip.chromaKey.color}
+                      onChange={(e) =>
+                        onUpdateClip(clip.id, (c) => ({
+                          ...c,
+                          chromaKey: { ...c.chromaKey, color: e.target.value },
+                        }))
+                      }
+                      className="w-6 h-5 bg-transparent border-0 p-0"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1.5 bg-[#1B1F26] px-2 py-1 rounded-sm border border-[rgba(180,194,214,0.14)]">
+                    <span className="text-[#98A3B3]">{isAr ? 'الخلفية' : 'Backdrop'}</span>
+                    <input
+                      type="color"
+                      value={clip.chromaKey.backdropColor}
+                      onChange={(e) =>
+                        onUpdateClip(clip.id, (c) => ({
+                          ...c,
+                          chromaKey: { ...c.chromaKey, backdropColor: e.target.value },
+                        }))
+                      }
+                      className="w-6 h-5 bg-transparent border-0 p-0"
+                    />
+                  </label>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={clip.chromaKey.enabled}
-                  onChange={(e) =>
+
+                <ParameterRow
+                  label={isAr ? 'درجة الحساسية' : 'Tolerance'}
+                  value={clip.chromaKey.tolerance}
+                  min={0}
+                  max={100}
+                  resetTo={28}
+                  onChange={(v) =>
                     onUpdateClip(clip.id, (c) => ({
                       ...c,
-                      chromaKey: { ...c.chromaKey, enabled: e.target.checked },
+                      chromaKey: { ...c.chromaKey, tolerance: v },
                     }))
                   }
-                  className="accent-[#E59838] w-4 h-4"
+                />
+                <ParameterRow
+                  label={isAr ? 'نعومة الحواف' : 'Softness'}
+                  value={clip.chromaKey.softness}
+                  min={0}
+                  max={100}
+                  resetTo={18}
+                  onChange={(v) =>
+                    onUpdateClip(clip.id, (c) => ({
+                      ...c,
+                      chromaKey: { ...c.chromaKey, softness: v },
+                    }))
+                  }
+                />
+                <ParameterRow
+                  label={isAr ? 'إزالة الانعكاس' : 'Spill'}
+                  value={clip.chromaKey.spill}
+                  min={0}
+                  max={100}
+                  resetTo={35}
+                  onChange={(v) =>
+                    onUpdateClip(clip.id, (c) => ({
+                      ...c,
+                      chromaKey: { ...c.chromaKey, spill: v },
+                    }))
+                  }
                 />
               </div>
-
-              {clip.chromaKey.enabled && (
-                <div className="space-y-3.5 pt-1">
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="space-y-1 text-xs">
-                      <span className="text-[#8B949E] block">
-                        {locale === 'ar' ? 'اللون المراد عزله' : 'Key Color'}
-                      </span>
-                      <input
-                        type="color"
-                        value={clip.chromaKey.color}
-                        onChange={(e) =>
-                          onUpdateClip(clip.id, (c) => ({
-                            ...c,
-                            chromaKey: { ...c.chromaKey, color: e.target.value },
-                          }))
-                        }
-                        className="w-full h-9 rounded border border-[rgba(148,163,184,0.2)] bg-[#0D1117] p-1"
-                      />
-                    </label>
-
-                    <label className="space-y-1 text-xs">
-                      <span className="text-[#8B949E] block">
-                        {locale === 'ar' ? 'لون الخلفية البديل' : 'Backdrop Color'}
-                      </span>
-                      <input
-                        type="color"
-                        value={clip.chromaKey.backdropColor}
-                        onChange={(e) =>
-                          onUpdateClip(clip.id, (c) => ({
-                            ...c,
-                            chromaKey: { ...c.chromaKey, backdropColor: e.target.value },
-                          }))
-                        }
-                        className="w-full h-9 rounded border border-[rgba(148,163,184,0.2)] bg-[#0D1117] p-1"
-                      />
-                    </label>
-                  </div>
-
-                  <SliderRow
-                    label={locale === 'ar' ? 'درجة الحساسية' : 'Tolerance'}
-                    value={clip.chromaKey.tolerance}
-                    min={0}
-                    max={100}
-                    onChange={(v) =>
-                      onUpdateClip(clip.id, (c) => ({
-                        ...c,
-                        chromaKey: { ...c.chromaKey, tolerance: v },
-                      }))
-                    }
-                  />
-                  <SliderRow
-                    label={locale === 'ar' ? 'نعومة الحواف' : 'Edge Softness'}
-                    value={clip.chromaKey.softness}
-                    min={0}
-                    max={100}
-                    onChange={(v) =>
-                      onUpdateClip(clip.id, (c) => ({
-                        ...c,
-                        chromaKey: { ...c.chromaKey, softness: v },
-                      }))
-                    }
-                  />
-                  <SliderRow
-                    label={locale === 'ar' ? 'تقليل انعكاس اللون' : 'Spill Suppression'}
-                    value={clip.chromaKey.spill}
-                    min={0}
-                    max={100}
-                    onChange={(v) =>
-                      onUpdateClip(clip.id, (c) => ({
-                        ...c,
-                        chromaKey: { ...c.chromaKey, spill: v },
-                      }))
-                    }
-                  />
-                </div>
-              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </aside>
   );

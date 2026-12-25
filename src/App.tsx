@@ -929,27 +929,37 @@ export default function App() {
   }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip]);
 
   return (
-    <div className="h-screen w-full overflow-hidden bg-[#0D1117] text-[#E6EDF3] flex flex-col">
+    <div className="h-screen w-full overflow-hidden bg-[#1B1F26] text-[#E2E8F0] flex flex-col">
       <TopBar
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onExportClick={() => setActiveTab('export')}
         locale={locale}
+        canUndo={past.length > 0}
+        canRedo={future.length > 0}
+        isFullscreen={isFullscreen}
+        currentTime={currentTime}
+        duration={duration}
+        fps={project.fps}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
+        onToggleFullscreen={handleToggleLandscapeFullscreen}
       />
 
       {activeTab === 'editor' && (
         <main className="flex-1 min-h-0 flex flex-col relative">
           {/* Portrait mobile gate encouraging / forcing horizontal landscape editing */}
           {isPortraitMobile && !dismissedPortraitGate && (
-            <div className="fixed inset-0 z-50 bg-[#0D1117]/96 flex flex-col items-center justify-center p-6 text-center gap-5">
-              <div className="w-16 h-16 rounded-full bg-[#1A212C] border border-[#E59838]/50 flex items-center justify-center text-[#E59838]">
+            <div className="fixed inset-0 z-50 bg-[#1B1F26]/96 flex flex-col items-center justify-center p-6 text-center gap-5">
+              <div className="w-16 h-16 rounded-full bg-[#252A34] border border-[#E88224]/50 flex items-center justify-center text-[#E88224]">
                 <RotateCw className="w-8 h-8" />
               </div>
               <div className="space-y-2 max-w-xs">
-                <h2 className="text-lg font-semibold text-[#E6EDF3]">
+                <h2 className="text-lg font-semibold text-[#E2E8F0]">
                   {locale === 'ar' ? 'شاشة المونتاج تعمل بالوضع الأفقي' : 'Rotate to Landscape'}
                 </h2>
-                <p className="text-sm text-[#8B949E] leading-relaxed">
+                <p className="text-sm text-[#98A3B3] leading-relaxed">
                   {locale === 'ar'
                     ? 'لأفضل مساحة معاينة وتحكّم كامل في المخطط الزمني، اضغط لتفعيل الوضع الأفقي أو أدِر جهازك.'
                     : 'For full monitor visibility and timeline control, lock landscape orientation or rotate your device.'}
@@ -959,14 +969,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleToggleLandscapeFullscreen}
-                  className="w-full py-3 px-4 rounded-md bg-[#E59838] text-[#0D1117] text-sm font-semibold hover:bg-[#F0A84D]"
+                  className="w-full py-3 px-4 rounded-sm bg-[#E88224] text-[#111419] text-sm font-semibold hover:bg-[#F29238]"
                 >
                   {locale === 'ar' ? 'تفعيل الوضع الأفقي الآن' : 'Enter Landscape Mode'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setDismissedPortraitGate(true)}
-                  className="w-full py-2.5 px-4 rounded-md text-xs text-[#8B949E] hover:text-[#E6EDF3]"
+                  className="w-full py-2.5 px-4 rounded-sm text-xs text-[#98A3B3] hover:text-[#E2E8F0]"
                 >
                   {locale === 'ar' ? 'متابعة بدون تدوير' : 'Continue anyway'}
                 </button>
@@ -974,8 +984,29 @@ export default function App() {
             </div>
           )}
 
-          {/* Horizontal editing layout on both desktop and landscape mobile */}
-          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row">
+          {/* Classic Desktop NLE 50/50 upper horizontal split: Inspector alongside Preview Monitor */}
+          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row bg-[#14171D] p-1 gap-1">
+            <InspectorPanel
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              clip={selectedClip}
+              captions={project.captions}
+              assets={assets}
+              audio={project.audio}
+              sourceCanvasRef={canvasRef}
+              renderTick={renderTick}
+              locale={locale}
+              onUpdateClip={handleUpdateClip}
+              onUpdateAudio={handleUpdateAudio}
+              onAddAssetToTimeline={handleAddAssetToTimeline}
+              onAddCaption={handleAddCaption}
+              onUpdateCaption={handleUpdateCaption}
+              onAutoColor={handleAutoColor}
+              onOpenAiStudio={() => setActiveTab('ai')}
+              onDetectBeats={handleDetectBeats}
+              onDetectSilence={handleDetectSilence}
+            />
+
             <PreviewMonitor
               canvasRef={canvasRef}
               currentTime={currentTime}
@@ -984,12 +1015,9 @@ export default function App() {
               isPlaying={isPlaying}
               isLooping={isLooping}
               isMuted={project.audio.muted}
-              isFullscreen={isFullscreen}
               aspectRatio={project.aspectRatio}
               safeZone={project.safeZone}
               compareSplit={compareSplit}
-              canUndo={past.length > 0}
-              canRedo={future.length > 0}
               locale={locale}
               onTogglePlay={() => setIsPlaying((p) => !p)}
               onSeek={(t) => setCurrentTime(Math.max(0, Math.min(duration, t)))}
@@ -998,29 +1026,11 @@ export default function App() {
               }
               onToggleLoop={() => setIsLooping((l) => !l)}
               onToggleMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
-              onToggleLandscapeFullscreen={handleToggleLandscapeFullscreen}
               onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
               onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
               onCompareSplitChange={setCompareSplit}
               onGrabFrame={handleGrabFrame}
-              onUndo={handleUndo}
-              onRedo={handleRedo}
-              onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
-            />
-
-            <InspectorPanel
-              activeTab={inspectorTab}
-              onTabChange={setInspectorTab}
-              clip={selectedClip}
-              audio={project.audio}
-              sourceCanvasRef={canvasRef}
-              renderTick={renderTick}
-              locale={locale}
-              onUpdateClip={handleUpdateClip}
-              onUpdateAudio={handleUpdateAudio}
-              onAutoColor={handleAutoColor}
-              onDetectBeats={handleDetectBeats}
-              onDetectSilence={handleDetectSilence}
+              onOpenAiColor={() => setActiveTab('ai')}
             />
           </div>
 
@@ -1031,6 +1041,8 @@ export default function App() {
             markers={project.markers}
             currentTime={currentTime}
             duration={duration}
+            fps={project.fps}
+            isPlaying={isPlaying}
             selectedClipId={selectedClip?.id ?? null}
             selectedCaptionId={selectedCaptionId}
             snapEnabled={snapEnabled}
@@ -1045,6 +1057,9 @@ export default function App() {
             onSplit={handleSplit}
             onDuplicate={handleDuplicate}
             onDeleteClip={handleDeleteClip}
+            onGrabFrame={handleGrabFrame}
+            onAddCaption={handleAddCaption}
+            onOpenAiVoice={() => setActiveTab('ai')}
             onToggleSnap={() => setSnapEnabled((s) => !s)}
             onZoomChange={setZoom}
             onAddMarker={handleAddMarker}
@@ -1153,7 +1168,7 @@ export default function App() {
         <div className="fixed inset-x-0 bottom-5 z-50 flex justify-center px-4 pointer-events-none">
           <div
             role="status"
-            className="px-4 py-2 rounded-md bg-[#212936] border border-[#E59838]/55 text-xs font-medium text-[#E6EDF3] shadow-lg"
+            className="px-4 py-2 rounded-sm bg-[#282E38] border border-[#E88224]/60 text-xs font-medium text-[#E2E8F0] shadow-lg"
           >
             {toast}
           </div>

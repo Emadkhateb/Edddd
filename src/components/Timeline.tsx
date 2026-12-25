@@ -1,17 +1,24 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Camera,
   Copy,
+  Eye,
+  EyeOff,
   Flag,
+  Lock,
   Magnet,
+  Mic,
   Scissors,
   Trash2,
+  Type,
+  Unlock,
   Volume2,
   VolumeX,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { UI_COPY, formatShortTime } from '../data/presets';
+import { UI_COPY, formatShortTime, formatTimecode } from '../data/presets';
 import { AudioTrackState, CaptionItem, Locale, TimelineMarker, VideoClip } from '../types/editor';
 
 interface TimelineProps {
@@ -21,6 +28,8 @@ interface TimelineProps {
   markers: TimelineMarker[];
   currentTime: number;
   duration: number;
+  fps: number;
+  isPlaying: boolean;
   selectedClipId: string | null;
   selectedCaptionId: string | null;
   snapEnabled: boolean;
@@ -32,6 +41,9 @@ interface TimelineProps {
   onSplit: () => void;
   onDuplicate: () => void;
   onDeleteClip: () => void;
+  onGrabFrame: () => void;
+  onAddCaption: () => void;
+  onOpenAiVoice: () => void;
   onToggleSnap: () => void;
   onZoomChange: (zoom: number) => void;
   onAddMarker: () => void;
@@ -57,6 +69,8 @@ export function Timeline({
   markers,
   currentTime,
   duration,
+  fps,
+  isPlaying,
   selectedClipId,
   selectedCaptionId,
   snapEnabled,
@@ -68,6 +82,9 @@ export function Timeline({
   onSplit,
   onDuplicate,
   onDeleteClip,
+  onGrabFrame,
+  onAddCaption,
+  onOpenAiVoice,
   onToggleSnap,
   onZoomChange,
   onAddMarker,
@@ -78,11 +95,17 @@ export function Timeline({
   onResizeClip,
 }: TimelineProps) {
   const copy = UI_COPY[locale];
+  const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
 
-  const pxPerSec = Math.round(58 * zoom);
+  const [captionLocked, setCaptionLocked] = useState(false);
+  const [captionVisible, setCaptionVisible] = useState(true);
+  const [videoLocked, setVideoLocked] = useState(false);
+  const [audioLocked, setAudioLocked] = useState(false);
+
+  const pxPerSec = Math.round(62 * zoom);
   const timelineWidth = Math.max(920, Math.ceil((duration + 4) * pxPerSec));
 
   const rulerTicks = useMemo(() => {
@@ -93,6 +116,17 @@ export function Timeline({
     }
     return ticks;
   }, [duration, zoom]);
+
+  // Dynamic live audio meter level computed from real waveform peak at playhead
+  const meterPct = useMemo(() => {
+    if (audio.muted || audio.peaks.length === 0) return 0;
+    const idx = Math.min(
+      audio.peaks.length - 1,
+      Math.max(0, Math.floor((currentTime / Math.max(1, duration)) * audio.peaks.length))
+    );
+    const amp = audio.peaks[idx] * audio.volume;
+    return isPlaying ? Math.min(100, Math.round(amp * 115)) : Math.min(35, Math.round(amp * 38));
+  }, [audio.muted, audio.peaks, audio.volume, currentTime, duration, isPlaying]);
 
   const snapTime = (rawTime: number, excludeClipId?: string): number => {
     if (!snapEnabled) return rawTime;
@@ -117,26 +151,12 @@ export function Timeline({
     return Math.max(0, Math.min(duration + 3, offset / pxPerSec));
   };
 
-  const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setScrubbing(true);
-    onSeek(clientXToTime(e.clientX));
-  };
-
-  const handleRulerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!scrubbing) return;
-    onSeek(clientXToTime(e.clientX));
-  };
-
-  const handleRulerPointerUp = () => {
-    setScrubbing(false);
-  };
-
   const startClipDrag = (
     e: React.PointerEvent,
     clip: VideoClip,
     edge: 'move' | 'left' | 'right'
   ) => {
+    if (videoLocked) return;
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     onSelectClip(clip.id);
@@ -169,33 +189,28 @@ export function Timeline({
     }
   };
 
-  const handleClipDragUp = () => {
-    setDrag(null);
-  };
-
   return (
-    <section className="shrink-0 bg-[#141921] border-t border-[rgba(148,163,184,0.14)] flex flex-col">
-      {/* Timeline Action Toolbar */}
-      <div className="min-h-11 px-4 py-1.5 border-b border-[rgba(148,163,184,0.12)] flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-1.5 flex-wrap">
+    <section className="shrink-0 bg-[#1B1F26] border-t border-[#111419] flex flex-col select-none">
+      {/* Classic Full-Width Action Toolbar matching reference screenshot */}
+      <div className="h-9 px-2.5 bg-[#282E38] border-b border-[#111419] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={onSplit}
             title={`${copy.split} (S)`}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#E2E8F0] whitespace-nowrap"
           >
-            <Scissors className="w-3.5 h-3.5 text-[#E59838]" />
-            <span>{copy.split}</span>
+            <Scissors className="w-3.5 h-3.5 text-[#E88224]" />
+            <span className="hidden md:inline">{isAr ? 'قص' : 'Split'}</span>
           </button>
 
           <button
             type="button"
             onClick={onDuplicate}
             title={copy.duplicate}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            className="p-1.5 rounded-sm hover:bg-[#363D4B] text-[#B3BCC9] hover:text-[#E2E8F0]"
           >
-            <Copy className="w-3.5 h-3.5 text-[#8B949E]" />
-            <span className="hidden sm:inline">{copy.duplicate}</span>
+            <Copy className="w-3.5 h-3.5" />
           </button>
 
           <button
@@ -203,63 +218,93 @@ export function Timeline({
             onClick={onDeleteClip}
             disabled={!selectedClipId || clips.length <= 1}
             title={`${copy.deleteClip} (Del)`}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-rose-500/15 hover:text-rose-300 text-[#8B949E] border border-[rgba(148,163,184,0.16)] disabled:opacity-35 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0"
+            className="p-1.5 rounded-sm hover:bg-rose-500/20 text-[#B3BCC9] hover:text-rose-300 disabled:opacity-35"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{copy.deleteClip}</span>
           </button>
 
-          <span className="h-4 w-px bg-[rgba(148,163,184,0.16)] mx-1" aria-hidden="true" />
+          <span className="h-4 w-px bg-[rgba(180,194,214,0.18)] mx-1" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={onAddCaption}
+            title={copy.addCaption}
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#E2E8F0] whitespace-nowrap"
+          >
+            <Type className="w-3.5 h-3.5 text-[#87B95D]" />
+            <span className="hidden md:inline">{isAr ? 'نص' : 'Title'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAiVoice}
+            title={isAr ? 'تعليق صوتي ذكي' : 'AI Voiceover'}
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#E2E8F0] whitespace-nowrap"
+          >
+            <Mic className="w-3.5 h-3.5 text-[#E88224]" />
+            <span className="hidden md:inline">{isAr ? 'تعليق ذكي' : 'Voice AI'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onGrabFrame}
+            title={copy.exportPng}
+            className="p-1.5 rounded-sm hover:bg-[#363D4B] text-[#B3BCC9] hover:text-[#E2E8F0]"
+          >
+            <Camera className="w-3.5 h-3.5" />
+          </button>
 
           <button
             type="button"
             onClick={onAddMarker}
             title={`${copy.addMarker} (M)`}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            className="p-1.5 rounded-sm hover:bg-[#363D4B] text-[#E88224]"
           >
-            <Flag className="w-3.5 h-3.5 text-[#E59838]" />
-            <span>{copy.addMarker}</span>
+            <Flag className="w-3.5 h-3.5" />
           </button>
+
+          <span className="h-4 w-px bg-[rgba(180,194,214,0.18)] mx-1" aria-hidden="true" />
 
           <button
             type="button"
             onClick={onDetectBeats}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            title={copy.detectBeats}
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#E2E8F0] whitespace-nowrap"
           >
             <Activity className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{copy.detectBeats}</span>
+            <span className="hidden sm:inline">{copy.detectBeats}</span>
           </button>
 
           <button
             type="button"
             onClick={onDetectSilence}
-            className="px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#8B949E] hover:text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            className="px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#B3BCC9] hover:text-[#E2E8F0] whitespace-nowrap hidden sm:inline"
           >
             {copy.detectSilence}
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleSnap}
-            className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+            title={copy.snap}
+            className={`p-1.5 rounded-sm transition-colors ${
               snapEnabled
-                ? 'bg-[#E59838]/15 text-[#E59838] border-[#E59838]/50'
-                : 'bg-[#1A212C] text-[#8B949E] border-[rgba(148,163,184,0.16)]'
+                ? 'bg-[#E88224] text-[#111419]'
+                : 'text-[#98A3B3] hover:text-[#E2E8F0] hover:bg-[#363D4B]'
             }`}
           >
             <Magnet className="w-3.5 h-3.5" />
-            <span>{copy.snap}</span>
           </button>
 
-          <div dir="ltr" className="flex items-center gap-1.5">
+          <div dir="ltr" className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onZoomChange(Math.max(0.5, Number((zoom - 0.2).toFixed(2))))}
-              className="p-1 text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label={copy.zoomOut}
+              className="p-1 text-[#98A3B3] hover:text-[#E2E8F0]"
               title={copy.zoomOut}
+              aria-label={copy.zoomOut}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -275,9 +320,9 @@ export function Timeline({
             <button
               type="button"
               onClick={() => onZoomChange(Math.min(2.4, Number((zoom + 0.2).toFixed(2))))}
-              className="p-1 text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label={copy.zoomIn}
+              className="p-1 text-[#98A3B3] hover:text-[#E2E8F0]"
               title={copy.zoomIn}
+              aria-label={copy.zoomIn}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -285,46 +330,253 @@ export function Timeline({
         </div>
       </div>
 
-      {/* Track Headers + Scrollable LTR Timeline Canvas */}
-      <div className="flex min-h-[212px]">
-        {/* Fixed track header rail */}
-        <div className="w-[88px] lg:w-[104px] shrink-0 bg-[#141921] border-e border-[rgba(148,163,184,0.14)] flex flex-col text-[11px] font-medium text-[#8B949E]">
-          <div className="h-7 border-b border-[rgba(148,163,184,0.12)] px-2.5 flex items-center">
-            <span className="font-mono tabular-nums text-[10px]">{formatShortTime(duration)}</span>
+      {/* Multi-Track Headers + Classic Horizontal Scrollable Tracks */}
+      <div className="flex min-h-[168px]">
+        {/* Track Header Column matching reference screenshot */}
+        <div className="w-[118px] sm:w-[144px] shrink-0 bg-[#262B35] border-e border-[#111419] flex flex-col text-[11px] text-[#C5CDD9]">
+          {/* Track 1: Titles/Captions (Green Overlay Lane) */}
+          <div className="h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setCaptionLocked((l) => !l)}
+                className={captionLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
+                title={isAr ? 'قفل المسار' : 'Lock'}
+              >
+                {captionLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+              <span className="truncate font-medium">
+                {isAr ? 'مسار النصوص (1)' : 'Title (1)'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCaptionVisible((v) => !v)}
+              className={captionVisible ? 'text-[#98A3B3] hover:text-[#E2E8F0]' : 'text-[#E88224]'}
+              title={isAr ? 'إظهار / إخفاء' : 'Visibility'}
+            >
+              {captionVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+            </button>
           </div>
-          <div className="h-[68px] border-b border-[rgba(148,163,184,0.1)] px-2.5 flex items-center">
-            {copy.videoTrack}
+
+          {/* Track 2: Video (Primary Orange-Highlighted Lane) */}
+          <div className="h-[62px] px-2 border-b border-[#181C22] bg-[#2D333F] flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setVideoLocked((l) => !l)}
+                className={videoLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
+                title={isAr ? 'قفل المسار' : 'Lock'}
+              >
+                {videoLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+              <span className="truncate font-semibold text-[#E2E8F0]">
+                {isAr ? 'الفيديو (2)' : 'A/V Track (2)'}
+              </span>
+            </div>
           </div>
-          <div className="h-[46px] border-b border-[rgba(148,163,184,0.1)] px-2.5 flex items-center">
-            {copy.captionTrack}
-          </div>
-          <div className="h-[54px] px-2.5 flex items-center justify-between gap-1">
-            <span className="truncate">{copy.audioTrack}</span>
+
+          {/* Track 3: Audio Waveform Lane */}
+          <div className="h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setAudioLocked((l) => !l)}
+                className={audioLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
+                title={isAr ? 'قفل المسار' : 'Lock'}
+              >
+                {audioLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+              <span className="truncate font-medium">
+                {isAr ? 'الصوت (3)' : 'Audio (3)'}
+              </span>
+            </div>
             <button
               type="button"
               onClick={onToggleAudioMute}
-              className="p-1 rounded hover:bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3]"
-              aria-label={audio.muted ? copy.unmute : copy.mute}
               title={audio.muted ? copy.unmute : copy.mute}
+              className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
             >
               {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
           </div>
+
+          {/* Live dB Audio Level Meter in Footer Corner matching screenshot */}
+          <div className="h-7 px-2 bg-[#1D2129] flex flex-col justify-center gap-0.5" dir="ltr">
+            <div className="flex justify-between text-[7px] font-mono text-[#8B949E] leading-none">
+              <span>-60</span>
+              <span>-16</span>
+              <span>-6</span>
+              <span>0</span>
+            </div>
+            <div className="h-1.5 rounded-sm bg-[#111419] overflow-hidden">
+              <div
+                className="h-full transition-[width] duration-75"
+                style={{
+                  width: `${meterPct}%`,
+                  background: 'linear-gradient(90deg, #4f9e53 0%, #c8a237 74%, #dc4c3e 100%)',
+                }}
+              />
+            </div>
+          </div>
         </div>
 
-        {/* Scrollable tracks area (always LTR so time progresses left-to-right) */}
+        {/* Scrollable Tracks Area (LTR internally for natural media time flow) */}
         <div
           ref={scrollRef}
           dir="ltr"
-          className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll bg-[#0D1117] relative"
+          className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll bg-[#1A1E25] relative"
         >
           <div className="relative" style={{ width: timelineWidth }}>
-            {/* Ruler & Markers */}
+            {/* Track 1: Green Overlay Captions Track */}
+            <div className="h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+              {captionVisible &&
+                captions.map((cap) => {
+                  const isSelected = cap.id === selectedCaptionId;
+                  const widthPx = Math.max(42, (cap.end - cap.start) * pxPerSec);
+                  return (
+                    <button
+                      key={cap.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectCaption(cap.id);
+                        onSeek(cap.start + 0.05);
+                      }}
+                      className={`absolute top-1.5 bottom-1.5 rounded-sm px-2 text-left overflow-hidden flex flex-col justify-center border transition-colors ${
+                        isSelected
+                          ? 'bg-[#699846] border-[#E88224] text-[#111419]'
+                          : 'bg-[#5B843D] border-[#7AA858] text-[#F1F5F9] hover:brightness-110'
+                      }`}
+                      style={{ left: cap.start * pxPerSec, width: widthPx }}
+                    >
+                      <span dir="auto" className="text-[11px] font-semibold truncate w-full">
+                        {cap.text}
+                      </span>
+                      <span className="h-[2px] w-full bg-[#244E9C]/80 mt-0.5 rounded-full" />
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Track 2: Primary Video Track (Orange selection bar + start/end thumbnails) */}
+            <div className="h-[62px] border-b border-[#252A34] relative bg-[#20242D]">
+              {clips.map((clip) => {
+                const isSelected = clip.id === selectedClipId;
+                const widthPx = Math.max(44, clip.duration * pxPerSec);
+                return (
+                  <div
+                    key={clip.id}
+                    onPointerDown={(e) => startClipDrag(e, clip, 'move')}
+                    onPointerMove={handleClipDragMove}
+                    onPointerUp={() => setDrag(null)}
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm overflow-hidden select-none cursor-grab active:cursor-grabbing border ${
+                      isSelected
+                        ? 'border-[#E88224] z-10'
+                        : 'border-[#5D87B8]/70 hover:border-[#8BB3DF]'
+                    }`}
+                    style={{
+                      left: clip.start * pxPerSec,
+                      width: widthPx,
+                      background: 'linear-gradient(180deg, #4B7EB8 0%, #3E6696 58%, #344D6B 100%)',
+                    }}
+                  >
+                    {/* Solid orange top selection ribbon matching screenshot */}
+                    {isSelected && <div className="h-2 w-full bg-[#E88224]" />}
+
+                    <div className="relative h-full flex items-center justify-between">
+                      {/* Start thumbnail */}
+                      {clip.kind === 'image' && (
+                        <img
+                          src={clip.src}
+                          alt=""
+                          className="h-full w-10 object-cover border-e border-black/30 shrink-0 pointer-events-none"
+                        />
+                      )}
+
+                      <div className="flex-1 min-w-0 px-2 h-full flex flex-col justify-between py-0.5 pointer-events-none">
+                        <span
+                          dir="auto"
+                          className="text-[11px] font-semibold text-white truncate drop-shadow-sm"
+                        >
+                          {clip.name}
+                        </span>
+                        <div className="flex items-center justify-between text-[9px] font-mono text-white/80">
+                          <span>{clip.duration.toFixed(1)}s</span>
+                          {clip.transitionIn !== 'none' && <span className="text-[#FDE68A]">⇄</span>}
+                        </div>
+                      </div>
+
+                      {/* End thumbnail */}
+                      {clip.kind === 'image' && widthPx > 120 && (
+                        <img
+                          src={clip.src}
+                          alt=""
+                          className="h-full w-10 object-cover border-s border-black/30 shrink-0 pointer-events-none"
+                        />
+                      )}
+                    </div>
+
+                    {/* Subtle green/blue horizontal rubberband volume/opacity guides */}
+                    <div className="absolute inset-x-0 bottom-3 h-[1.5px] bg-[#6FE04F]/80 pointer-events-none" />
+                    <div className="absolute inset-x-0 bottom-2 h-[1.5px] bg-[#1D54D8]/80 pointer-events-none" />
+
+                    {/* Left / Right trim handles */}
+                    <div
+                      onPointerDown={(e) => startClipDrag(e, clip, 'left')}
+                      className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                    />
+                    <div
+                      onPointerDown={(e) => startClipDrag(e, clip, 'right')}
+                      className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Track 3: Audio Track with Full Waveform Bars */}
+            <div className="h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+              <div
+                className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center ${
+                  audio.muted
+                    ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
+                    : 'bg-[#2D4F6E] border-[#4A7AA8]'
+                }`}
+                style={{
+                  left: audio.start * pxPerSec,
+                  width: Math.max(120, Math.min(duration, audio.duration) * pxPerSec),
+                }}
+              >
+                <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                  {audio.peaks.map((p, idx) => (
+                    <span
+                      key={idx}
+                      className="flex-1 bg-[#14202B]/80"
+                      style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
+                    />
+                  ))}
+                </div>
+                <span
+                  dir="auto"
+                  className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+                >
+                  {audio.name}
+                </span>
+              </div>
+            </div>
+
+            {/* Bottom Timecode Ruler & Markers */}
             <div
-              onPointerDown={handleRulerPointerDown}
-              onPointerMove={handleRulerPointerMove}
-              onPointerUp={handleRulerPointerUp}
-              className="h-7 bg-[#11161D] border-b border-[rgba(148,163,184,0.12)] relative cursor-pointer select-none"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setScrubbing(true);
+                onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              className="h-7 bg-[#21252D] relative cursor-pointer"
             >
               {rulerTicks.map((t) => (
                 <div
@@ -332,14 +584,15 @@ export function Timeline({
                   className="absolute top-0 bottom-0 flex flex-col justify-between"
                   style={{ left: t * pxPerSec }}
                 >
-                  <span className="pl-1 pt-0.5 text-[10px] font-mono tabular-nums text-[#8B949E]">
-                    {t % 1 === 0 ? `${t}s` : ''}
-                  </span>
-                  <span className={`w-px ${t % 1 === 0 ? 'h-2 bg-[rgba(148,163,184,0.38)]' : 'h-1 bg-[rgba(148,163,184,0.18)]'}`} />
+                  <span className={`w-px ${t % 1 === 0 ? 'h-2 bg-[#7A8496]' : 'h-1 bg-[#464E5C]'}`} />
+                  {t % 2 === 0 && (
+                    <span className="pl-1 pb-0.5 text-[9px] font-mono tabular-nums text-[#98A3B3]">
+                      {formatTimecode(t, fps)}
+                    </span>
+                  )}
                 </div>
               ))}
 
-              {/* Beat / Manual / Silence Markers */}
               {markers.map((mk) => (
                 <button
                   key={mk.id}
@@ -353,151 +606,28 @@ export function Timeline({
                     e.stopPropagation();
                     onRemoveMarker(mk.id);
                   }}
-                  className="absolute bottom-0 -translate-x-1/2 z-10 flex flex-col items-center group"
+                  className="absolute top-0 -translate-x-1/2 z-10"
                   style={{ left: mk.time * pxPerSec }}
                 >
                   <span
-                    className={`w-2 h-2 rotate-45 mb-0.5 ${
+                    className={`block w-2 h-2 rotate-45 ${
                       mk.kind === 'beat'
                         ? 'bg-emerald-400'
                         : mk.kind === 'silence'
                           ? 'bg-rose-400'
-                          : 'bg-[#E59838]'
+                          : 'bg-[#E88224]'
                     }`}
                   />
                 </button>
               ))}
             </div>
 
-            {/* Video Track */}
-            <div className="h-[68px] border-b border-[rgba(148,163,184,0.1)] relative flex items-center">
-              {clips.map((clip) => {
-                const isSelected = clip.id === selectedClipId;
-                const widthPx = Math.max(36, clip.duration * pxPerSec);
-                return (
-                  <div
-                    key={clip.id}
-                    onPointerDown={(e) => startClipDrag(e, clip, 'move')}
-                    onPointerMove={handleClipDragMove}
-                    onPointerUp={handleClipDragUp}
-                    className={`absolute top-1.5 bottom-1.5 rounded overflow-hidden select-none cursor-grab active:cursor-grabbing border transition-colors ${
-                      isSelected
-                        ? 'border-[#E59838] ring-1 ring-[#E59838]/40 z-10'
-                        : 'border-[rgba(148,163,184,0.24)] hover:border-[rgba(148,163,184,0.5)]'
-                    }`}
-                    style={{
-                      left: clip.start * pxPerSec,
-                      width: widthPx,
-                      backgroundColor: '#1E2C3D',
-                    }}
-                  >
-                    {/* Thumbnail background fill */}
-                    {clip.kind === 'image' && (
-                      <div
-                        className="absolute inset-0 bg-repeat-x opacity-55 pointer-events-none"
-                        style={{
-                          backgroundImage: `url(${clip.src})`,
-                          backgroundSize: 'auto 100%',
-                        }}
-                      />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0D1117]/85 via-[#0D1117]/20 to-transparent pointer-events-none" />
-
-                    {/* Clip title & duration */}
-                    <div className="relative h-full px-2.5 py-1 flex flex-col justify-between pointer-events-none">
-                      <span dir="auto" className="text-[11px] font-semibold text-[#E6EDF3] truncate">
-                        {clip.name}
-                      </span>
-                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-[#E6EDF3]/80">
-                        <span>{clip.duration.toFixed(1)}s</span>
-                        {clip.transitionIn !== 'none' && (
-                          <span className="text-[#E59838]">⇄</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Trim Handles */}
-                    <div
-                      onPointerDown={(e) => startClipDrag(e, clip, 'left')}
-                      className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-transparent hover:bg-[#E59838]/70"
-                    />
-                    <div
-                      onPointerDown={(e) => startClipDrag(e, clip, 'right')}
-                      className="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-transparent hover:bg-[#E59838]/70"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Captions Track */}
-            <div className="h-[46px] border-b border-[rgba(148,163,184,0.1)] relative">
-              {captions.map((cap) => {
-                const isSelected = cap.id === selectedCaptionId;
-                const widthPx = Math.max(36, (cap.end - cap.start) * pxPerSec);
-                return (
-                  <button
-                    key={cap.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectCaption(cap.id);
-                      onSeek(cap.start + 0.05);
-                    }}
-                    className={`absolute top-1.5 bottom-1.5 px-2 rounded text-left overflow-hidden flex items-center border transition-colors ${
-                      isSelected
-                        ? 'bg-[#6D5432] border-[#E59838] text-[#FFFFFF]'
-                        : 'bg-[#463621]/90 border-[rgba(229,152,56,0.28)] text-[#E6EDF3] hover:border-[#E59838]/60'
-                    }`}
-                    style={{
-                      left: cap.start * pxPerSec,
-                      width: widthPx,
-                    }}
-                  >
-                    <span dir="auto" className="text-[11px] font-medium truncate w-full">
-                      {cap.text}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Audio Waveform Track */}
-            <div className="h-[54px] relative flex items-center">
-              <div
-                className={`absolute top-1.5 bottom-1.5 rounded border px-2 flex items-center overflow-hidden ${
-                  audio.muted
-                    ? 'bg-[#1A212C] border-[rgba(148,163,184,0.15)] opacity-45'
-                    : 'bg-[#1F3A35] border-[#2F5A52]'
-                }`}
-                style={{
-                  left: audio.start * pxPerSec,
-                  width: Math.max(120, Math.min(duration, audio.duration) * pxPerSec),
-                }}
-              >
-                <div className="absolute inset-x-1 top-2 bottom-2 flex items-center justify-between gap-[2px] pointer-events-none">
-                  {audio.peaks.map((p, idx) => (
-                    <span
-                      key={idx}
-                      className="flex-1 rounded-full bg-emerald-300/60"
-                      style={{ height: `${Math.max(10, Math.round(p * 100))}%` }}
-                    />
-                  ))}
-                </div>
-                <span
-                  dir="auto"
-                  className="relative z-10 text-[10px] font-semibold text-[#E6EDF3] bg-[#0D1117]/65 px-1.5 py-0.5 rounded"
-                >
-                  {audio.name}
-                </span>
-              </div>
-            </div>
-
-            {/* Vertical Playhead Line */}
+            {/* Full-height Red/Orange Playhead Needle */}
             <div
-              className="absolute top-0 bottom-0 w-[2px] bg-[#E59838] pointer-events-none z-20"
+              className="absolute top-0 bottom-0 w-[1.5px] bg-[#DC4C3E] pointer-events-none z-20"
               style={{ left: currentTime * pxPerSec }}
             >
-              <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-[#E59838] rotate-45 rounded-[1px]" />
+              <span className="absolute -top-0 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-[#E2E8F0] border border-[#DC4C3E] rotate-45" />
             </div>
           </div>
         </div>

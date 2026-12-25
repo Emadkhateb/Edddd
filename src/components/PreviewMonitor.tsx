@@ -4,21 +4,22 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Languages,
-  Maximize2,
-  Minimize2,
+  MousePointer2,
+  Palette,
   Pause,
   Play,
-  Redo2,
   Repeat,
+  Shield,
   SkipBack,
   SkipForward,
-  Undo2,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { ASPECT_RATIOS, SAFE_ZONES, UI_COPY, formatTimecode } from '../data/presets';
 import { AspectRatio, Locale, SafeZoneMode } from '../types/editor';
+
+type MonitorMode = 'timeline' | 'source' | 'compare';
 
 interface PreviewMonitorProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -28,26 +29,20 @@ interface PreviewMonitorProps {
   isPlaying: boolean;
   isLooping: boolean;
   isMuted: boolean;
-  isFullscreen: boolean;
   aspectRatio: AspectRatio;
   safeZone: SafeZoneMode;
   compareSplit: number | null;
-  canUndo: boolean;
-  canRedo: boolean;
   locale: Locale;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onStepFrame: (delta: number) => void;
   onToggleLoop: () => void;
   onToggleMute: () => void;
-  onToggleLandscapeFullscreen: () => void;
   onAspectChange: (ratio: AspectRatio) => void;
   onSafeZoneChange: (zone: SafeZoneMode) => void;
   onCompareSplitChange: (split: number | null) => void;
   onGrabFrame: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  onToggleLocale: () => void;
+  onOpenAiColor: () => void;
 }
 
 export function PreviewMonitor({
@@ -58,33 +53,41 @@ export function PreviewMonitor({
   isPlaying,
   isLooping,
   isMuted,
-  isFullscreen,
   aspectRatio,
   safeZone,
   compareSplit,
-  canUndo,
-  canRedo,
   locale,
   onTogglePlay,
   onSeek,
   onStepFrame,
   onToggleLoop,
   onToggleMute,
-  onToggleLandscapeFullscreen,
   onAspectChange,
   onSafeZoneChange,
   onCompareSplitChange,
   onGrabFrame,
-  onUndo,
-  onRedo,
-  onToggleLocale,
+  onOpenAiColor,
 }: PreviewMonitorProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
-  const stageRef = useRef<HTMLDivElement>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [previewMode, setPreviewMode] = useState<MonitorMode>('timeline');
+  const [playbackSpeed, setPlaybackSpeed] = useState<'0.5x' | '1x' | '1.5x' | '2x'>('1x');
 
   const ratioObj = ASPECT_RATIOS.find((r) => r.id === aspectRatio) || ASPECT_RATIOS[0];
+
+  const handleModeSwitch = (mode: MonitorMode) => {
+    setPreviewMode(mode);
+    if (mode === 'compare') {
+      onCompareSplitChange(compareSplit ?? 0.5);
+    } else if (mode === 'source') {
+      onCompareSplitChange(0.99);
+    } else {
+      onCompareSplitChange(null);
+    }
+  };
 
   const updateSplitFromPointer = (clientX: number) => {
     const canvas = canvasRef.current;
@@ -95,55 +98,76 @@ export function PreviewMonitor({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (compareSplit === null) return;
+    if (previewMode !== 'compare' && compareSplit === null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingSplit(true);
     updateSplitFromPointer(e.clientX);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingSplit || compareSplit === null) return;
+    if (!draggingSplit) return;
     updateSplitFromPointer(e.clientX);
   };
 
-  const handlePointerUp = () => {
-    setDraggingSplit(false);
+  const handleScrub = (clientX: number) => {
+    const el = scrubberRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    onSeek(pct * duration);
   };
 
-  return (
-    <section className="flex-1 min-w-0 flex flex-col bg-[#0D1117]">
-      {/* Monitor utility bar — natural RTL flow in Arabic */}
-      <div className="min-h-11 px-3 lg:px-4 py-1.5 bg-[#141921] border-b border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1 border-e border-[rgba(148,163,184,0.14)] pe-2">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              title={`${copy.undo} (Ctrl+Z)`}
-              aria-label={copy.undo}
-              className="p-1.5 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] disabled:opacity-35 disabled:pointer-events-none transition-colors"
-            >
-              {isAr ? <Redo2 className="w-4 h-4" /> : <Undo2 className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              title={`${copy.redo} (Ctrl+Y)`}
-              aria-label={copy.redo}
-              className="p-1.5 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] disabled:opacity-35 disabled:pointer-events-none transition-colors"
-            >
-              {isAr ? <Undo2 className="w-4 h-4" /> : <Redo2 className="w-4 h-4" />}
-            </button>
-          </div>
+  const playheadPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
 
-          <label className="flex items-center gap-1.5 text-xs text-[#8B949E] whitespace-nowrap shrink-0">
-            <span>{copy.aspectRatio}</span>
+  return (
+    <section className="flex-1 min-w-0 flex flex-col bg-[#20242C] border border-[#111419]">
+      {/* Classic 3-tab Monitor Mode Strip (Source | Timeline | Compare) */}
+      <div className="h-8 shrink-0 bg-[#2A2F3A] border-b border-[#111419] grid grid-cols-3 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => handleModeSwitch('source')}
+          className={`transition-colors border-e border-[#1A1D24] whitespace-nowrap truncate ${
+            previewMode === 'source'
+              ? 'bg-[#20242C] text-[#E88224] border-b-2 border-b-[#E88224]'
+              : 'text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]'
+          }`}
+        >
+          {isAr ? 'المصدر الأصلي' : 'Source'}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleModeSwitch('timeline')}
+          className={`transition-colors border-e border-[#1A1D24] whitespace-nowrap truncate ${
+            previewMode === 'timeline'
+              ? 'bg-[#20242C] text-[#E88224] border-b-2 border-b-[#E88224]'
+              : 'text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]'
+          }`}
+        >
+          {isAr ? 'المخطط الزمني' : 'Timeline'}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleModeSwitch('compare')}
+          className={`transition-colors whitespace-nowrap truncate ${
+            previewMode === 'compare'
+              ? 'bg-[#20242C] text-[#E88224] border-b-2 border-b-[#E88224]'
+              : 'text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]'
+          }`}
+        >
+          {isAr ? 'قبل / بعد' : 'Before / After'}
+        </button>
+      </div>
+
+      {/* Contextual Mini-Bar directly above Preview Frame */}
+      <div className="h-8 shrink-0 px-2.5 bg-[#252A34] border-b border-[#181C23] flex items-center justify-between gap-2 text-[11px] overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 shrink-0">
+          <label className="flex items-center gap-1 text-[#98A3B3] whitespace-nowrap">
+            <span>{copy.aspectRatio}:</span>
             <select
               value={aspectRatio}
               onChange={(e) => onAspectChange(e.target.value as AspectRatio)}
-              className="bg-[#1A212C] text-[#E6EDF3] text-xs px-2 py-1 rounded border border-[rgba(148,163,184,0.18)]"
+              className="bg-[#1B1F26] text-[#E2E8F0] px-1.5 py-0.5 rounded-sm border border-[rgba(180,194,214,0.18)] text-[11px]"
             >
               {ASPECT_RATIOS.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -153,12 +177,12 @@ export function PreviewMonitor({
             </select>
           </label>
 
-          <label className="flex items-center gap-1.5 text-xs text-[#8B949E] whitespace-nowrap shrink-0">
-            <span>{copy.safeZones}</span>
+          <label className="flex items-center gap-1 text-[#98A3B3] whitespace-nowrap">
+            <span>{copy.safeZones}:</span>
             <select
               value={safeZone}
               onChange={(e) => onSafeZoneChange(e.target.value as SafeZoneMode)}
-              className="bg-[#1A212C] text-[#E6EDF3] text-xs px-2 py-1 rounded border border-[rgba(148,163,184,0.18)]"
+              className="bg-[#1B1F26] text-[#E2E8F0] px-1.5 py-0.5 rounded-sm border border-[rgba(180,194,214,0.18)] text-[11px]"
             >
               {SAFE_ZONES.map((z) => (
                 <option key={z.id} value={z.id}>
@@ -169,97 +193,179 @@ export function PreviewMonitor({
           </label>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => onCompareSplitChange(compareSplit === null ? 0.5 : null)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
-              compareSplit !== null
-                ? 'bg-[#E59838]/15 text-[#E59838] border-[#E59838]/60'
-                : 'bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3] border-[rgba(148,163,184,0.16)]'
-            }`}
+            onClick={onOpenAiColor}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[#2D333F] text-[#E88224] hover:bg-[#3A4252] border border-[rgba(232,130,36,0.35)] whitespace-nowrap"
           >
-            <Columns2 className="w-3.5 h-3.5" />
-            <span>{copy.compare}</span>
+            <Palette className="w-3 h-3" />
+            <span>{isAr ? 'تلوين ذكي' : 'AI Color'}</span>
           </button>
-
           <button
             type="button"
             onClick={onGrabFrame}
             title={copy.exportPng}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[#1A212C] text-[#8B949E] hover:text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[#2D333F] text-[#E2E8F0] hover:bg-[#3A4252] border border-[rgba(180,194,214,0.18)] whitespace-nowrap"
           >
-            <Camera className="w-3.5 h-3.5" />
+            <Camera className="w-3 h-3" />
             <span>{copy.grabFrameShort}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleLocale}
-            title={isAr ? 'التبديل إلى الإنجليزية' : 'Switch to Arabic'}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded bg-[#1A212C] text-[#E6EDF3] hover:bg-[#212936] border border-[rgba(148,163,184,0.16)] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Languages className="w-3.5 h-3.5 text-[#E59838]" />
-            <span>{copy.langSwitch}</span>
           </button>
         </div>
       </div>
 
-      {/* Main Canvas Monitor Stage */}
-      <div
-        ref={stageRef}
-        dir="ltr"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        className={`flex-1 min-h-[180px] p-3 lg:p-5 flex items-center justify-center overflow-hidden bg-[#0A0E13] ${
-          compareSplit !== null ? 'cursor-ew-resize select-none' : ''
-        }`}
-      >
+      {/* Preview Stage + Slim Vertical Quick-Tool Column */}
+      <div className="flex-1 min-h-[140px] flex bg-[#16191F] overflow-hidden">
+        {/* Mini quick tool column matching screenshot */}
+        <div className="w-8 shrink-0 bg-[#232730] border-e border-[#14171D] flex flex-col items-center py-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => handleModeSwitch('timeline')}
+            title={isAr ? 'معاينة عادية' : 'Normal View'}
+            className={`w-6 h-6 rounded-sm flex items-center justify-center ${
+              previewMode === 'timeline' ? 'bg-[#E88224] text-[#111419]' : 'text-[#98A3B3] hover:text-[#E2E8F0]'
+            }`}
+          >
+            <MousePointer2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleModeSwitch(previewMode === 'compare' ? 'timeline' : 'compare')}
+            title={copy.compare}
+            className={`w-6 h-6 rounded-sm flex items-center justify-center ${
+              previewMode === 'compare' ? 'bg-[#E88224] text-[#111419]' : 'text-[#98A3B3] hover:text-[#E2E8F0]'
+            }`}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onSafeZoneChange(safeZone === 'none' ? 'reels' : 'none')}
+            title={copy.safeZones}
+            className={`w-6 h-6 rounded-sm flex items-center justify-center ${
+              safeZone !== 'none' ? 'bg-[#E88224]/25 text-[#E88224]' : 'text-[#98A3B3] hover:text-[#E2E8F0]'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAiColor}
+            title={isAr ? 'المُلوِّن الذكي' : 'Smart Color'}
+            className="w-6 h-6 rounded-sm flex items-center justify-center text-[#98A3B3] hover:text-[#E88224]"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Crisp Centered Video Monitor */}
         <div
-          className="relative flex items-center justify-center max-w-full max-h-full rounded overflow-hidden border border-[rgba(148,163,184,0.16)]"
-          style={{
-            aspectRatio: `${ratioObj.width} / ${ratioObj.height}`,
-            height: aspectRatio === '9:16' || aspectRatio === '4:5' ? '100%' : undefined,
-            width: aspectRatio === '16:9' ? '100%' : undefined,
-            maxHeight: '100%',
-            maxWidth: '100%',
-          }}
+          dir="ltr"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={() => setDraggingSplit(false)}
+          className={`flex-1 min-w-0 p-2 lg:p-3 flex items-center justify-center overflow-hidden ${
+            compareSplit !== null ? 'cursor-ew-resize select-none' : ''
+          }`}
         >
-          <canvas
-            ref={canvasRef}
-            width={ratioObj.width >= ratioObj.height ? 960 : Math.round((540 * ratioObj.width) / ratioObj.height)}
-            height={ratioObj.width >= ratioObj.height ? Math.round((960 * ratioObj.height) / ratioObj.width) : 540}
-            className="w-full h-full block bg-[#0D1117]"
+          <div
+            className={`relative flex items-center justify-center max-w-full max-h-full overflow-hidden bg-[#0D1117] border ${
+              compareSplit !== null ? 'border-[#E88224]' : 'border-[#333A48]'
+            }`}
+            style={{
+              aspectRatio: `${ratioObj.width} / ${ratioObj.height}`,
+              height: aspectRatio === '9:16' || aspectRatio === '4:5' ? '100%' : undefined,
+              width: aspectRatio === '16:9' ? '100%' : undefined,
+              maxHeight: '100%',
+              maxWidth: '100%',
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              width={ratioObj.width >= ratioObj.height ? 960 : Math.round((540 * ratioObj.width) / ratioObj.height)}
+              height={ratioObj.width >= ratioObj.height ? Math.round((960 * ratioObj.height) / ratioObj.width) : 540}
+              className="w-full h-full block bg-[#0D1117]"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Embedded Monitor Scrubber Strip (matching screenshot right under the preview) */}
+      <div
+        ref={scrubberRef}
+        dir="ltr"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setScrubbing(true);
+          handleScrub(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (scrubbing) handleScrub(e.clientX);
+        }}
+        onPointerUp={() => setScrubbing(false)}
+        className="h-7 shrink-0 bg-[#1B1F26] border-t border-[#14171D] px-3 relative cursor-pointer select-none flex flex-col justify-between"
+      >
+        <div className="flex justify-between text-[9px] font-mono tabular-nums text-[#8B949E] pt-0.5">
+          {ticks.map((frac) => (
+            <span key={frac}>{formatTimecode(duration * frac, fps)}</span>
+          ))}
+        </div>
+        <div className="h-1.5 bg-[#2A2F3A] rounded-full mb-1 relative">
+          <div className="h-full bg-[#E88224]/45 rounded-full" style={{ width: `${playheadPct}%` }} />
+          <span
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-3.5 bg-[#E2E8F0] border border-[#DC4C3E] rounded-[1px]"
+            style={{ left: `${playheadPct}%` }}
           />
         </div>
       </div>
 
-      {/* Precision Transport Bar — authentic RTL button order for Arabic */}
-      <div className="h-12 shrink-0 px-3 lg:px-4 bg-[#141921] border-t border-[rgba(148,163,184,0.14)] flex items-center justify-between gap-3">
-        {/* RTL Start: Timecode */}
-        <div dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums text-xs shrink-0">
-          <span className="text-[#E6EDF3] font-semibold">{formatTimecode(currentTime, fps)}</span>
-          <span className="text-[#8B949E]">/</span>
-          <span className="text-[#8B949E]">{formatTimecode(duration, fps)}</span>
+      {/* Classic Compact Transport Strip — Arabic RTL ordered */}
+      <div className="h-9 shrink-0 px-2.5 bg-[#262B35] border-t border-[#14171D] flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="px-2 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0] hidden sm:inline">
+            {isAr ? 'ملاءمة' : 'Fit'}
+          </span>
+          <select
+            value={playbackSpeed}
+            onChange={(e) => setPlaybackSpeed(e.target.value as '0.5x' | '1x' | '1.5x' | '2x')}
+            aria-label={isAr ? 'سرعة المعاينة' : 'Preview speed'}
+            className="px-1.5 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0] font-mono"
+          >
+            <option value="0.5x">0.5x</option>
+            <option value="1x">1x</option>
+            <option value="1.5x">1.5x</option>
+            <option value="2x">2x</option>
+          </select>
         </div>
 
-        {/* Center: Playback controls mirrored properly in Arabic RTL */}
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        {/* Center: Playback buttons mirrored properly in Arabic RTL */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleLoop}
+            className={`p-1.5 rounded-sm transition-colors ${
+              isLooping ? 'text-[#E88224] bg-[#E88224]/15' : 'text-[#98A3B3] hover:text-[#E2E8F0]'
+            }`}
+            title={copy.loop}
+            aria-label={copy.loop}
+          >
+            <Repeat className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={() => onSeek(0)}
-            className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
+            className="p-1.5 rounded-sm text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]"
             title={copy.jumpStart}
             aria-label={copy.jumpStart}
           >
-            {isAr ? <SkipForward className="w-4 h-4" /> : <SkipBack className="w-4 h-4" />}
+            {isAr ? <SkipForward className="w-3.5 h-3.5" /> : <SkipBack className="w-3.5 h-3.5" />}
           </button>
 
           <button
             type="button"
             onClick={() => onStepFrame(-1)}
-            className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
+            className="p-1.5 rounded-sm text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]"
             title={copy.prevFrame}
             aria-label={copy.prevFrame}
           >
@@ -269,21 +375,21 @@ export function PreviewMonitor({
           <button
             type="button"
             onClick={onTogglePlay}
-            aria-label={isPlaying ? copy.pause : copy.play}
             title={isPlaying ? copy.pause : copy.play}
-            className="w-9 h-9 rounded-full bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] flex items-center justify-center transition-colors shrink-0"
+            aria-label={isPlaying ? copy.pause : copy.play}
+            className="w-7 h-7 rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] flex items-center justify-center shrink-0"
           >
             {isPlaying ? (
-              <Pause className="w-4 h-4 fill-current" />
+              <Pause className="w-3.5 h-3.5 fill-current" />
             ) : (
-              <Play className={`w-4 h-4 fill-current ${isAr ? 'scale-x-[-1] me-0.5' : 'ms-0.5'}`} />
+              <Play className={`w-3.5 h-3.5 fill-current ${isAr ? 'scale-x-[-1]' : ''}`} />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => onStepFrame(1)}
-            className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
+            className="p-1.5 rounded-sm text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]"
             title={copy.nextFrame}
             aria-label={copy.nextFrame}
           >
@@ -293,48 +399,26 @@ export function PreviewMonitor({
           <button
             type="button"
             onClick={() => onSeek(duration)}
-            className="p-2 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C] transition-colors"
+            className="p-1.5 rounded-sm text-[#B3BCC9] hover:text-[#E2E8F0] hover:bg-[#323845]"
             title={copy.jumpEnd}
             aria-label={copy.jumpEnd}
           >
-            {isAr ? <SkipBack className="w-4 h-4" /> : <SkipForward className="w-4 h-4" />}
+            {isAr ? <SkipBack className="w-3.5 h-3.5" /> : <SkipForward className="w-3.5 h-3.5" />}
           </button>
         </div>
 
-        {/* RTL End: Loop, Mute, Landscape Fullscreen */}
+        {/* End: Mute */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={onToggleLoop}
-            className={`p-2 rounded transition-colors ${
-              isLooping ? 'text-[#E59838] bg-[#E59838]/12' : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C]'
-            }`}
-            title={copy.loop}
-            aria-label={copy.loop}
-          >
-            <Repeat className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
             onClick={onToggleMute}
-            className={`p-2 rounded transition-colors ${
-              isMuted ? 'text-rose-400 bg-rose-500/10' : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212C]'
-            }`}
             title={isMuted ? copy.unmute : copy.mute}
             aria-label={isMuted ? copy.unmute : copy.mute}
+            className={`p-1.5 rounded-sm transition-colors ${
+              isMuted ? 'text-rose-400 bg-rose-500/15' : 'text-[#98A3B3] hover:text-[#E2E8F0]'
+            }`}
           >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleLandscapeFullscreen}
-            className="p-2 rounded text-[#8B949E] hover:text-[#E59838] hover:bg-[#1A212C] transition-colors"
-            title={isFullscreen ? copy.exitFullscreen : copy.landscapeLock}
-            aria-label={isFullscreen ? copy.exitFullscreen : copy.landscapeLock}
-          >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
