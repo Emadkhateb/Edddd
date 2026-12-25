@@ -1,0 +1,6 @@
+{
+  "name": "ClearCut Studio",
+  "description": "محرّر فيديو احترافي على المتصفح يدعم العربية RTL، مع قياسات لونية لحظية بعد التعديل، مقارنة قبل وبعد، كروما ومزج طبقات، تحليل الإيقاع، واستوديو ترجمات وتصدير WebM/EDL/SRT.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

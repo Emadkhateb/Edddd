@@ -1,0 +1,175 @@
+export type Locale = 'ar' | 'en';
+
+export type WorkspaceTab = 'editor' | 'media' | 'captions' | 'export';
+
+export type InspectorTab = 'color' | 'motion' | 'composite' | 'audio' | 'scopes';
+
+export type ScopeMode = 'histogram' | 'waveform' | 'parade';
+
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
+
+export type SafeZoneMode = 'none' | 'reels' | 'tiktok' | 'shorts' | 'broadcast';
+
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference';
+
+export type TransitionType =
+  | 'none'
+  | 'crossfade'
+  | 'dip-black'
+  | 'dip-white'
+  | 'wipe-right'
+  | 'wipe-up'
+  | 'zoom-in'
+  | 'slide-left';
+
+export type SpeedRampId =
+  | 'normal'
+  | 'slow-mo'
+  | 'hyper'
+  | 'flash-in'
+  | 'hero-slow'
+  | 'ease-out'
+  | 'montage';
+
+export type CaptionStyleId = 'cinema' | 'bold-pop' | 'lower-third' | 'minimal';
+
+export type MediaKind = 'image' | 'video' | 'audio';
+
+export interface ColorGrade {
+  exposure: number; // -100 to 100
+  contrast: number; // -100 to 100
+  highlights: number; // -100 to 100
+  shadows: number; // -100 to 100
+  saturation: number; // -100 to 100
+  temperature: number; // -100 to 100
+  tint: number; // -100 to 100
+  fade: number; // 0 to 100
+  vignette: number; // 0 to 100
+  grain: number; // 0 to 100
+  sharpen: number; // 0 to 100
+  lutId: string;
+}
+
+export interface ChromaKeySettings {
+  enabled: boolean;
+  color: string; // hex #RRGGBB
+  tolerance: number; // 0 to 100
+  softness: number; // 0 to 100
+  spill: number; // 0 to 100
+  backdropColor: string;
+}
+
+export interface MotionSettings {
+  scaleStart: number; // 0.5 to 2.2
+  scaleEnd: number;
+  panXStart: number; // -40 to 40 (%)
+  panYStart: number;
+  panXEnd: number;
+  panYEnd: number;
+  rotation: number; // -180 to 180 deg
+  fitMode: 'cover' | 'contain';
+  speed: number; // 0.25 to 4
+  speedRamp: SpeedRampId;
+}
+
+export interface VideoClip {
+  id: string;
+  assetId: string;
+  name: string;
+  kind: 'image' | 'video';
+  src: string;
+  start: number; // timeline start in seconds
+  duration: number; // timeline duration in seconds
+  sourceIn: number; // trim offset in source media
+  sourceDuration: number; // original media duration
+  opacity: number; // 0 to 1
+  blendMode: BlendMode;
+  transitionIn: TransitionType;
+  transitionDuration: number; // 0.2 to 2.0
+  grade: ColorGrade;
+  chromaKey: ChromaKeySettings;
+  motion: MotionSettings;
+  volume: number; // 0 to 1
+  muted: boolean;
+}
+
+export interface AudioTrackState {
+  id: string;
+  name: string;
+  src: string | null; // null when using generated ambient pulse
+  isAmbientSynth: boolean;
+  start: number;
+  duration: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  muted: boolean;
+  peaks: number[]; // normalized 0..1 waveform bars
+}
+
+export interface CaptionItem {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  style: CaptionStyleId;
+  positionY: number; // 10 to 92 (%)
+  fontScale: number; // 0.7 to 1.6
+  color: string;
+}
+
+export interface TimelineMarker {
+  id: string;
+  time: number;
+  label: string;
+  kind: 'manual' | 'beat' | 'silence';
+}
+
+export interface MediaAsset {
+  id: string;
+  name: string;
+  kind: MediaKind;
+  src: string;
+  duration: number;
+  thumbnail?: string;
+  isSample?: boolean;
+  isBlob?: boolean;
+}
+
+export interface ProjectSnapshot {
+  id: string;
+  name: string;
+  savedAt: string;
+  project: ProjectState;
+}
+
+export interface ProjectState {
+  title: string;
+  aspectRatio: AspectRatio;
+  safeZone: SafeZoneMode;
+  fps: number;
+  clips: VideoClip[];
+  captions: CaptionItem[];
+  audio: AudioTrackState;
+  markers: TimelineMarker[];
+}
+
+export interface ScopeStats {
+  avgLuma: number;
+  minLuma: number;
+  maxLuma: number;
+  clippedShadowsPct: number;
+  clippedHighlightsPct: number;
+}
+
+export interface SilenceRegion {
+  start: number;
+  end: number;
+}

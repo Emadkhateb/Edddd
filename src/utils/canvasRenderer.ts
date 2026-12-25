@@ -1,0 +1,547 @@
+import { CaptionItem, ProjectState, SafeZoneMode, SpeedRampId, VideoClip } from '../types/editor';
+
+export interface RenderOptions {
+  showSafeZone?: boolean;
+  compareSplit?: number | null; // 0..1 vertical divider position, null = off
+  compareLabels?: { original: string; graded: string };
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>;
+  forceFullQuality?: boolean;
+}
+
+export function getClipProgress(clip: VideoClip, timelineTime: number): number {
+  const raw = (timelineTime - clip.start) / Math.max(0.05, clip.duration);
+  return Math.max(0, Math.min(1, raw));
+}
+
+export function applySpeedRamp(t: number, ramp: SpeedRampId): number {
+  switch (ramp) {
+    case 'slow-mo':
+      return t * 0.65;
+    case 'hyper':
+      return Math.min(1, t * 1.35);
+    case 'flash-in':
+      return Math.pow(t, 0.55);
+    case 'hero-slow':
+      return t < 0.5 ? 0.5 * Math.pow(t * 2, 1.8) : 1 - 0.5 * Math.pow((1 - t) * 2, 1.8);
+    case 'ease-out':
+      return 1 - Math.pow(1 - t, 2.2);
+    case 'montage':
+      return Math.max(0, Math.min(1, t + Math.sin(t * Math.PI * 3) * 0.08));
+    case 'normal':
+    default:
+      return t;
+  }
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0');
+  const num = parseInt(full, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function hasPixelGrade(clip: VideoClip): boolean {
+  const g = clip.grade;
+  return (
+    g.exposure !== 0 ||
+    g.contrast !== 0 ||
+    g.highlights !== 0 ||
+    g.shadows !== 0 ||
+    g.saturation !== 0 ||
+    g.temperature !== 0 ||
+    g.tint !== 0 ||
+    g.fade !== 0 ||
+    g.grain !== 0 ||
+    clip.chromaKey.enabled
+  );
+}
+
+function drawTransformedMedia(
+  ctx: CanvasRenderingContext2D,
+  media: HTMLImageElement | HTMLVideoElement,
+  clip: VideoClip,
+  w: number,
+  h: number,
+  localProgress: number
+) {
+  const mw = media instanceof HTMLVideoElement ? media.videoWidth || w : media.naturalWidth || w;
+  const mh = media instanceof HTMLVideoElement ? media.videoHeight || h : media.naturalHeight || h;
+  if (mw <= 0 || mh <= 0) return;
+
+  const eased = applySpeedRamp(localProgress, clip.motion.speedRamp);
+  const scale = clip.motion.scaleStart + (clip.motion.scaleEnd - clip.motion.scaleStart) * eased;
+  const panX = (clip.motion.panXStart + (clip.motion.panXEnd - clip.motion.panXStart) * eased) * 0.01 * w;
+  const panY = (clip.motion.panYStart + (clip.motion.panYEnd - clip.motion.panYStart) * eased) * 0.01 * h;
+
+  const ratio =
+    clip.motion.fitMode === 'cover' ? Math.max(w / mw, h / mh) : Math.min(w / mw, h / mh);
+  const drawW = mw * ratio;
+  const drawH = mh * ratio;
+
+  ctx.save();
+  ctx.translate(w / 2 + panX, h / 2 + panY);
+  if (clip.motion.rotation !== 0) {
+    ctx.rotate((clip.motion.rotation * Math.PI) / 180);
+  }
+  ctx.scale(scale, scale);
+  ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+function applyPixelGradeAndChroma(
+  ctx: CanvasRenderingContext2D,
+  clip: VideoClip,
+  w: number,
+  h: number,
+  seed: number
+) {
+  if (!hasPixelGrade(clip)) return;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const g = clip.grade;
+
+  const expFactor = Math.pow(2, g.exposure / 60);
+  const contrastFactor = Math.pow((g.contrast + 100) / 100, 1.35);
+  const satFactor = (g.saturation + 100) / 100;
+  const tempShift = g.temperature * 0.72;
+  const tintShift = g.tint * 0.55;
+  const fadeFloor = g.fade * 0.55;
+  const shadowLift = g.shadows * 0.42;
+  const highlightLift = g.highlights * 0.42;
+  const grainAmp = g.grain * 0.36;
+
+  const chromaEnabled = clip.chromaKey.enabled;
+  const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
+  const tolDist = (clip.chromaKey.tolerance / 100) * 210 + 18;
+  const softDist = (clip.chromaKey.softness / 100) * 90 + 4;
+  const spillAmount = clip.chromaKey.spill / 100;
+  const [br, bg, bb] = hexToRgb(clip.chromaKey.backdropColor);
+
+  // Fast pseudo-random LCG for subtle deterministic film grain
+  let rng = (Math.floor(seed * 997) ^ 0x5f3759df) >>> 0;
+
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i];
+    let gr = d[i + 1];
+    let b = d[i + 2];
+
+    let alphaFactor = 1;
+    if (chromaEnabled) {
+      const dr = r - kr;
+      const dg = gr - kg;
+      const db = b - kb;
+      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (dist <= tolDist) {
+        alphaFactor = 0;
+      } else if (dist < tolDist + softDist) {
+        alphaFactor = (dist - tolDist) / softDist;
+      }
+      if (spillAmount > 0 && alphaFactor > 0) {
+        // Reduce green/blue spill near keyed edges
+        const avgRB = (r + b) * 0.5;
+        if (kg >= kr && kg >= kb && gr > avgRB) {
+          gr = gr - (gr - avgRB) * spillAmount * (1 - alphaFactor * 0.45);
+        }
+      }
+    }
+
+    // Exposure & Temperature/Tint
+    r = r * expFactor + tempShift + tintShift * 0.25;
+    gr = gr * expFactor - tintShift * 0.55;
+    b = b * expFactor - tempShift + tintShift * 0.25;
+
+    // Shadows & Highlights recovery
+    const lum = (0.2126 * r + 0.7152 * gr + 0.0722 * b) / 255;
+    const shadowWeight = Math.max(0, 1 - lum * 2);
+    const highWeight = Math.max(0, lum * 2 - 1);
+    const toneShift = shadowLift * shadowWeight + highlightLift * highWeight;
+    r += toneShift;
+    gr += toneShift;
+    b += toneShift;
+
+    // Contrast around midpoint
+    r = (r - 128) * contrastFactor + 128;
+    gr = (gr - 128) * contrastFactor + 128;
+    b = (b - 128) * contrastFactor + 128;
+
+    // Saturation
+    const newLum = 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+    r = newLum + (r - newLum) * satFactor;
+    gr = newLum + (gr - newLum) * satFactor;
+    b = newLum + (b - newLum) * satFactor;
+
+    // Matte Fade (lifted blacks)
+    if (fadeFloor > 0) {
+      r = fadeFloor + r * (1 - fadeFloor / 255);
+      gr = fadeFloor + gr * (1 - fadeFloor / 255);
+      b = fadeFloor + b * (1 - fadeFloor / 255);
+    }
+
+    // Film Grain
+    if (grainAmp > 0) {
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      const noise = ((rng & 0xff) / 255 - 0.5) * grainAmp;
+      r += noise;
+      gr += noise;
+      b += noise;
+    }
+
+    // Clamp & composite chroma backdrop
+    r = r < 0 ? 0 : r > 255 ? 255 : r;
+    gr = gr < 0 ? 0 : gr > 255 ? 255 : gr;
+    b = b < 0 ? 0 : b > 255 ? 255 : b;
+
+    if (chromaEnabled && alphaFactor < 1) {
+      d[i] = Math.round(br * (1 - alphaFactor) + r * alphaFactor);
+      d[i + 1] = Math.round(bg * (1 - alphaFactor) + gr * alphaFactor);
+      d[i + 2] = Math.round(bb * (1 - alphaFactor) + b * alphaFactor);
+    } else {
+      d[i] = r;
+      d[i + 1] = gr;
+      d[i + 2] = b;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, amount: number) {
+  if (amount <= 0) return;
+  const radius = Math.max(w, h) * 0.72;
+  const grad = ctx.createRadialGradient(w / 2, h / 2, radius * 0.3, w / 2, h / 2, radius);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.88, amount / 100)})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function renderClipToOffscreen(
+  clip: VideoClip,
+  media: HTMLImageElement | HTMLVideoElement,
+  w: number,
+  h: number,
+  timelineTime: number,
+  applyGrade: boolean
+): HTMLCanvasElement {
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const oCtx = off.getContext('2d', { willReadFrequently: applyGrade });
+  if (!oCtx) return off;
+
+  oCtx.fillStyle = '#0D1117';
+  oCtx.fillRect(0, 0, w, h);
+
+  const progress = getClipProgress(clip, timelineTime);
+  drawTransformedMedia(oCtx, media, clip, w, h, progress);
+
+  if (applyGrade) {
+    applyPixelGradeAndChroma(oCtx, clip, w, h, timelineTime);
+    drawVignette(oCtx, w, h, clip.grade.vignette);
+  }
+  return off;
+}
+
+function drawCaptions(
+  ctx: CanvasRenderingContext2D,
+  captions: CaptionItem[],
+  timelineTime: number,
+  w: number,
+  h: number
+) {
+  const active = captions.filter((c) => timelineTime >= c.start && timelineTime <= c.end);
+  if (!active.length) return;
+
+  for (const cap of active) {
+    const enterT = Math.min(1, (timelineTime - cap.start) / 0.22);
+    const exitT = Math.min(1, (cap.end - timelineTime) / 0.2);
+    const alpha = Math.max(0, Math.min(enterT, exitT));
+    const slideOffset = (1 - enterT) * 14;
+
+    const baseFontSize = Math.round(Math.min(w, h) * 0.056 * cap.fontScale);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = /[\u0600-\u06FF]/.test(cap.text) ? 'rtl' : 'ltr';
+
+    const y = (cap.positionY / 100) * h + slideOffset;
+    const x = w / 2;
+
+    if (cap.style === 'bold-pop') {
+      ctx.font = `700 ${Math.round(baseFontSize * 1.15)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+      const metrics = ctx.measureText(cap.text);
+      const padX = baseFontSize * 0.65;
+      const padY = baseFontSize * 0.34;
+      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
+      const boxH = baseFontSize * 1.6 + padY * 0.4;
+      ctx.fillStyle = 'rgba(13, 17, 23, 0.86)';
+      roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(229, 152, 56, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = cap.color || '#F5D08A';
+      ctx.fillText(cap.text, x, y + 1, w * 0.86);
+    } else if (cap.style === 'lower-third') {
+      ctx.font = `600 ${Math.round(baseFontSize * 0.95)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+      const metrics = ctx.measureText(cap.text);
+      const padX = baseFontSize * 0.7;
+      const boxW = Math.min(w * 0.88, metrics.width + padX * 2);
+      const boxH = baseFontSize * 1.55;
+      ctx.fillStyle = 'rgba(16, 22, 31, 0.88)';
+      ctx.fillRect(x - boxW / 2, y - boxH / 2, boxW, boxH);
+      ctx.fillStyle = '#E59838';
+      ctx.fillRect(x + boxW / 2 - 5, y - boxH / 2, 5, boxH);
+      ctx.fillStyle = cap.color || '#FFFFFF';
+      ctx.fillText(cap.text, x - 4, y + 1, w * 0.84);
+    } else if (cap.style === 'minimal') {
+      ctx.font = `500 ${Math.round(baseFontSize * 0.9)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+      ctx.shadowColor = 'rgba(0,0,0,0.82)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = cap.color || '#E6EDF3';
+      ctx.fillText(cap.text, x, y, w * 0.88);
+    } else {
+      // Cinema subtitle bar
+      ctx.font = `600 ${baseFontSize}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+      const metrics = ctx.measureText(cap.text);
+      const padX = baseFontSize * 0.58;
+      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
+      const boxH = baseFontSize * 1.5;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+      roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 6);
+      ctx.fill();
+      ctx.fillStyle = cap.color || '#FFFFFF';
+      ctx.fillText(cap.text, x, y + 1, w * 0.86);
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawSafeZoneOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, mode: SafeZoneMode) {
+  if (mode === 'none') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(229, 152, 56, 0.65)';
+  ctx.fillStyle = 'rgba(13, 17, 23, 0.36)';
+  ctx.setLineDash([6, 6]);
+  ctx.lineWidth = 1.5;
+
+  if (mode === 'broadcast') {
+    const mx = w * 0.1;
+    const my = h * 0.1;
+    ctx.strokeRect(mx, my, w - mx * 2, h - my * 2);
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(230, 237, 243, 0.35)';
+    ctx.strokeRect(w * 0.05, h * 0.05, w * 0.9, h * 0.9);
+  } else {
+    // Social vertical overlays (Reels / TikTok / Shorts)
+    const topBand = mode === 'tiktok' ? h * 0.13 : h * 0.11;
+    const bottomBand = mode === 'reels' ? h * 0.22 : h * 0.24;
+    const sideRail = w * 0.15;
+
+    ctx.fillRect(0, 0, w, topBand);
+    ctx.fillRect(0, h - bottomBand, w, bottomBand);
+    ctx.fillRect(w - sideRail, topBand, sideRail, h - topBand - bottomBand);
+    ctx.strokeRect(w * 0.05, topBand, w - sideRail - w * 0.05, h - topBand - bottomBand);
+  }
+
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(229, 152, 56, 0.95)';
+  ctx.font = '600 12px "IBM Plex Sans Arabic", "JetBrains Mono", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(mode === 'broadcast' ? 'Action / Title Safe' : `${mode.toUpperCase()} Safe Area`, 14, 22);
+  ctx.restore();
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawFramePass(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  time: number,
+  w: number,
+  h: number,
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  applyGrade: boolean
+) {
+  ctx.fillStyle = '#0D1117';
+  ctx.fillRect(0, 0, w, h);
+
+  const sorted = [...project.clips].sort((a, b) => a.start - b.start);
+  const currentIdx = sorted.findIndex((c) => time >= c.start && time < c.start + c.duration);
+  const activeClip = currentIdx >= 0 ? sorted[currentIdx] : sorted[sorted.length - 1];
+  if (!activeClip) return;
+
+  const media = mediaMap.get(activeClip.id) || mediaMap.get(activeClip.src);
+  if (!media) {
+    ctx.fillStyle = '#141921';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#8B949E';
+    ctx.font = '500 16px "IBM Plex Sans Arabic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(activeClip.name, w / 2, h / 2);
+    return;
+  }
+
+  const prevClip = currentIdx > 0 ? sorted[currentIdx - 1] : null;
+  const elapsedInClip = time - activeClip.start;
+  const trDur = Math.max(0.15, Math.min(activeClip.transitionDuration, activeClip.duration * 0.45));
+  const inTransition =
+    activeClip.transitionIn !== 'none' && elapsedInClip < trDur && elapsedInClip >= 0;
+
+  const currentCanvas = renderClipToOffscreen(activeClip, media, w, h, time, applyGrade);
+
+  if (inTransition && prevClip) {
+    const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
+    const prevMedia = mediaMap.get(prevClip.id) || mediaMap.get(prevClip.src);
+    const prevCanvas = prevMedia
+      ? renderClipToOffscreen(prevClip, prevMedia, w, h, prevClip.start + prevClip.duration - 0.02, applyGrade)
+      : null;
+
+    if (prevCanvas) {
+      ctx.drawImage(prevCanvas, 0, 0, w, h);
+    }
+
+    ctx.save();
+    if (activeClip.transitionIn === 'crossfade') {
+      ctx.globalAlpha = t * activeClip.opacity;
+      ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
+      ctx.drawImage(currentCanvas, 0, 0, w, h);
+    } else if (activeClip.transitionIn === 'dip-black') {
+      ctx.fillStyle = '#000000';
+      if (t < 0.5) {
+        ctx.globalAlpha = t * 2;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.drawImage(currentCanvas, 0, 0, w, h);
+        ctx.globalAlpha = (1 - t) * 2;
+        ctx.fillRect(0, 0, w, h);
+      }
+    } else if (activeClip.transitionIn === 'dip-white') {
+      ctx.fillStyle = '#FFFFFF';
+      if (t < 0.5) {
+        ctx.globalAlpha = t * 2;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.drawImage(currentCanvas, 0, 0, w, h);
+        ctx.globalAlpha = (1 - t) * 2;
+        ctx.fillRect(0, 0, w, h);
+      }
+    } else if (activeClip.transitionIn === 'wipe-right') {
+      ctx.beginPath();
+      ctx.rect(0, 0, w * t, h);
+      ctx.clip();
+      ctx.drawImage(currentCanvas, 0, 0, w, h);
+    } else if (activeClip.transitionIn === 'wipe-up') {
+      ctx.beginPath();
+      ctx.rect(0, h * (1 - t), w, h * t);
+      ctx.clip();
+      ctx.drawImage(currentCanvas, 0, 0, w, h);
+    } else if (activeClip.transitionIn === 'zoom-in') {
+      const z = 1.28 - 0.28 * t;
+      ctx.globalAlpha = t;
+      ctx.translate(w / 2, h / 2);
+      ctx.scale(z, z);
+      ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
+    } else if (activeClip.transitionIn === 'slide-left') {
+      ctx.drawImage(currentCanvas, (1 - t) * w, 0, w, h);
+    }
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.globalAlpha = activeClip.opacity;
+    ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
+    ctx.drawImage(currentCanvas, 0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+export function renderProjectFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  time: number,
+  options: RenderOptions
+) {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+
+  // Main graded pass
+  drawFramePass(ctx, project, time, w, h, options.mediaMap, true);
+
+  // Interactive Before/After split-wipe comparison curtain
+  if (typeof options.compareSplit === 'number') {
+    const splitX = Math.max(0, Math.min(w, options.compareSplit * w));
+    const origCanvas = document.createElement('canvas');
+    origCanvas.width = w;
+    origCanvas.height = h;
+    const oCtx = origCanvas.getContext('2d');
+    if (oCtx) {
+      drawFramePass(oCtx, project, time, w, h, options.mediaMap, false);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, h);
+      ctx.clip();
+      ctx.drawImage(origCanvas, 0, 0, w, h);
+      ctx.restore();
+    }
+
+    // Crisp vertical divider
+    ctx.save();
+    ctx.strokeStyle = '#E59838';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(splitX, 0);
+    ctx.lineTo(splitX, h);
+    ctx.stroke();
+
+    // Small center drag knob
+    ctx.fillStyle = '#0D1117';
+    ctx.strokeStyle = '#E59838';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(splitX, h / 2, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#E6EDF3';
+    ctx.font = '600 11px "IBM Plex Sans Arabic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⇄', splitX, h / 2 + 0.5);
+
+    if (options.compareLabels) {
+      ctx.font = '600 12px "IBM Plex Sans Arabic", sans-serif';
+      ctx.fillStyle = 'rgba(13, 17, 23, 0.78)';
+      ctx.fillRect(Math.max(8, splitX - 88), 14, 78, 24);
+      ctx.fillRect(Math.min(w - 94, splitX + 10), 14, 84, 24);
+      ctx.fillStyle = '#E6EDF3';
+      ctx.fillText(options.compareLabels.original, Math.max(47, splitX - 49), 26);
+      ctx.fillStyle = '#E59838';
+      ctx.fillText(options.compareLabels.graded, Math.min(w - 52, splitX + 52), 26);
+    }
+    ctx.restore();
+  }
+
+  // Captions layer
+  drawCaptions(ctx, project.captions, time, w, h);
+
+  // Platform Safe Zones overlay
+  if (options.showSafeZone && project.safeZone !== 'none') {
+    drawSafeZoneOverlay(ctx, w, h, project.safeZone);
+  }
+}
+
+export function getProjectDuration(project: ProjectState): number {
+  const maxClip = project.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+  const maxCap = project.captions.reduce((m, c) => Math.max(m, c.end), 0);
+  return Math.max(1, Number(Math.max(maxClip, maxCap).toFixed(2)));
+}
