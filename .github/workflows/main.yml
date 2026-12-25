@@ -16,7 +16,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -31,13 +31,25 @@ jobs:
 
       - name: Initialize Capacitor and build Android APK
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 --legacy-peer-deps --no-save
           rm -f capacitor.config.ts capacitor.config.js
           if [ ! -f "capacitor.config.json" ]; then
-            npx cap init "CapCraft" "com.capcraft.app" --web-dir=dist
+            cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.clearcut.studio",
+            "appName": "ClearCut Studio",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
           fi
           if [ ! -d "android" ]; then
             npx cap add android
+          fi
+          if [ -f "android/app/src/main/AndroidManifest.xml" ] && ! grep -q "screenOrientation" android/app/src/main/AndroidManifest.xml; then
+            sed -i 's/<activity /<activity android:screenOrientation="sensorLandscape" /' android/app/src/main/AndroidManifest.xml
           fi
           npx cap sync android
           cd android
