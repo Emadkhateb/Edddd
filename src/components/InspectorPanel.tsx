@@ -175,7 +175,7 @@ export function InspectorPanel({
   ];
 
   return (
-    <aside className="w-full lg:w-[44%] xl:w-[42%] shrink-0 bg-[#232730] border border-[#111419] flex flex-col min-h-0">
+    <aside className="order-2 landscape:order-1 lg:order-1 w-full h-[36%] min-h-[150px] landscape:h-auto landscape:min-h-0 landscape:w-[40%] lg:w-[42%] xl:w-[40%] shrink-0 bg-[#232730] border border-[#111419] flex flex-col min-h-0 overflow-hidden">
       {/* Top Panel Mode Bar (Library | Editor | Mask/Key | Title) */}
       <div className="h-8 shrink-0 bg-[#2A2F3A] border-b border-[#111419] px-1.5 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-0.5">

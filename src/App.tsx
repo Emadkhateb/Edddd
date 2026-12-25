@@ -929,7 +929,7 @@ export default function App() {
   }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip]);
 
   return (
-    <div className="h-screen w-full overflow-hidden bg-[#1B1F26] text-[#E2E8F0] flex flex-col">
+    <div className="h-dvh w-full overflow-hidden bg-[#1B1F26] text-[#E2E8F0] flex flex-col">
       <TopBar
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -984,8 +984,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Classic Desktop NLE 50/50 upper horizontal split: Inspector alongside Preview Monitor */}
-          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row bg-[#14171D] p-1 gap-1">
+          {/* Classic Desktop NLE upper split: Inspector alongside prominent Preview Monitor */}
+          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row bg-[#14171D] p-1 gap-1 overflow-hidden">
             <InspectorPanel
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}

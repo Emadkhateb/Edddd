@@ -121,9 +121,9 @@ export function PreviewMonitor({
   const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col bg-[#20242C] border border-[#111419]">
+    <section className="order-1 landscape:order-2 lg:order-2 flex-1 min-w-0 min-h-[180px] landscape:min-h-0 flex flex-col bg-[#20242C] border border-[#111419] overflow-hidden">
       {/* Classic 3-tab Monitor Mode Strip (Source | Timeline | Compare) */}
-      <div className="h-8 shrink-0 bg-[#2A2F3A] border-b border-[#111419] grid grid-cols-3 text-xs font-semibold">
+      <div className="h-7 [@media(max-height:520px)]:h-6 lg:h-8 shrink-0 bg-[#2A2F3A] border-b border-[#111419] grid grid-cols-3 text-xs font-semibold">
         <button
           type="button"
           onClick={() => handleModeSwitch('source')}
@@ -159,8 +159,8 @@ export function PreviewMonitor({
         </button>
       </div>
 
-      {/* Contextual Mini-Bar directly above Preview Frame */}
-      <div className="h-8 shrink-0 px-2.5 bg-[#252A34] border-b border-[#181C23] flex items-center justify-between gap-2 text-[11px] overflow-x-auto no-scrollbar">
+      {/* Contextual Mini-Bar directly above Preview Frame (hidden on very short landscape phones; quick rail stays visible) */}
+      <div className="h-7 lg:h-8 [@media(max-height:520px)]:hidden shrink-0 px-2 bg-[#252A34] border-b border-[#181C23] flex items-center justify-between gap-2 text-[11px] overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-2 shrink-0">
           <label className="flex items-center gap-1 text-[#98A3B3] whitespace-nowrap">
             <span>{copy.aspectRatio}:</span>
@@ -215,9 +215,9 @@ export function PreviewMonitor({
       </div>
 
       {/* Preview Stage + Slim Vertical Quick-Tool Column */}
-      <div className="flex-1 min-h-[140px] flex bg-[#16191F] overflow-hidden">
+      <div className="flex-1 min-h-0 flex bg-[#16191F] overflow-hidden">
         {/* Mini quick tool column matching screenshot */}
-        <div className="w-8 shrink-0 bg-[#232730] border-e border-[#14171D] flex flex-col items-center py-2 gap-1.5">
+        <div className="w-8 shrink-0 bg-[#232730] border-e border-[#14171D] flex flex-col items-center py-1.5 gap-1 overflow-y-auto no-scrollbar">
           <button
             type="button"
             onClick={() => handleModeSwitch('timeline')}
@@ -264,29 +264,18 @@ export function PreviewMonitor({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => setDraggingSplit(false)}
-          className={`flex-1 min-w-0 p-2 lg:p-3 flex items-center justify-center overflow-hidden ${
+          className={`flex-1 min-w-0 min-h-0 p-1.5 lg:p-3 flex items-center justify-center overflow-hidden ${
             compareSplit !== null ? 'cursor-ew-resize select-none' : ''
           }`}
         >
-          <div
-            className={`relative flex items-center justify-center max-w-full max-h-full overflow-hidden bg-[#0D1117] border ${
+          <canvas
+            ref={canvasRef}
+            width={ratioObj.width >= ratioObj.height ? 960 : Math.round((540 * ratioObj.width) / ratioObj.height)}
+            height={ratioObj.width >= ratioObj.height ? Math.round((960 * ratioObj.height) / ratioObj.width) : 540}
+            className={`max-w-full max-h-full w-auto h-auto block bg-[#0D1117] border shadow-md ${
               compareSplit !== null ? 'border-[#E88224]' : 'border-[#333A48]'
             }`}
-            style={{
-              aspectRatio: `${ratioObj.width} / ${ratioObj.height}`,
-              height: aspectRatio === '9:16' || aspectRatio === '4:5' ? '100%' : undefined,
-              width: aspectRatio === '16:9' ? '100%' : undefined,
-              maxHeight: '100%',
-              maxWidth: '100%',
-            }}
-          >
-            <canvas
-              ref={canvasRef}
-              width={ratioObj.width >= ratioObj.height ? 960 : Math.round((540 * ratioObj.width) / ratioObj.height)}
-              height={ratioObj.width >= ratioObj.height ? Math.round((960 * ratioObj.height) / ratioObj.width) : 540}
-              className="w-full h-full block bg-[#0D1117]"
-            />
-          </div>
+          />
         </div>
       </div>
 
@@ -303,14 +292,14 @@ export function PreviewMonitor({
           if (scrubbing) handleScrub(e.clientX);
         }}
         onPointerUp={() => setScrubbing(false)}
-        className="h-7 shrink-0 bg-[#1B1F26] border-t border-[#14171D] px-3 relative cursor-pointer select-none flex flex-col justify-between"
+        className="h-6 [@media(max-height:520px)]:h-5 lg:h-7 shrink-0 bg-[#1B1F26] border-t border-[#14171D] px-3 relative cursor-pointer select-none flex flex-col justify-between"
       >
-        <div className="flex justify-between text-[9px] font-mono tabular-nums text-[#8B949E] pt-0.5">
+        <div className="flex justify-between text-[9px] [@media(max-height:520px)]:text-[8px] font-mono tabular-nums text-[#8B949E] leading-none pt-0.5">
           {ticks.map((frac) => (
             <span key={frac}>{formatTimecode(duration * frac, fps)}</span>
           ))}
         </div>
-        <div className="h-1.5 bg-[#2A2F3A] rounded-full mb-1 relative">
+        <div className="h-1.5 bg-[#2A2F3A] rounded-full mb-0.5 relative">
           <div className="h-full bg-[#E88224]/45 rounded-full" style={{ width: `${playheadPct}%` }} />
           <span
             className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-3.5 bg-[#E2E8F0] border border-[#DC4C3E] rounded-[1px]"
@@ -320,7 +309,7 @@ export function PreviewMonitor({
       </div>
 
       {/* Classic Compact Transport Strip — Arabic RTL ordered */}
-      <div className="h-9 shrink-0 px-2.5 bg-[#262B35] border-t border-[#14171D] flex items-center justify-between gap-2 text-[11px]">
+      <div className="h-8 [@media(max-height:520px)]:h-7 lg:h-9 shrink-0 px-2.5 bg-[#262B35] border-t border-[#14171D] flex items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="px-2 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0] hidden sm:inline">
             {isAr ? 'ملاءمة' : 'Fit'}

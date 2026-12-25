@@ -39,7 +39,7 @@ export function TopBar({
   const isAr = locale === 'ar';
 
   return (
-    <header className="h-11 shrink-0 px-3 bg-[#22262E] border-b border-[#111419] flex items-center justify-between gap-3 select-none">
+    <header className="h-10 [@media(max-height:520px)]:h-9 lg:h-11 shrink-0 px-2.5 lg:px-3 bg-[#22262E] border-b border-[#111419] flex items-center justify-between gap-2 lg:gap-3 select-none overflow-x-auto no-scrollbar">
       {/* Start Zone: App mark + compact undo/redo + language switch */}
       <div className="flex items-center gap-2 shrink-0">
         <button

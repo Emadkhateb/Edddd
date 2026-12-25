@@ -192,7 +192,7 @@ export function Timeline({
   return (
     <section className="shrink-0 bg-[#1B1F26] border-t border-[#111419] flex flex-col select-none">
       {/* Classic Full-Width Action Toolbar matching reference screenshot */}
-      <div className="h-9 px-2.5 bg-[#282E38] border-b border-[#111419] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+      <div className="h-8 lg:h-9 px-2.5 bg-[#282E38] border-b border-[#111419] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
@@ -331,11 +331,11 @@ export function Timeline({
       </div>
 
       {/* Multi-Track Headers + Classic Horizontal Scrollable Tracks */}
-      <div className="flex min-h-[168px]">
+      <div className="flex">
         {/* Track Header Column matching reference screenshot */}
-        <div className="w-[118px] sm:w-[144px] shrink-0 bg-[#262B35] border-e border-[#111419] flex flex-col text-[11px] text-[#C5CDD9]">
+        <div className="w-[112px] sm:w-[144px] shrink-0 bg-[#262B35] border-e border-[#111419] flex flex-col text-[11px] text-[#C5CDD9]">
           {/* Track 1: Titles/Captions (Green Overlay Lane) */}
-          <div className="h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+          <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -360,7 +360,7 @@ export function Timeline({
           </div>
 
           {/* Track 2: Video (Primary Orange-Highlighted Lane) */}
-          <div className="h-[62px] px-2 border-b border-[#181C22] bg-[#2D333F] flex items-center justify-between gap-1">
+          <div className="h-[46px] lg:h-[62px] px-2 border-b border-[#181C22] bg-[#2D333F] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -377,7 +377,7 @@ export function Timeline({
           </div>
 
           {/* Track 3: Audio Waveform Lane */}
-          <div className="h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+          <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -402,7 +402,7 @@ export function Timeline({
           </div>
 
           {/* Live dB Audio Level Meter in Footer Corner matching screenshot */}
-          <div className="h-7 px-2 bg-[#1D2129] flex flex-col justify-center gap-0.5" dir="ltr">
+          <div className="h-6 lg:h-7 px-2 bg-[#1D2129] flex flex-col justify-center gap-0.5" dir="ltr">
             <div className="flex justify-between text-[7px] font-mono text-[#8B949E] leading-none">
               <span>-60</span>
               <span>-16</span>
@@ -429,7 +429,7 @@ export function Timeline({
         >
           <div className="relative" style={{ width: timelineWidth }}>
             {/* Track 1: Green Overlay Captions Track */}
-            <div className="h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+            <div className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
               {captionVisible &&
                 captions.map((cap) => {
                   const isSelected = cap.id === selectedCaptionId;
@@ -459,7 +459,7 @@ export function Timeline({
             </div>
 
             {/* Track 2: Primary Video Track (Orange selection bar + start/end thumbnails) */}
-            <div className="h-[62px] border-b border-[#252A34] relative bg-[#20242D]">
+            <div className="h-[46px] lg:h-[62px] border-b border-[#252A34] relative bg-[#20242D]">
               {clips.map((clip) => {
                 const isSelected = clip.id === selectedClipId;
                 const widthPx = Math.max(44, clip.duration * pxPerSec);
@@ -535,7 +535,7 @@ export function Timeline({
             </div>
 
             {/* Track 3: Audio Track with Full Waveform Bars */}
-            <div className="h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+            <div className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
               <div
                 className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center ${
                   audio.muted
@@ -576,7 +576,7 @@ export function Timeline({
                 if (scrubbing) onSeek(clientXToTime(e.clientX));
               }}
               onPointerUp={() => setScrubbing(false)}
-              className="h-7 bg-[#21252D] relative cursor-pointer"
+              className="h-6 lg:h-7 bg-[#21252D] relative cursor-pointer"
             >
               {rulerTicks.map((t) => (
                 <div
