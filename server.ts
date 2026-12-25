@@ -327,6 +327,137 @@ app.post('/api/ai/transcribe', async (req, res) => {
   }
 });
 
+// 6. AI Auto-Montage Director (One-click complete timeline edit plan)
+app.post('/api/ai/auto-edit', async (req, res) => {
+  if (!ensureApiKey(res)) return;
+  const { prompt, clips, features, mood, pacing, locale } = req.body || {};
+  if (!Array.isArray(clips) || clips.length === 0) {
+    res.status(400).json({ error: 'يرجى إضافة مقطع فيديو أو صورة واحدة على الأقل إلى المخطط الزمني أولاً.' });
+    return;
+  }
+
+  const langLabel = locale === 'en' ? 'English' : 'Arabic (Modern Standard, crisp and natural)';
+  const clipSummary = clips
+    .map(
+      (c: { id: string; name: string; kind: string; duration: number }, idx: number) =>
+        `${idx + 1}. id="${c.id}" name="${c.name}" kind="${c.kind}" currentDuration=${Number(c.duration || 4).toFixed(1)}s`
+    )
+    .join('\n');
+
+  const requested = {
+    pacing: Boolean(features?.autoPacing),
+    transitions: Boolean(features?.autoTransitions),
+    motion: Boolean(features?.autoMotion),
+    color: Boolean(features?.autoColor),
+    captions: Boolean(features?.autoCaptions),
+    voiceover: Boolean(features?.autoVoiceover),
+    markers: Boolean(features?.autoMarkers),
+  };
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: `You are an elite film editor and creative director performing an automatic full montage.
+Analyze the provided timeline clips and user instructions, then return STRICTLY valid JSON matching the schema.
+Language for all human text (projectTitle, summary, captions, voiceoverScript, markers labels): ${langLabel}.
+Allowed transitionIn values: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
+Allowed speedRamp values: "normal", "slow-mo", "hyper", "flash-in", "hero-slow", "ease-out", "montage".
+Allowed caption style values: "cinema", "bold-pop", "lower-third", "minimal".
+Rules:
+- Keep clipEdits containing EVERY clip id from the input list in the exact best storytelling order.
+- Each clip duration must be between 2.0 and 8.0 seconds based on requested pacing ("fast" ~2.2-3.5s, "medium" ~3.5-5s, "cinematic" ~4.5-7s).
+- Keep color grading subtle, cinematic, and cohesive across all clips.
+- Keep captions concise (3 to 7 words each) and fit cleanly within the cumulative clip durations.
+- Keep voiceoverScript natural and short enough to match the total timeline length (~2 words/sec in Arabic).`,
+      input: `Clips on timeline:\n${clipSummary}\n\nTarget mood: ${String(mood || 'سينمائي متوازن')}\nTarget pacing: ${String(pacing || 'medium')}\nEnabled features: ${JSON.stringify(requested)}\nUser instructions: ${String(prompt || 'اصنع مونتاجاً سينمائياً جذاباً ومتناسقاً جاهزاً للنشر.')}`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            projectTitle: { type: 'string' },
+            summary: { type: 'string' },
+            clipEdits: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  clipId: { type: 'string' },
+                  duration: { type: 'number' },
+                  transitionIn: { type: 'string' },
+                  transitionDuration: { type: 'number' },
+                  scaleStart: { type: 'number' },
+                  scaleEnd: { type: 'number' },
+                  panXStart: { type: 'number' },
+                  panXEnd: { type: 'number' },
+                  speedRamp: { type: 'string' },
+                  exposure: { type: 'integer' },
+                  contrast: { type: 'integer' },
+                  saturation: { type: 'integer' },
+                  temperature: { type: 'integer' },
+                  fade: { type: 'integer' },
+                  vignette: { type: 'integer' },
+                },
+                required: [
+                  'clipId',
+                  'duration',
+                  'transitionIn',
+                  'transitionDuration',
+                  'scaleStart',
+                  'scaleEnd',
+                  'panXStart',
+                  'panXEnd',
+                  'speedRamp',
+                  'exposure',
+                  'contrast',
+                  'saturation',
+                  'temperature',
+                  'fade',
+                  'vignette',
+                ],
+              },
+            },
+            captions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  text: { type: 'string' },
+                  start: { type: 'number' },
+                  end: { type: 'number' },
+                  style: { type: 'string' },
+                },
+                required: ['text', 'start', 'end', 'style'],
+              },
+            },
+            voiceoverScript: { type: 'string' },
+            markers: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  time: { type: 'number' },
+                  label: { type: 'string' },
+                },
+                required: ['time', 'label'],
+              },
+            },
+          },
+          required: ['projectTitle', 'summary', 'clipEdits', 'captions', 'voiceoverScript', 'markers'],
+        },
+      },
+      store: false,
+    });
+
+    const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+    res.json(parsed);
+  } catch (err) {
+    const info = formatApiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {

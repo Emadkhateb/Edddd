@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
+import { AiAutoEditModal, AutoEditFeatures, AutoEditPlan } from './components/AiAutoEditModal';
 import { AiStudioView } from './components/AiStudioView';
 import { CaptionsView } from './components/CaptionsView';
 import { ExportView } from './components/ExportView';
@@ -27,6 +28,7 @@ import {
   AspectRatio,
   AudioTrackState,
   CaptionItem,
+  CaptionStyleId,
   ColorGrade,
   InspectorTab,
   Locale,
@@ -34,7 +36,9 @@ import {
   ProjectSnapshot,
   ProjectState,
   SafeZoneMode,
+  SpeedRampId,
   TimelineMarker,
+  TransitionType,
   VideoClip,
   WorkspaceTab,
 } from './types/editor';
@@ -129,6 +133,7 @@ export default function App() {
   const [renderTick, setRenderTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [autoEditOpen, setAutoEditOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
@@ -693,6 +698,198 @@ export default function App() {
     [selectedClip, commitProject, locale, showToast]
   );
 
+  // One-click AI Auto-Montage execution
+  const handleApplyAutoEdit = useCallback(
+    async (
+      plan: AutoEditPlan,
+      features: AutoEditFeatures,
+      voiceover?: { audioBase64: string; mimeType: string; script: string }
+    ) => {
+      const validTransitions: TransitionType[] = [
+        'none',
+        'crossfade',
+        'dip-black',
+        'dip-white',
+        'wipe-right',
+        'wipe-up',
+        'zoom-in',
+        'slide-left',
+      ];
+      const validRamps: SpeedRampId[] = [
+        'normal',
+        'slow-mo',
+        'hyper',
+        'flash-in',
+        'hero-slow',
+        'ease-out',
+        'montage',
+      ];
+      const validStyles: CaptionStyleId[] = ['cinema', 'bold-pop', 'lower-third', 'minimal'];
+      const clamp = (n: unknown, min: number, max: number, fallback: number) => {
+        const val = Number(n);
+        return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+      };
+
+      const existingMap = new Map<string, VideoClip>(project.clips.map((c) => [c.id, c]));
+      const orderedIds: string[] = [];
+      const editMap = new Map<string, NonNullable<AutoEditPlan['clipEdits']>[number]>();
+      (plan.clipEdits || []).forEach((edit) => {
+        if (existingMap.has(edit.clipId) && !editMap.has(edit.clipId)) {
+          orderedIds.push(edit.clipId);
+          editMap.set(edit.clipId, edit);
+        }
+      });
+      project.clips.forEach((c) => {
+        if (!editMap.has(c.id)) orderedIds.push(c.id);
+      });
+
+      let cursor = 0;
+      const updatedClips: VideoClip[] = orderedIds.map((id, idx) => {
+        const clip = existingMap.get(id)!;
+        const edit = editMap.get(id);
+        const nextDur =
+          features.autoPacing && edit?.duration
+            ? Number(clamp(edit.duration, 2, 10, clip.duration).toFixed(2))
+            : clip.duration;
+        const transitionIn =
+          features.autoTransitions && idx > 0 && edit?.transitionIn && validTransitions.includes(edit.transitionIn)
+            ? edit.transitionIn
+            : features.autoTransitions && idx > 0
+              ? 'crossfade'
+              : clip.transitionIn;
+        const transitionDuration =
+          features.autoTransitions && edit?.transitionDuration
+            ? Number(clamp(edit.transitionDuration, 0.25, 1.4, 0.6).toFixed(2))
+            : clip.transitionDuration;
+        const motion = features.autoMotion
+          ? {
+              ...clip.motion,
+              scaleStart: Number(clamp(edit?.scaleStart, 1, 1.25, 1).toFixed(2)),
+              scaleEnd: Number(clamp(edit?.scaleEnd, 1, 1.3, 1.12).toFixed(2)),
+              panXStart: Math.round(clamp(edit?.panXStart, -12, 12, idx % 2 === 0 ? -3 : 3)),
+              panXEnd: Math.round(clamp(edit?.panXEnd, -12, 12, idx % 2 === 0 ? 3 : -3)),
+              speedRamp:
+                edit?.speedRamp && validRamps.includes(edit.speedRamp)
+                  ? edit.speedRamp
+                  : 'ease-out',
+            }
+          : clip.motion;
+        const grade = features.autoColor
+          ? {
+              ...clip.grade,
+              exposure: Math.round(clamp(edit?.exposure, -35, 35, 4)),
+              contrast: Math.round(clamp(edit?.contrast, -20, 45, 14)),
+              saturation: Math.round(clamp(edit?.saturation, -50, 40, 8)),
+              temperature: Math.round(clamp(edit?.temperature, -40, 40, 6)),
+              fade: Math.round(clamp(edit?.fade, 0, 30, 6)),
+              vignette: Math.round(clamp(edit?.vignette, 0, 45, 16)),
+              lutId: 'custom',
+            }
+          : clip.grade;
+
+        const outClip: VideoClip = {
+          ...clip,
+          start: Number(cursor.toFixed(2)),
+          duration: nextDur,
+          transitionIn,
+          transitionDuration,
+          motion,
+          grade,
+        };
+        cursor += nextDur;
+        return outClip;
+      });
+
+      const totalLen = Math.max(2, cursor);
+      const nextCaptions: CaptionItem[] =
+        features.autoCaptions && Array.isArray(plan.captions) && plan.captions.length > 0
+          ? plan.captions
+              .filter((c) => c && typeof c.text === 'string' && c.text.trim())
+              .map((c, i) => {
+                const start = Number(clamp(c.start, 0, Math.max(0.1, totalLen - 0.8), i * 2.5).toFixed(2));
+                const end = Number(clamp(c.end, start + 0.8, totalLen, Math.min(totalLen, start + 2.6)).toFixed(2));
+                return {
+                  id: `ai-cap-${Date.now()}-${i}`,
+                  text: c.text.trim(),
+                  start,
+                  end,
+                  style: c.style && validStyles.includes(c.style) ? c.style : 'cinema',
+                  positionY: 84,
+                  fontScale: 1,
+                  color: '#FFFFFF',
+                };
+              })
+          : project.captions;
+
+      const nextMarkers: TimelineMarker[] =
+        features.autoMarkers && Array.isArray(plan.markers) && plan.markers.length > 0
+          ? plan.markers.map((m, i) => ({
+              id: `ai-mk-${Date.now()}-${i}`,
+              time: Number(clamp(m.time, 0, totalLen, i * 2).toFixed(2)),
+              label: m.label || (locale === 'ar' ? 'مشهد' : 'Beat'),
+              kind: 'beat',
+            }))
+          : project.markers;
+
+      let nextAudio: AudioTrackState = project.audio;
+      if (voiceover?.audioBase64) {
+        try {
+          const byteChars = atob(voiceover.audioBase64);
+          const byteArr = new Uint8Array(byteChars.length);
+          for (let i = 0; i < byteChars.length; i++) {
+            byteArr[i] = byteChars.charCodeAt(i);
+          }
+          const blob = new Blob([byteArr], { type: voiceover.mimeType || 'audio/wav' });
+          const audioUrl = URL.createObjectURL(blob);
+          let peaks = project.audio.peaks;
+          let audioDur = totalLen;
+          try {
+            const analysis = await analyzeAudioBuffer(audioUrl, 108);
+            peaks = analysis.peaks;
+            audioDur = Math.max(2, Number(analysis.duration.toFixed(2)));
+          } catch {
+            // keep fallback peaks
+          }
+          nextAudio = {
+            id: `ai-vo-${Date.now()}`,
+            name: locale === 'ar' ? 'تعليق صوتي ذكي' : 'AI Voiceover',
+            src: audioUrl,
+            isAmbientSynth: false,
+            start: 0,
+            duration: audioDur,
+            volume: 0.95,
+            fadeIn: 0.15,
+            fadeOut: 0.4,
+            muted: false,
+            peaks,
+          };
+        } catch {
+          // ignore voiceover decode error
+        }
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        title: plan.projectTitle?.trim() || prev.title,
+        clips: updatedClips,
+        captions: nextCaptions,
+        markers: nextMarkers,
+        audio: nextAudio,
+      }));
+      setSelectedClipId(updatedClips[0]?.id ?? null);
+      setCurrentTime(0);
+      timeRef.current = 0;
+      setActiveTab('editor');
+      showToast(
+        plan.summary?.trim() ||
+          (locale === 'ar'
+            ? 'اكتمل المونتاج الذكي! يمكنك التشغيل الآن أو التراجع بأي وقت.'
+            : 'Auto-montage complete! Press Play to preview.')
+      );
+    },
+    [project, commitProject, locale, showToast]
+  );
+
   // Media Import
   const handleImportFiles = useCallback(
     async (files: FileList) => {
@@ -1016,6 +1213,7 @@ export default function App() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onNewProject={() => setNewProjectOpen(true)}
+        onAutoEdit={() => setAutoEditOpen(true)}
         onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
         onToggleFullscreen={handleToggleLandscapeFullscreen}
       />
@@ -1245,6 +1443,15 @@ export default function App() {
         hasCurrentClips={project.clips.length > 0}
         onClose={() => setNewProjectOpen(false)}
         onCreate={handleCreateNewProject}
+      />
+
+      <AiAutoEditModal
+        open={autoEditOpen}
+        project={project}
+        locale={locale}
+        onClose={() => setAutoEditOpen(false)}
+        onImportClick={() => setActiveTab('media')}
+        onApplyAutoEdit={handleApplyAutoEdit}
       />
 
       {/* Subtle transient feedback toast */}

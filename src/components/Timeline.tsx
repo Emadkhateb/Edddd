@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Camera,
@@ -99,6 +99,18 @@ export function Timeline({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+
+  // Auto-follow playhead smoothly while playing
+  useEffect(() => {
+    if (!isPlaying || !scrollRef.current) return;
+    const container = scrollRef.current;
+    const x = currentTime * Math.round(62 * zoom);
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+    if (x > viewRight - 48 || x < viewLeft + 24) {
+      container.scrollLeft = Math.max(0, x - container.clientWidth * 0.3);
+    }
+  }, [currentTime, isPlaying, zoom]);
 
   const [captionLocked, setCaptionLocked] = useState(false);
   const [captionVisible, setCaptionVisible] = useState(true);
@@ -334,6 +346,10 @@ export function Timeline({
       <div className="flex">
         {/* Track Header Column matching reference screenshot */}
         <div className="w-[112px] sm:w-[144px] shrink-0 bg-[#262B35] border-e border-[#111419] flex flex-col text-[11px] text-[#C5CDD9]">
+          {/* Spacer aligned with top playhead scrubber rail */}
+          <div className="h-5 px-2 bg-[#21252D] border-b border-[#181C22] flex items-center text-[10px] font-mono text-[#98A3B3]" dir="ltr">
+            <span>{formatTimecode(currentTime, fps)}</span>
+          </div>
           {/* Track 1: Titles/Captions (Green Overlay Lane) */}
           <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
@@ -428,8 +444,52 @@ export function Timeline({
           className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll bg-[#1A1E25] relative"
         >
           <div className="relative" style={{ width: timelineWidth }}>
+            {/* Top Interactive Playhead Scrubber Rail (smooth touch & mouse dragging) */}
+            <div
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setScrubbing(true);
+                onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              onPointerCancel={() => setScrubbing(false)}
+              className="h-5 bg-[#21252D] border-b border-[#181C22] relative cursor-ew-resize touch-none"
+            >
+              {rulerTicks.map((t) => (
+                <div
+                  key={`top-${t}`}
+                  className="absolute top-0 bottom-0 flex items-end pointer-events-none"
+                  style={{ left: t * pxPerSec }}
+                >
+                  <span className={`w-px ${t % 1 === 0 ? 'h-2.5 bg-[#7A8496]' : 'h-1.5 bg-[#464E5C]'}`} />
+                  {t % 2 === 0 && (
+                    <span className="pl-1 pb-0.5 text-[8px] font-mono tabular-nums text-[#8B949E]">
+                      {formatShortTime(t)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
             {/* Track 1: Green Overlay Captions Track */}
-            <div className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+            <div
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer"
+            >
               {captionVisible &&
                 captions.map((cap) => {
                   const isSelected = cap.id === selectedCaptionId;
@@ -459,7 +519,20 @@ export function Timeline({
             </div>
 
             {/* Track 2: Primary Video Track (Orange selection bar + start/end thumbnails) */}
-            <div className="h-[46px] lg:h-[62px] border-b border-[#252A34] relative bg-[#20242D]">
+            <div
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              className="h-[46px] lg:h-[62px] border-b border-[#252A34] relative bg-[#20242D] cursor-pointer"
+            >
               {clips.map((clip) => {
                 const isSelected = clip.id === selectedClipId;
                 const widthPx = Math.max(44, clip.duration * pxPerSec);
@@ -535,9 +608,20 @@ export function Timeline({
             </div>
 
             {/* Track 3: Audio Track with Full Waveform Bars */}
-            <div className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]">
+            <div
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setScrubbing(true);
+                onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerMove={(e) => {
+                if (scrubbing) onSeek(clientXToTime(e.clientX));
+              }}
+              onPointerUp={() => setScrubbing(false)}
+              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer touch-none"
+            >
               <div
-                className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center ${
+                className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center pointer-events-none ${
                   audio.muted
                     ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
                     : 'bg-[#2D4F6E] border-[#4A7AA8]'
@@ -576,7 +660,8 @@ export function Timeline({
                 if (scrubbing) onSeek(clientXToTime(e.clientX));
               }}
               onPointerUp={() => setScrubbing(false)}
-              className="h-6 lg:h-7 bg-[#21252D] relative cursor-pointer"
+              onPointerCancel={() => setScrubbing(false)}
+              className="h-6 lg:h-7 bg-[#21252D] relative cursor-ew-resize touch-none"
             >
               {rulerTicks.map((t) => (
                 <div
@@ -622,12 +707,55 @@ export function Timeline({
               ))}
             </div>
 
-            {/* Full-height Red/Orange Playhead Needle */}
+            {/* Interactive Draggable Red/Orange Playhead Needle & Handle */}
             <div
-              className="absolute top-0 bottom-0 w-[1.5px] bg-[#DC4C3E] pointer-events-none z-20"
+              className="absolute top-0 bottom-0 w-[2px] bg-[#DC4C3E] z-30 pointer-events-none"
               style={{ left: currentTime * pxPerSec }}
             >
-              <span className="absolute -top-0 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-[#E2E8F0] border border-[#DC4C3E] rotate-45" />
+              <button
+                type="button"
+                aria-label={isAr ? 'اسحب لتحريك مؤشر الوقت' : 'Drag playhead'}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerMove={(e) => {
+                  if (scrubbing) {
+                    e.stopPropagation();
+                    onSeek(clientXToTime(e.clientX));
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  setScrubbing(false);
+                }}
+                onPointerCancel={() => setScrubbing(false)}
+                className="pointer-events-auto absolute -top-1 left-1/2 -translate-x-1/2 w-7 h-7 flex items-center justify-center cursor-ew-resize touch-none"
+              >
+                <span className="w-3 h-3 bg-[#E2E8F0] border-2 border-[#DC4C3E] rotate-45 shadow-md" />
+              </button>
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerMove={(e) => {
+                  if (scrubbing) {
+                    e.stopPropagation();
+                    onSeek(clientXToTime(e.clientX));
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  setScrubbing(false);
+                }}
+                onPointerCancel={() => setScrubbing(false)}
+                className="pointer-events-auto absolute top-5 bottom-0 left-1/2 -translate-x-1/2 w-4 cursor-ew-resize touch-none"
+              />
             </div>
           </div>
         </div>

@@ -308,7 +308,8 @@ export function PreviewMonitor({
           if (scrubbing) handleScrub(e.clientX);
         }}
         onPointerUp={() => setScrubbing(false)}
-        className="h-6 [@media(max-height:520px)]:h-5 lg:h-7 shrink-0 bg-[#1B1F26] border-t border-[#14171D] px-3 relative cursor-pointer select-none flex flex-col justify-between"
+        onPointerCancel={() => setScrubbing(false)}
+        className="h-6 [@media(max-height:520px)]:h-5 lg:h-7 shrink-0 bg-[#1B1F26] border-t border-[#14171D] px-3 relative cursor-ew-resize touch-none select-none flex flex-col justify-between"
       >
         <div className="flex justify-between text-[9px] [@media(max-height:520px)]:text-[8px] font-mono tabular-nums text-[#8B949E] leading-none pt-0.5">
           {ticks.map((frac) => (

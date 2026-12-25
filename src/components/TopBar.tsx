@@ -1,4 +1,4 @@
-import { FilePlus2, Film, Languages, Maximize2, Minimize2, Redo2, Sparkles, Undo2 } from 'lucide-react';
+import { FilePlus2, Film, Languages, Maximize2, Minimize2, Redo2, Sparkles, Undo2, Wand2 } from 'lucide-react';
 import { UI_COPY, formatTimecode } from '../data/presets';
 import { Locale, WorkspaceTab } from '../types/editor';
 
@@ -16,6 +16,7 @@ interface TopBarProps {
   onUndo: () => void;
   onRedo: () => void;
   onNewProject: () => void;
+  onAutoEdit: () => void;
   onToggleLocale: () => void;
   onToggleFullscreen: () => void;
 }
@@ -34,6 +35,7 @@ export function TopBar({
   onUndo,
   onRedo,
   onNewProject,
+  onAutoEdit,
   onToggleLocale,
   onToggleFullscreen,
 }: TopBarProps) {
@@ -136,6 +138,16 @@ export function TopBar({
           }`}
         >
           {isAr ? 'تصدير' : 'Export'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onAutoEdit}
+          title={isAr ? 'مونتاج تلقائي بالذكاء الاصطناعي' : 'One-Click AI Auto-Montage'}
+          className="h-8 px-3 rounded-sm text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 bg-[#E88224]/20 text-[#F7B270] hover:bg-[#E88224] hover:text-[#111419] border border-[#E88224]"
+        >
+          <Wand2 className="w-3.5 h-3.5" />
+          <span>{isAr ? 'مونتاج ذكي' : 'Auto-Edit'}</span>
         </button>
 
         <button
