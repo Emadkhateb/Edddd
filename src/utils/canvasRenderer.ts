@@ -481,7 +481,7 @@ function drawFramePass(
     .filter((c) => (c.track ?? 1) === 1)
     .sort((a, b) => a.start - b.start);
   const currentIdx = sorted.findIndex((c) => time >= c.start && time < c.start + c.duration);
-  const activeClip = currentIdx >= 0 ? sorted[currentIdx] : sorted[sorted.length - 1];
+  const activeClip = currentIdx >= 0 ? sorted[currentIdx] : null;
 
   if (activeClip) {
     const media = mediaMap.get(activeClip.id) || mediaMap.get(activeClip.src);

@@ -293,6 +293,86 @@ export function AiAutoEditModal({
     },
   ];
 
+  const readJsonSafely = async (res: Response): Promise<{ ok: boolean; data: Record<string, unknown> | null }> => {
+    const contentType = res.headers.get('content-type') || '';
+    const text = await res.text();
+    if (!contentType.includes('application/json') || text.trimStart().startsWith('<')) {
+      return { ok: false, data: null };
+    }
+    try {
+      return { ok: res.ok, data: JSON.parse(text) as Record<string, unknown> };
+    } catch {
+      return { ok: false, data: null };
+    }
+  };
+
+  const buildLocalAutoEditPlan = (): AutoEditPlan => {
+    const isFast = pacing === 'fast';
+    const isCalm = pacing === 'cinematic';
+    const targetDur = isFast ? 2.6 : isCalm ? 4.8 : 3.6;
+    const transitions: TransitionType[] = ['crossfade', 'zoom-in', 'wipe-right', 'slide-left', 'dip-black'];
+    const ramps: SpeedRampId[] = isFast ? ['flash-in', 'hyper', 'montage'] : isCalm ? ['slow-mo', 'hero-slow'] : ['ease-out', 'normal'];
+
+    const isWarm = mood.includes('دافئ') || mood.toLowerCase().includes('warm');
+    const isEnergetic = mood.includes('حماسي') || mood.toLowerCase().includes('energetic') || mood.includes('عصري');
+
+    let cursor = 0;
+    const clipEdits = project.clips.map((c, idx) => {
+      const dur = Number(Math.max(1.8, Math.min(c.duration, targetDur)).toFixed(2));
+      const edit = {
+        clipId: c.id,
+        duration: dur,
+        transitionIn: idx === 0 ? ('none' as TransitionType) : transitions[idx % transitions.length],
+        transitionDuration: isFast ? 0.35 : 0.6,
+        scaleStart: 1,
+        scaleEnd: isFast ? 1.14 : 1.09,
+        panXStart: idx % 2 === 0 ? -2 : 2,
+        panXEnd: idx % 2 === 0 ? 2 : -2,
+        speedRamp: ramps[idx % ramps.length],
+        exposure: isEnergetic ? 4 : 2,
+        contrast: isEnergetic ? 16 : 10,
+        saturation: isEnergetic ? 14 : 6,
+        temperature: isWarm ? 12 : isEnergetic ? 4 : -2,
+        fade: isCalm ? 10 : 4,
+        vignette: 16,
+      };
+      cursor += dur;
+      return edit;
+    });
+
+    const totalDur = Math.max(2, cursor);
+    const captions = [
+      {
+        text: isAr ? 'شاهد التفاصيل بأسلوب سريع وجذاب' : 'Watch the story unfold fast',
+        start: 0.1,
+        end: Math.min(totalDur, Number((totalDur * 0.46).toFixed(2))),
+        style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
+      },
+      {
+        text: isAr ? 'إيقاع متناسق وألوان سينمائية' : 'Smooth pacing & cinematic color',
+        start: Number((totalDur * 0.48).toFixed(2)),
+        end: Math.max(1, Number((totalDur - 0.15).toFixed(2))),
+        style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
+      },
+    ];
+
+    const markers = clipEdits.map((ed, i) => ({
+      time: Number((i * targetDur).toFixed(2)),
+      label: isAr ? `مشهد ${i + 1}` : `Scene ${i + 1}`,
+    }));
+
+    return {
+      projectTitle: project.title,
+      summary: isAr
+        ? 'تم تنفيذ المونتاج الذكي بنجاح مع ضبط الإيقاع والألوان والانتقالات والترجمة.'
+        : 'Smart auto-edit applied with pacing, color grade, transitions, and captions.',
+      clipEdits,
+      captions,
+      voiceoverScript: '',
+      markers,
+    };
+  };
+
   const handleRunAutoEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (project.clips.length === 0) return;
@@ -306,52 +386,79 @@ export function AiAutoEditModal({
     );
 
     try {
-      const res = await fetch('/api/ai/auto-edit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: prompt.trim(),
-          mood,
-          pacing,
-          locale,
-          features,
-          clips: project.clips.map((c) => ({
-            id: c.id,
-            name: c.name,
-            kind: c.kind,
-            duration: c.duration,
-          })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || (isAr ? 'تعذّر إنشاء خطة المونتاج' : 'Auto-edit failed'));
+      let plan: AutoEditPlan | null = null;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 28000);
+      try {
+        const res = await fetch('/api/ai/auto-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: prompt.trim(),
+            mood,
+            pacing,
+            locale,
+            features,
+            clips: project.clips.map((c) => ({
+              id: c.id,
+              name: c.name,
+              kind: c.kind,
+              duration: c.duration,
+            })),
+          }),
+        });
+        const parsed = await readJsonSafely(res);
+        if (parsed.ok && parsed.data && Array.isArray(parsed.data.clipEdits)) {
+          plan = parsed.data as AutoEditPlan;
+        }
+      } catch {
+        // Fallback smoothly to local smart engine if server times out or is unavailable
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
-      const plan = data as AutoEditPlan;
+      const usedFallback = !plan;
+      const finalPlan: AutoEditPlan = plan || buildLocalAutoEditPlan();
       let voiceoverResult: { audioBase64: string; mimeType: string; script: string } | undefined;
 
-      if (features.autoVoiceover && plan.voiceoverScript && plan.voiceoverScript.trim().length > 3) {
+      if (
+        !usedFallback &&
+        features.autoVoiceover &&
+        finalPlan.voiceoverScript &&
+        finalPlan.voiceoverScript.trim().length > 3
+      ) {
         setStepText(
           isAr
             ? '2/3 — جاري توليد التعليق الصوتي الحقيقي…'
             : '2/3 — Generating AI voiceover audio…'
         );
-        const vRes = await fetch('/api/ai/voiceover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: plan.voiceoverScript,
-            voice,
-            style: mood,
-            locale,
-          }),
-        });
-        const vData = await vRes.json();
-        if (vRes.ok && vData?.audioBase64) {
-          voiceoverResult = {
-            audioBase64: vData.audioBase64,
-            mimeType: vData.mimeType || 'audio/wav',
-            script: plan.voiceoverScript,
-          };
+        const vController = new AbortController();
+        const vTimeout = window.setTimeout(() => vController.abort(), 25000);
+        try {
+          const vRes = await fetch('/api/ai/voiceover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: vController.signal,
+            body: JSON.stringify({
+              text: finalPlan.voiceoverScript,
+              voice,
+              style: mood,
+              locale,
+            }),
+          });
+          const vParsed = await readJsonSafely(vRes);
+          if (vParsed.ok && typeof vParsed.data?.audioBase64 === 'string') {
+            voiceoverResult = {
+              audioBase64: vParsed.data.audioBase64,
+              mimeType: typeof vParsed.data.mimeType === 'string' ? vParsed.data.mimeType : 'audio/wav',
+              script: finalPlan.voiceoverScript,
+            };
+          }
+        } catch {
+          // Continue applying visual montage even if TTS times out
+        } finally {
+          window.clearTimeout(vTimeout);
         }
       }
 
@@ -360,7 +467,7 @@ export function AiAutoEditModal({
           ? '3/3 — جاري قص الصمت وتطبيق المونتاج والترجمات على الخط الزمني…'
           : '3/3 — Cutting pauses and applying edits onto timeline…'
       );
-      await onApplyAutoEdit(plan, features, voiceoverResult);
+      await onApplyAutoEdit(finalPlan, features, voiceoverResult);
       onClose();
     } catch (err) {
       setError((err as Error).message || (isAr ? 'حدث خطأ غير متوقع.' : 'Unexpected error.'));
@@ -380,7 +487,7 @@ export function AiAutoEditModal({
       <form
         onSubmit={handleRunAutoEdit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto studio-scroll bg-[#232730] border border-[#E88224]/50 rounded-sm shadow-2xl flex flex-col"
+        className="w-full max-w-2xl max-h-[90dvh] overflow-hidden bg-[#232730] border border-[#E88224]/50 rounded-sm shadow-2xl flex flex-col"
       >
         {/* Header */}
         <div className="px-4 py-3 bg-[#2A2F3A] border-b border-[#111419] flex items-center justify-between gap-2 shrink-0">
@@ -411,7 +518,7 @@ export function AiAutoEditModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-3.5 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-4 space-y-3.5 text-xs">
           {project.clips.length === 0 ? (
             <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
               <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />

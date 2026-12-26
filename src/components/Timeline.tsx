@@ -75,15 +75,18 @@ interface TimelineProps {
   onToggleRecordVoice: () => void;
   onImportAudioFileToSlot: (file: File, slot: 1 | 2) => void;
   onClearAudioSlot: (slot: 1 | 2) => void;
-  onResizeClip: (id: string, newStart: number, newDuration: number) => void;
+  onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
+  onDragClipStart?: () => void;
 }
 
 type DragState = {
   clipId: string;
+  pointerId: number;
   edge: 'move' | 'left' | 'right';
   originX: number;
   originStart: number;
   originDuration: number;
+  originSourceIn: number;
 };
 
 export function Timeline({
@@ -136,6 +139,7 @@ export function Timeline({
   onImportAudioFileToSlot,
   onClearAudioSlot,
   onResizeClip,
+  onDragClipStart,
 }: TimelineProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
@@ -171,7 +175,7 @@ export function Timeline({
   const [audio2Locked, setAudio2Locked] = useState(false);
 
   const pxPerSec = Math.round(62 * zoom);
-  const timelineWidth = Math.max(920, Math.ceil((duration + 4) * pxPerSec));
+  const timelineWidth = Math.max(960, Math.ceil((duration + 12) * pxPerSec));
 
   const rulerTicks = useMemo(() => {
     const step = zoom < 0.7 ? 2 : zoom > 1.6 ? 0.5 : 1;
@@ -201,7 +205,7 @@ export function Timeline({
 
   const snapTime = (rawTime: number, excludeClipId?: string): number => {
     if (!snapEnabled) return rawTime;
-    const threshold = 0.22 / Math.max(0.6, zoom);
+    const threshold = 0.14 / Math.max(0.6, zoom);
     const targets: number[] = [0, currentTime, ...markers.map((m) => m.time)];
     clips.forEach((c) => {
       if (c.id !== excludeClipId) {
@@ -214,13 +218,71 @@ export function Timeline({
     return rawTime;
   };
 
+  const snapTimeRef = useRef(snapTime);
+  snapTimeRef.current = snapTime;
+  const onResizeClipRef = useRef(onResizeClip);
+  onResizeClipRef.current = onResizeClip;
+  const pxPerSecRef = useRef(pxPerSec);
+  pxPerSecRef.current = pxPerSec;
+
   const clientXToTime = (clientX: number): number => {
     const container = scrollRef.current;
     if (!container) return 0;
     const rect = container.getBoundingClientRect();
     const offset = clientX - rect.left + container.scrollLeft;
-    return Math.max(0, Math.min(duration + 3, offset / pxPerSec));
+    return Math.max(0, Math.min(duration + 10, offset / pxPerSec));
   };
+
+  // Global window pointer listeners guarantee smooth left/right dragging on both touch and desktop
+  useEffect(() => {
+    if (!drag) return;
+
+    const handleMove = (e: PointerEvent) => {
+      if (e.pointerId !== drag.pointerId) return;
+      const pps = pxPerSecRef.current;
+      const deltaSec = (e.clientX - drag.originX) / pps;
+      if (drag.edge === 'move') {
+        const rawStart = Math.max(0, drag.originStart + deltaSec);
+        const nextStart =
+          Math.abs(deltaSec) > 0.08
+            ? snapTimeRef.current(rawStart, drag.clipId)
+            : drag.originStart;
+        onResizeClipRef.current(drag.clipId, Number(nextStart.toFixed(2)), drag.originDuration);
+      } else if (drag.edge === 'right') {
+        const rawEnd = drag.originStart + Math.max(0.5, drag.originDuration + deltaSec);
+        const snappedEnd = snapTimeRef.current(rawEnd, drag.clipId);
+        const nextDur = Math.max(0.5, snappedEnd - drag.originStart);
+        onResizeClipRef.current(drag.clipId, drag.originStart, Number(nextDur.toFixed(2)));
+      } else {
+        const maxShift = drag.originDuration - 0.5;
+        const clampedDelta = Math.min(maxShift, Math.max(-drag.originStart, deltaSec));
+        const nextStart = snapTimeRef.current(drag.originStart + clampedDelta, drag.clipId);
+        const nextDur = Math.max(0.5, drag.originStart + drag.originDuration - nextStart);
+        const nextSourceIn = Math.max(0, drag.originSourceIn + (nextStart - drag.originStart));
+        onResizeClipRef.current(
+          drag.clipId,
+          Number(nextStart.toFixed(2)),
+          Number(nextDur.toFixed(2)),
+          Number(nextSourceIn.toFixed(2))
+        );
+      }
+    };
+
+    const handleEnd = (e: PointerEvent) => {
+      if (e.pointerId === drag.pointerId) {
+        setDrag(null);
+      }
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
+    };
+  }, [drag]);
 
   const startClipDrag = (
     e: React.PointerEvent,
@@ -229,35 +291,18 @@ export function Timeline({
   ) => {
     if (clip.track === 2 ? video2Locked : videoLocked) return;
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    e.preventDefault();
+    onDragClipStart?.();
     onSelectClip(clip.id);
     setDrag({
       clipId: clip.id,
+      pointerId: e.pointerId,
       edge,
       originX: e.clientX,
       originStart: clip.start,
       originDuration: clip.duration,
+      originSourceIn: clip.sourceIn || 0,
     });
-  };
-
-  const handleClipDragMove = (e: React.PointerEvent) => {
-    if (!drag) return;
-    const deltaSec = (e.clientX - drag.originX) / pxPerSec;
-    if (drag.edge === 'move') {
-      const nextStart = snapTime(Math.max(0, drag.originStart + deltaSec), drag.clipId);
-      onResizeClip(drag.clipId, Number(nextStart.toFixed(2)), drag.originDuration);
-    } else if (drag.edge === 'right') {
-      const rawEnd = drag.originStart + Math.max(0.6, drag.originDuration + deltaSec);
-      const snappedEnd = snapTime(rawEnd, drag.clipId);
-      const nextDur = Math.max(0.6, snappedEnd - drag.originStart);
-      onResizeClip(drag.clipId, drag.originStart, Number(nextDur.toFixed(2)));
-    } else {
-      const maxShift = drag.originDuration - 0.6;
-      const clampedDelta = Math.min(maxShift, Math.max(-drag.originStart, deltaSec));
-      const nextStart = snapTime(drag.originStart + clampedDelta, drag.clipId);
-      const nextDur = Math.max(0.6, drag.originStart + drag.originDuration - nextStart);
-      onResizeClip(drag.clipId, Number(nextStart.toFixed(2)), Number(nextDur.toFixed(2)));
-    }
   };
 
   return (
@@ -287,9 +332,9 @@ export function Timeline({
           <button
             type="button"
             onClick={onDeleteClip}
-            disabled={!selectedClipId || clips.length <= 1}
+            disabled={!selectedClipId}
             title={`${copy.deleteClip} (Del)`}
-            className="p-1.5 rounded-sm hover:bg-rose-500/20 text-[#B3BCC9] hover:text-rose-300 disabled:opacity-35"
+            className="flex items-center gap-1 px-1.5 py-1 rounded-sm hover:bg-rose-500/20 text-[#B3BCC9] hover:text-rose-300 disabled:opacity-35"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -900,18 +945,17 @@ export function Timeline({
                 ) : (
                   secondaryClips.map((clip) => {
                     const isSelected = clip.id === selectedClipId;
+                    const isDraggingThis = drag?.clipId === clip.id;
                     const widthPx = Math.max(44, clip.duration * pxPerSec);
                     return (
                       <div
                         key={clip.id}
                         onPointerDown={(e) => startClipDrag(e, clip, 'move')}
-                        onPointerMove={handleClipDragMove}
-                        onPointerUp={() => setDrag(null)}
-                        className={`absolute top-1 bottom-1 rounded-sm overflow-hidden select-none cursor-grab active:cursor-grabbing border ${
+                        className={`absolute top-1 bottom-1 rounded-sm overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing border ${
                           isSelected
-                            ? 'border-[#E88224] z-10'
+                            ? 'border-[#E88224] z-20'
                             : 'border-[#A78BFA]/70 hover:border-[#DDD6FE]'
-                        }`}
+                        } ${isDraggingThis ? 'opacity-90 ring-1 ring-[#FDE68A]/70' : ''}`}
                         style={{
                           left: clip.start * pxPerSec,
                           width: widthPx,
@@ -924,6 +968,7 @@ export function Timeline({
                             <img
                               src={clip.src}
                               alt=""
+                              draggable={false}
                               className="h-full w-9 object-cover border-e border-black/30 shrink-0 pointer-events-none"
                             />
                           )}
@@ -938,11 +983,11 @@ export function Timeline({
                         </div>
                         <div
                           onPointerDown={(e) => startClipDrag(e, clip, 'left')}
-                          className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                          className="absolute inset-y-0 left-0 w-3 cursor-ew-resize touch-none hover:bg-[#E88224]/80"
                         />
                         <div
                           onPointerDown={(e) => startClipDrag(e, clip, 'right')}
-                          className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                          className="absolute inset-y-0 right-0 w-3 cursor-ew-resize touch-none hover:bg-[#E88224]/80"
                         />
                       </div>
                     );
@@ -968,18 +1013,17 @@ export function Timeline({
             >
               {primaryClips.map((clip) => {
                 const isSelected = clip.id === selectedClipId;
+                const isDraggingThis = drag?.clipId === clip.id;
                 const widthPx = Math.max(44, clip.duration * pxPerSec);
                 return (
                   <div
                     key={clip.id}
                     onPointerDown={(e) => startClipDrag(e, clip, 'move')}
-                    onPointerMove={handleClipDragMove}
-                    onPointerUp={() => setDrag(null)}
-                    className={`absolute top-1.5 bottom-1.5 rounded-sm overflow-hidden select-none cursor-grab active:cursor-grabbing border ${
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing border ${
                       isSelected
-                        ? 'border-[#E88224] z-10'
+                        ? 'border-[#E88224] z-20'
                         : 'border-[#5D87B8]/70 hover:border-[#8BB3DF]'
-                    }`}
+                    } ${isDraggingThis ? 'opacity-90 ring-1 ring-[#FDE68A]/70' : ''}`}
                     style={{
                       left: clip.start * pxPerSec,
                       width: widthPx,
@@ -995,6 +1039,7 @@ export function Timeline({
                         <img
                           src={clip.src}
                           alt=""
+                          draggable={false}
                           className="h-full w-10 object-cover border-e border-black/30 shrink-0 pointer-events-none"
                         />
                       )}
@@ -1017,6 +1062,7 @@ export function Timeline({
                         <img
                           src={clip.src}
                           alt=""
+                          draggable={false}
                           className="h-full w-10 object-cover border-s border-black/30 shrink-0 pointer-events-none"
                         />
                       )}
@@ -1029,11 +1075,11 @@ export function Timeline({
                     {/* Left / Right trim handles */}
                     <div
                       onPointerDown={(e) => startClipDrag(e, clip, 'left')}
-                      className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                      className="absolute inset-y-0 left-0 w-3 cursor-ew-resize touch-none hover:bg-[#E88224]/80"
                     />
                     <div
                       onPointerDown={(e) => startClipDrag(e, clip, 'right')}
-                      className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                      className="absolute inset-y-0 right-0 w-3 cursor-ew-resize touch-none hover:bg-[#E88224]/80"
                     />
                   </div>
                 );
@@ -1254,24 +1300,7 @@ export function Timeline({
                 <span className="w-3 h-3 bg-[#E2E8F0] border-2 border-[#DC4C3E] rotate-45 shadow-md" />
               </button>
               <div
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setScrubbing(true);
-                  onSeek(clientXToTime(e.clientX));
-                }}
-                onPointerMove={(e) => {
-                  if (scrubbing) {
-                    e.stopPropagation();
-                    onSeek(clientXToTime(e.clientX));
-                  }
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  setScrubbing(false);
-                }}
-                onPointerCancel={() => setScrubbing(false)}
-                className="pointer-events-auto absolute top-5 bottom-0 left-1/2 -translate-x-1/2 w-4 cursor-ew-resize touch-none"
+                className="pointer-events-none absolute top-5 bottom-0 left-1/2 -translate-x-1/2 w-0.5"
               />
             </div>
           </div>

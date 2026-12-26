@@ -356,7 +356,7 @@ app.post('/api/ai/auto-edit', async (req, res) => {
 
   try {
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       system_instruction: `You are an elite film editor and creative director performing an automatic full montage.
 Analyze the provided timeline clips and user instructions, then return STRICTLY valid JSON matching the schema.
 Language for all human text (projectTitle, summary, captions, voiceoverScript, markers labels): ${langLabel}.
@@ -450,7 +450,13 @@ Rules:
       store: false,
     });
 
-    const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+    const rawText = (interaction.output_text || '{}')
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const parsed = JSON.parse(rawText || '{}');
     res.json(parsed);
   } catch (err) {
     const info = formatApiError(err);
@@ -463,7 +469,11 @@ async function startServer() {
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

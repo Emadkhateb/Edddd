@@ -635,16 +635,36 @@ export default function App() {
     }));
   }, []);
 
-  const handleResizeClip = useCallback((id: string, newStart: number, newDuration: number) => {
-    setProject((prev) => ({
-      ...prev,
-      clips: prev.clips.map((c) => (c.id === id ? { ...c, start: newStart, duration: newDuration } : c)),
-    }));
-  }, []);
+  const handleDragClipStart = useCallback(() => {
+    setPast((p) => [...p.slice(-39), project]);
+    setFuture([]);
+  }, [project]);
+
+  const handleResizeClip = useCallback(
+    (id: string, newStart: number, newDuration: number, newSourceIn?: number) => {
+      setProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                start: newStart,
+                duration: newDuration,
+                ...(typeof newSourceIn === 'number' ? { sourceIn: newSourceIn } : {}),
+              }
+            : c
+        ),
+      }));
+    },
+    []
+  );
 
   const handleSplit = useCallback(() => {
     const t = timeRef.current;
-    const target = project.clips.find((c) => t > c.start + 0.35 && t < c.start + c.duration - 0.35);
+    const isInside = (c: VideoClip) => t > c.start + 0.35 && t < c.start + c.duration - 0.35;
+    const target =
+      (selectedClip && isInside(selectedClip) ? selectedClip : null) ||
+      project.clips.find(isInside);
     if (!target) {
       showToast(
         locale === 'ar'
@@ -671,7 +691,7 @@ export default function App() {
     }));
     setSelectedClipId(newClip.id);
     showToast(locale === 'ar' ? 'تم تقسيم اللقطة عند المؤشر' : 'Split clip at playhead');
-  }, [project.clips, commitProject, locale, showToast]);
+  }, [project.clips, selectedClip, commitProject, locale, showToast]);
 
   const handleDuplicate = useCallback(() => {
     if (!selectedClip) return;
@@ -692,8 +712,7 @@ export default function App() {
   const handleDeleteClip = useCallback(() => {
     if (!selectedClip) return;
     const isTrack2 = selectedClip.track === 2;
-    const primaryCount = project.clips.filter((c) => (c.track ?? 1) === 1).length;
-    if (!isTrack2 && primaryCount <= 1) return;
+    const hasTrack2Clips = project.clips.some((c) => c.track === 2);
 
     commitProject((prev) => {
       if (isTrack2) {
@@ -706,23 +725,32 @@ export default function App() {
       const remaining = prev.clips
         .filter((c) => (c.track ?? 1) === 1 && c.id !== selectedClip.id)
         .sort((a, b) => a.start - b.start);
+      // Keep remaining Track 1 clips in place when Track 2 exists so timeline sync stays intact
+      if (overlayClips.length > 0) {
+        return { ...prev, clips: [...remaining, ...overlayClips] };
+      }
       let cursor = 0;
       const rippled = remaining.map((c) => {
         const next = { ...c, start: Number(cursor.toFixed(2)) };
         cursor += c.duration;
         return next;
       });
-      return { ...prev, clips: [...rippled, ...overlayClips] };
+      return { ...prev, clips: rippled };
     });
-    setSelectedClipId(project.clips.find((c) => c.id !== selectedClip.id)?.id ?? null);
+    const nextSelected = project.clips.find((c) => c.id !== selectedClip.id)?.id ?? null;
+    setSelectedClipId(nextSelected);
     showToast(
       isTrack2
         ? locale === 'ar'
           ? 'تم حذف اللقطة من المسار الثاني'
           : 'Removed overlay clip'
-        : locale === 'ar'
-          ? 'تم حذف اللقطة وإغلاق الفراغ'
-          : 'Ripple-deleted clip'
+        : hasTrack2Clips
+          ? locale === 'ar'
+            ? 'تم حذف اللقطة من المسار الأول مع إبقاء المسار الثاني'
+            : 'Deleted clip from Track 1, kept Track 2'
+          : locale === 'ar'
+            ? 'تم حذف اللقطة'
+            : 'Deleted clip'
     );
   }, [selectedClip, project.clips, commitProject, locale, showToast]);
 
@@ -1527,7 +1555,9 @@ export default function App() {
         return;
       }
 
-      const startAt = project.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+      const startAt = project.clips
+        .filter((c) => (c.track ?? 1) === 1)
+        .reduce((m, c) => Math.max(m, c.start + c.duration), 0);
       const clipDuration = Math.max(1.5, Math.min(180, asset.duration));
       const newClip: VideoClip = {
         id: `clip-${Date.now()}`,
@@ -2161,6 +2191,7 @@ export default function App() {
             onImportAudioFileToSlot={handleImportAudioFileToSlot}
             onClearAudioSlot={handleClearAudioSlot}
             onResizeClip={handleResizeClip}
+            onDragClipStart={handleDragClipStart}
           />
         </main>
       )}
