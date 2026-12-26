@@ -26,7 +26,11 @@ import {
   SpeedRampId,
   TransitionType,
 } from '../types/editor';
-import { analyzeAudioBuffer } from '../utils/audioAnalysis';
+import {
+  analyzeAudioBuffer,
+  buildCaptionSegmentsFromTranscript,
+  extractAudioForTranscription,
+} from '../utils/audioAnalysis';
 
 export interface AutoEditFeatures {
   autoPacing: boolean;
@@ -73,6 +77,10 @@ export interface AutoEditPlan {
     time: number;
     label: string;
   }[];
+  transcript?: string;
+  speechDetected?: boolean;
+  speechRanges?: { start: number; end: number }[];
+  sourceAnalyzedDuration?: number;
 }
 
 interface AiAutoEditModalProps {
@@ -250,10 +258,14 @@ export function AiAutoEditModal({
     }
   };
 
-  const buildLocalAutoEditPlan = (): AutoEditPlan => {
+  const buildLocalAutoEditPlan = (
+    realTranscript: string,
+    speechRanges: { start: number; end: number }[],
+    analyzedDur: number
+  ): AutoEditPlan => {
     const isFast = pacing === 'fast';
     const isCalm = pacing === 'cinematic';
-    const transitions: TransitionType[] = ['zoom-in', 'wipe-right', 'slide-left', 'crossfade', 'dip-black'];
+    const transitions: TransitionType[] = ['zoom-in', 'dip-white', 'wipe-right', 'slide-left', 'crossfade', 'dip-black'];
     const ramps: SpeedRampId[] = isFast
       ? ['flash-in', 'montage', 'hyper']
       : isCalm
@@ -267,52 +279,47 @@ export function AiAutoEditModal({
       clipId: c.id,
       duration: c.duration,
       transitionIn: idx === 0 ? ('none' as TransitionType) : transitions[idx % transitions.length],
-      transitionDuration: isFast ? 0.38 : isCalm ? 0.65 : 0.5,
-      scaleStart: idx % 2 === 0 ? 1 : 1.14,
-      scaleEnd: idx % 2 === 0 ? 1.15 : 1.02,
-      panXStart: idx % 2 === 0 ? -4 : 4,
-      panXEnd: idx % 2 === 0 ? 4 : -4,
+      transitionDuration: isFast ? 0.34 : isCalm ? 0.6 : 0.46,
+      scaleStart: idx % 2 === 0 ? 1.0 : 1.24,
+      scaleEnd: idx % 2 === 0 ? 1.22 : 1.03,
+      panXStart: idx % 2 === 0 ? -5 : 5,
+      panXEnd: idx % 2 === 0 ? 5 : -5,
       speedRamp: ramps[idx % ramps.length],
-      exposure: isEnergetic ? 6 : 3,
-      contrast: isEnergetic ? 20 : 14,
-      saturation: isEnergetic ? 18 : 12,
-      temperature: isWarm ? 14 : isEnergetic ? 6 : -3,
+      exposure: isEnergetic ? 6 : 4,
+      contrast: isEnergetic ? 26 : 20,
+      saturation: isEnergetic ? 22 : 16,
+      temperature: isWarm ? 14 : isEnergetic ? 8 : -2,
       fade: isCalm ? 10 : 4,
-      vignette: 18,
+      vignette: 24,
     }));
 
-    const captions = [
-      {
-        text: isAr ? 'لقطة البداية بأسلوب سينمائي جذاب' : 'Opening shot with cinema style',
-        start: 0.1,
-        end: 3,
-        style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-      },
-      {
-        text: isAr ? 'إيقاع متناسق وانتقالات ديناميكية' : 'Dynamic pacing & smooth transitions',
-        start: 3.1,
-        end: 6,
-        style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-      },
-      {
-        text: isAr ? 'ألوان متوازنة وصوت نقي للنشر' : 'Balanced color & clean audio ready',
-        start: 6.1,
-        end: 9,
-        style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-      },
-    ];
+    // ONLY generate captions from REAL transcribed spoken words — never fake feature text!
+    const realCaptions =
+      realTranscript.trim().length > 0
+        ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDur, speechRanges, 4).map((seg) => ({
+            ...seg,
+            style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
+          }))
+        : [];
 
     return {
       projectTitle: project.title,
-      summary: isAr
-        ? 'تم تنفيذ المونتاج الذكي بنجاح مع تقسيم المشاهد والألوان والانتقالات والترجمة.'
-        : 'Smart auto-edit applied with scene cuts, color grade, transitions, and captions.',
+      summary:
+        realCaptions.length > 0
+          ? isAr
+            ? 'تم تفريغ كلام الفيديو وتنفيذ المونتاج والحركات والألوان والترجمة التفاعلية.'
+            : 'Video speech transcribed and full montage applied with motion, color, and captions.'
+          : isAr
+            ? 'تم تنفيذ المونتاج والحركات والألوان والانتقالات (لم يُرصد كلام واضح في الفيديو للكتابة).'
+            : 'Montage applied with cuts, motion, and color (no clear speech detected for captions).',
       clipEdits,
-      captions,
-      voiceoverScript: isAr
-        ? 'شاهد هذا الفيديو بمونتاج ذكي سريع مع ألوان سينمائية وموسيقى هادئة.'
-        : 'Watch this video edited with fast pacing, smooth cuts, and clean audio.',
+      captions: realCaptions,
+      voiceoverScript: '',
       markers: [],
+      transcript: realTranscript,
+      speechDetected: realCaptions.length > 0,
+      speechRanges,
+      sourceAnalyzedDuration: analyzedDur,
     };
   };
 
@@ -324,22 +331,75 @@ export function AiAutoEditModal({
     setError(null);
     setStepText(
       isAr
-        ? '1/3 — جاري فحص الصوت واللقطات وبناء خطة المونتاج…'
-        : '1/3 — Analyzing audio, clips and building AI plan…'
+        ? '1/4 — جاري استخراج الصوت من الفيديو وتحليل الصمت والإيقاع…'
+        : '1/4 — Extracting video audio and analyzing silence & pacing…'
     );
 
     try {
       let detectedSilences: SilenceRegion[] = [];
+      let speechRanges: { start: number; end: number }[] = [];
+      let analyzedDuration = track1Clips.reduce((s, c) => s + c.duration, 0);
+      let realTranscript = '';
+
       const firstVideo = track1Clips.find((c) => c.kind === 'video');
-      const analyzeSrc = project.audio.src || firstVideo?.src || null;
-      if (features.autoCutSilence && analyzeSrc) {
-        try {
-          const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
-          detectedSilences = analysis.silences;
-        } catch {
-          detectedSilences = [];
+      const analyzeSrc =
+        firstVideo?.src ||
+        (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null);
+
+      let extractedAudio: Awaited<ReturnType<typeof extractAudioForTranscription>> = null;
+      if (analyzeSrc) {
+        extractedAudio = await extractAudioForTranscription(analyzeSrc, 95);
+        if (extractedAudio) {
+          detectedSilences = extractedAudio.silences;
+          speechRanges = extractedAudio.speechRanges;
+          analyzedDuration = extractedAudio.analyzedDuration || analyzedDuration;
+        } else if (features.autoCutSilence) {
+          try {
+            const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
+            detectedSilences = analysis.silences;
+          } catch {
+            detectedSilences = [];
+          }
         }
       }
+
+      // Step 2: Real speech-to-text transcription of the user's video!
+      if (extractedAudio?.base64 && (features.autoCaptions || features.wordByWord)) {
+        setStepText(
+          isAr
+            ? '2/4 — جاري سماع الفيديو وتفريغ الكلام المنطوق بدقة…'
+            : '2/4 — Listening to video and transcribing spoken words…'
+        );
+        const tController = new AbortController();
+        const tTimeout = window.setTimeout(() => tController.abort(), 45000);
+        try {
+          const tRes = await fetch('/api/ai/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: tController.signal,
+            body: JSON.stringify({
+              audioBase64: extractedAudio.base64,
+              mimeType: extractedAudio.mimeType,
+              locale,
+            }),
+          });
+          const tParsed = await readJsonSafely(tRes);
+          if (tParsed.ok && typeof tParsed.data?.text === 'string') {
+            realTranscript = tParsed.data.text.trim();
+          }
+        } catch {
+          realTranscript = '';
+        } finally {
+          window.clearTimeout(tTimeout);
+        }
+      }
+
+      // Step 3: Build edit plan grounded in the REAL spoken transcript
+      setStepText(
+        isAr
+          ? '3/4 — جاري تصميم التقطيع والحركات والألوان والانتقالات…'
+          : '3/4 — Building cuts, motion, color grading and transitions…'
+      );
 
       let plan: AutoEditPlan | null = null;
       const controller = new AbortController();
@@ -355,6 +415,7 @@ export function AiAutoEditModal({
             pacing,
             locale,
             features,
+            transcript: realTranscript,
             clips: track1Clips.map((c) => ({
               id: c.id,
               name: c.name,
@@ -368,23 +429,44 @@ export function AiAutoEditModal({
           plan = parsed.data as AutoEditPlan;
         }
       } catch {
-        // Fallback smoothly to local smart engine if server times out
+        // Fall back to deterministic smart plan using real transcript (never fake text)
       } finally {
         window.clearTimeout(timeoutId);
       }
 
-      const finalPlan: AutoEditPlan = plan || buildLocalAutoEditPlan();
+      const fallbackPlan = buildLocalAutoEditPlan(realTranscript, speechRanges, analyzedDuration);
+      const finalPlan: AutoEditPlan = plan
+        ? {
+            ...plan,
+            // Always prefer real transcribed speech over anything else; never show fake feature captions
+            captions:
+              realTranscript.length > 0
+                ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
+                    ...seg,
+                    style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
+                  }))
+                : [],
+            transcript: realTranscript,
+            speechDetected: realTranscript.length > 0,
+            speechRanges,
+            sourceAnalyzedDuration: analyzedDuration,
+          }
+        : fallbackPlan;
+
       let voiceoverResult: { audioBase64: string; mimeType: string; script: string } | undefined;
 
+      // Only generate AI voiceover when the video has NO detected speech (so we never talk over the real speaker!)
+      const hasRealSpeech = realTranscript.length > 2;
       if (
+        !hasRealSpeech &&
         features.autoVoiceover &&
         finalPlan.voiceoverScript &&
         finalPlan.voiceoverScript.trim().length > 3
       ) {
         setStepText(
           isAr
-            ? '2/3 — جاري توليد التعليق الصوتي الحقيقي…'
-            : '2/3 — Generating AI voiceover audio…'
+            ? '4/4 — جاري توليد التعليق الصوتي الذكي…'
+            : '4/4 — Generating AI voiceover narration…'
         );
         const vController = new AbortController();
         const vTimeout = window.setTimeout(() => vController.abort(), 22000);
@@ -417,8 +499,8 @@ export function AiAutoEditModal({
 
       setStepText(
         isAr
-          ? '3/3 — جاري تطبيق المونتاج والترجمات والمزيكا على الخط الزمني…'
-          : '3/3 — Applying cuts, captions, color and music onto timeline…'
+          ? '4/4 — جاري تطبيق المونتاج والترجمات والمزيكا على الخط الزمني…'
+          : '4/4 — Applying cuts, captions, color and music onto timeline…'
       );
       await onApplyAutoEdit(finalPlan, features, voiceoverResult, pacing, detectedSilences);
       onClose();

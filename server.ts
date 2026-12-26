@@ -43,10 +43,35 @@ function formatApiError(err: unknown): { status: number; message: string } {
   if (e?.status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
     return { status: 429, message: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' };
   }
-  if (e?.status === 403 || e?.status === 400 || msg.includes('API_KEY_INVALID')) {
-    return { status: e?.status || 400, message: 'تعذّر التحقق من صلاحية مفتاح الذكاء الاصطناعي.' };
+  if (e?.status === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+    return { status: e?.status || 403, message: 'تعذّر التحقق من صلاحية مفتاح الذكاء الاصطناعي.' };
+  }
+  if (e?.status === 400) {
+    return { status: 400, message: 'تعذّر تحليل الملف الصوتي أو البيانات المرسلة. يرجى المحاولة بمقطع آخر.' };
   }
   return { status: e?.status && e.status >= 400 ? e.status : 500, message: msg };
+}
+
+function splitTranscriptIntoPhrases(rawText: string, maxWords = 4): string[] {
+  const clean = rawText.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const clauses = clean
+    .split(/(?<=[.!?؟؛،,;:])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const phrases: string[] = [];
+  for (const clause of clauses) {
+    const words = clause.split(/\s+/).filter(Boolean);
+    if (words.length <= maxWords + 1) {
+      phrases.push(words.join(' '));
+    } else {
+      for (let i = 0; i < words.length; i += maxWords) {
+        const chunk = words.slice(i, i + maxWords).join(' ').trim();
+        if (chunk) phrases.push(chunk);
+      }
+    }
+  }
+  return phrases;
 }
 
 function parseJsonClean(raw: string | undefined): Record<string, unknown> {
@@ -329,7 +354,11 @@ app.post('/api/ai/transcribe', async (req, res) => {
       store: false,
     });
 
-    res.json({ text: interaction.output_text?.trim() || '' });
+    const text = interaction.output_text?.trim() || '';
+    res.json({
+      text,
+      phrases: splitTranscriptIntoPhrases(text, 4),
+    });
   } catch (err) {
     const info = formatApiError(err);
     res.status(info.status).json({ error: info.message });
@@ -339,12 +368,13 @@ app.post('/api/ai/transcribe', async (req, res) => {
 // 6. AI Auto-Montage Director (One-click complete timeline edit plan)
 app.post('/api/ai/auto-edit', async (req, res) => {
   if (!ensureApiKey(res)) return;
-  const { prompt, clips, features, mood, pacing, locale } = req.body || {};
+  const { prompt, clips, features, mood, pacing, locale, transcript } = req.body || {};
   if (!Array.isArray(clips) || clips.length === 0) {
     res.status(400).json({ error: 'يرجى إضافة مقطع فيديو أو صورة واحدة على الأقل إلى المخطط الزمني أولاً.' });
     return;
   }
 
+  const realTranscript = typeof transcript === 'string' ? transcript.trim().slice(0, 6000) : '';
   const langLabel = locale === 'en' ? 'English' : 'Arabic (Modern Standard, crisp and natural)';
   const clipSummary = clips
     .map(
@@ -363,25 +393,32 @@ app.post('/api/ai/auto-edit', async (req, res) => {
     markers: Boolean(features?.autoMarkers),
   };
 
+  const transcriptInstruction = realTranscript
+    ? `- CRITICAL: The video's REAL spoken transcript is provided below. Base projectTitle, summary, markers labels, and captions strictly on what the speaker ACTUALLY says in the video!
+- NEVER write generic editing-feature descriptions (like "opening shot in cinematic style", "dynamic pacing", or "balanced colors") as captions.`
+    : `- If no transcript is available, leave the captions array EMPTY ([]). NEVER invent fake generic marketing or editing-feature descriptions as captions.`;
+
   try {
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
-      system_instruction: `You are an elite film editor and creative director performing an automatic full EditFast-style montage.
-Analyze the provided timeline clips and user instructions, then return STRICTLY valid JSON matching the schema.
+      system_instruction: `You are an elite film editor and creative director performing an automatic full montage.
+Analyze the provided timeline clips, the real spoken transcript (if present), and user instructions, then return STRICTLY valid JSON matching the schema.
 Language for all human text (projectTitle, summary, captions, voiceoverScript, markers labels): ${langLabel}.
 Allowed transitionIn values: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
 Allowed speedRamp values: "normal", "slow-mo", "hyper", "flash-in", "hero-slow", "ease-out", "montage".
 Allowed caption style values: "cinema", "bold-pop", "lower-third", "minimal".
 Rules:
-- Keep clipEdits containing EVERY clip id from the input list in the exact best storytelling order.
+- Keep clipEdits containing EVERY clip id from the input list in the best order.
 - Each clip duration must be between 2.2 and 8.0 seconds for images/short clips (for a single long video, keep duration closer to its natural length up to 18s or let the editor split it into scenes).
 - Use noticeable percentage pan values for panXStart/panXEnd between -6 and 6 (NOT tiny decimals like 0.05).
-- Use visible scale zoom (scaleStart 1.0 to 1.05, scaleEnd 1.10 to 1.18).
-- Keep color grading clearly visible and cinematic across all clips (exposure -10..12, contrast 10..28, saturation 8..26, temperature -12..18, fade 0..14, vignette 12..28).
-- Generate 3 to 5 concise captions (3 to 7 words each) that span the full montage story from start to finish.
-- Always write a natural, energetic voiceoverScript (12 to 28 words) when voiceover is enabled.
-- Place 3 to 6 beat/scene markers spread across the montage.`,
-      input: `Clips on timeline:\n${clipSummary}\n\nTarget mood: ${String(mood || 'سينمائي متوازن')}\nTarget pacing: ${String(pacing || 'medium')}\nEnabled features: ${JSON.stringify(requested)}\nUser instructions: ${String(prompt || 'اصنع مونتاجاً سينمائياً جذاباً ومتناسقاً جاهزاً للنشر.')}`,
+- Use dynamic scale zoom (scaleStart 1.0 to 1.04, scaleEnd 1.18 to 1.26).
+- Keep color grading clearly visible and cinematic across all clips (exposure -8..12, contrast 18..30, saturation 14..28, temperature -12..18, fade 0..10, vignette 18..30).
+${transcriptInstruction}
+- Write voiceoverScript only if there is NO spoken transcript in the video; otherwise set voiceoverScript to "".
+- Place 3 to 8 concise scene markers reflecting the real topic/pacing of the video.`,
+      input: `Clips on timeline:\n${clipSummary}\n\n${
+        realTranscript ? `ACTUAL SPOKEN TRANSCRIPT FROM VIDEO:\n"""\n${realTranscript}\n"""\n\n` : 'No speech transcript was detected in the video.\n\n'
+      }Target mood: ${String(mood || 'سينمائي متوازن')}\nTarget pacing: ${String(pacing || 'medium')}\nEnabled features: ${JSON.stringify(requested)}\nUser instructions: ${String(prompt || 'اصنع مونتاجاً سينمائياً جذاباً ومتناسقاً جاهزاً للنشر.')}`,
       response_format: {
         type: 'text',
         mime_type: 'application/json',

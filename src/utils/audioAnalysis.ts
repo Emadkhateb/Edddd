@@ -118,6 +118,236 @@ export function detectBeatMarkersFromPeaks(
   return markers.slice(0, 24);
 }
 
+export interface ExtractedSpeechAudio {
+  base64: string;
+  mimeType: string;
+  duration: number;
+  analyzedDuration: number;
+  silences: SilenceRegion[];
+  speechRanges: { start: number; end: number }[];
+}
+
+function encodeWavMono16Bit(samples: Float32Array, sampleRate: number): Uint8Array {
+  const dataBytes = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Uint8Array(buffer);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+    binary += String.fromCharCode.apply(null, Array.from(slice));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Decodes a video or audio blob URL in-browser, detects real silences & speech regions,
+ * and encodes a compact mono WAV base64 payload ready for /api/ai/transcribe.
+ */
+export async function extractAudioForTranscription(
+  url: string,
+  maxDurationSec = 95
+): Promise<ExtractedSpeechAudio | null> {
+  const AudioCtx =
+    window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  const ctx = new AudioCtx();
+  try {
+    const resp = await fetch(url);
+    const arrayBuf = await resp.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuf);
+    const fullDur = audioBuf.duration;
+    if (!Number.isFinite(fullDur) || fullDur < 0.3) return null;
+
+    const analyzedDuration = Math.min(fullDur, maxDurationSec);
+    const sampleRate = analyzedDuration > 55 ? 12000 : 16000;
+    const srcRate = audioBuf.sampleRate;
+    const srcLen = Math.min(audioBuf.length, Math.floor(analyzedDuration * srcRate));
+    const channels = audioBuf.numberOfChannels;
+
+    // Mix to mono and downsample via linear averaging
+    const outLen = Math.max(1, Math.floor(analyzedDuration * sampleRate));
+    const mono = new Float32Array(outLen);
+    const step = srcLen / outLen;
+    const chData: Float32Array[] = [];
+    for (let c = 0; c < channels; c++) chData.push(audioBuf.getChannelData(c));
+
+    let peakAmp = 0;
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * step);
+      const end = Math.min(srcLen, Math.max(start + 1, Math.floor((i + 1) * step)));
+      let sum = 0;
+      for (let j = start; j < end; j++) {
+        let s = 0;
+        for (let c = 0; c < channels; c++) s += chData[c][j];
+        sum += s / channels;
+      }
+      const val = sum / (end - start);
+      mono[i] = val;
+      const abs = Math.abs(val);
+      if (abs > peakAmp) peakAmp = abs;
+    }
+
+    // If audio is completely silent, skip transcription
+    if (peakAmp < 0.004) return null;
+
+    // Mild normalization if the phone video audio is very quiet (helps STT accuracy!)
+    if (peakAmp < 0.45) {
+      const gain = Math.min(4.0, 0.72 / peakAmp);
+      for (let i = 0; i < mono.length; i++) {
+        mono[i] = Math.max(-1, Math.min(1, mono[i] * gain));
+      }
+    }
+
+    // Detect RMS silences & speech windows in 100ms frames
+    const win = Math.max(1, Math.floor(sampleRate * 0.1));
+    const energies: number[] = [];
+    for (let i = 0; i < mono.length; i += win) {
+      let sumSq = 0;
+      const end = Math.min(mono.length, i + win);
+      for (let j = i; j < end; j++) sumSq += mono[j] * mono[j];
+      energies.push(Math.sqrt(sumSq / Math.max(1, end - i)));
+    }
+    const avgE = energies.reduce((a, b) => a + b, 0) / Math.max(1, energies.length);
+    const silThresh = Math.max(0.015, avgE * 0.24);
+    const silences: SilenceRegion[] = [];
+    let silStart: number | null = null;
+    for (let i = 0; i < energies.length; i++) {
+      const t = i * 0.1;
+      if (energies[i] < silThresh) {
+        if (silStart === null) silStart = t;
+      } else if (silStart !== null) {
+        if (t - silStart >= 0.48) {
+          silences.push({ start: Number(silStart.toFixed(2)), end: Number(t.toFixed(2)) });
+        }
+        silStart = null;
+      }
+    }
+    if (silStart !== null && analyzedDuration - silStart >= 0.48) {
+      silences.push({ start: Number(silStart.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    }
+
+    // Build complementary speech ranges
+    const speechRanges: { start: number; end: number }[] = [];
+    let cur = 0;
+    for (const s of silences) {
+      if (s.start - cur >= 0.25) {
+        speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(s.start.toFixed(2)) });
+      }
+      cur = Math.max(cur, s.end);
+    }
+    if (analyzedDuration - cur >= 0.25) {
+      speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    }
+
+    const wavBytes = encodeWavMono16Bit(mono, sampleRate);
+    return {
+      base64: bytesToBase64(wavBytes),
+      mimeType: 'audio/wav',
+      duration: fullDur,
+      analyzedDuration,
+      silences,
+      speechRanges,
+    };
+  } catch {
+    return null;
+  } finally {
+    await ctx.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Splits a real spoken transcript into crisp Reels-style phrases (3-5 words each)
+ * and maps them proportionally onto detected spoken time regions.
+ */
+export function buildCaptionSegmentsFromTranscript(
+  transcript: string,
+  totalDuration: number,
+  speechRanges?: { start: number; end: number }[],
+  maxWordsPerPhrase = 4
+): { text: string; start: number; end: number }[] {
+  const clean = transcript.replace(/\s+/g, ' ').trim();
+  if (!clean || totalDuration <= 0.5) return [];
+
+  const clauses = clean
+    .split(/(?<=[.!?؟؛،,;:])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const phrases: string[] = [];
+  for (const clause of clauses) {
+    const words = clause.split(/\s+/).filter(Boolean);
+    if (words.length <= maxWordsPerPhrase + 1) {
+      phrases.push(words.join(' '));
+    } else {
+      for (let i = 0; i < words.length; i += maxWordsPerPhrase) {
+        const chunk = words.slice(i, i + maxWordsPerPhrase).join(' ').trim();
+        if (chunk) phrases.push(chunk);
+      }
+    }
+  }
+  if (!phrases.length) return [];
+
+  // Map across active speech ranges when available so captions don't sit on silence
+  const validRanges = (speechRanges || []).filter((r) => r.end > r.start + 0.15 && r.start < totalDuration);
+  const effectiveRanges =
+    validRanges.length > 0
+      ? validRanges.map((r) => ({ start: Math.max(0, r.start), end: Math.min(totalDuration, r.end) }))
+      : [{ start: 0.08, end: Math.max(0.8, totalDuration - 0.1) }];
+
+  const totalSpeechTime = effectiveRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
+  const weights = phrases.map((p) => Math.max(3, p.length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+  const mapSpeechPos = (posSec: number): number => {
+    let rem = Math.max(0, Math.min(totalSpeechTime, posSec));
+    for (const r of effectiveRanges) {
+      const len = r.end - r.start;
+      if (rem <= len) return r.start + rem;
+      rem -= len;
+    }
+    return effectiveRanges[effectiveRanges.length - 1].end;
+  };
+
+  let acc = 0;
+  return phrases.map((text, idx) => {
+    const span = (weights[idx] / totalWeight) * totalSpeechTime;
+    const start = Number(mapSpeechPos(acc).toFixed(2));
+    acc += span;
+    const rawEnd = mapSpeechPos(Math.max(0, acc - 0.04));
+    const end = Number(Math.max(start + 0.45, Math.min(totalDuration, rawEnd)).toFixed(2));
+    return { text, start, end };
+  });
+}
+
 /**
  * Soft ambient chord pulse synthesizer for the built-in sample timeline soundtrack.
  */

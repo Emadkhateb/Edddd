@@ -1159,16 +1159,17 @@ export default function App() {
         if (!editMap.has(c.id)) orderedIds.push(c.id);
       });
 
-      const targetSegDur = pacing === 'fast' ? 3.0 : pacing === 'cinematic' ? 5.2 : 4.0;
-      const splitThreshold = pacing === 'fast' ? 5.2 : pacing === 'cinematic' ? 8.2 : 6.6;
-      const trDefaultDur = pacing === 'fast' ? 0.38 : pacing === 'cinematic' ? 0.7 : 0.52;
+      const maxSegs = pacing === 'fast' ? 16 : pacing === 'cinematic' ? 9 : 12;
+      const targetSegDur = pacing === 'fast' ? 2.8 : pacing === 'cinematic' ? 5.0 : 3.8;
+      const splitThreshold = pacing === 'fast' ? 4.8 : pacing === 'cinematic' ? 8.0 : 6.2;
+      const trDefaultDur = pacing === 'fast' ? 0.34 : pacing === 'cinematic' ? 0.65 : 0.48;
       const canAutoSplit =
         features.autoPacing ||
         features.autoTransitions ||
         features.autoMotion ||
         features.autoCutSilence;
 
-      // Expand any long video clip into multiple crisp dynamic scenes across its REAL sourceDuration
+      // Expand any long video clip into crisp dynamic scenes across its REAL sourceDuration
       const expanded: { clip: VideoClip; edit?: NonNullable<AutoEditPlan['clipEdits']>[number]; segSourceIn: number; segDur: number }[] = [];
       for (const id of orderedIds) {
         const clip = existingMap.get(id)!;
@@ -1176,12 +1177,12 @@ export default function App() {
         const fullSourceDur = Math.max(clip.duration, clip.sourceDuration || clip.duration);
 
         if (clip.kind === 'video' && features.autoCutSilence && detectedSilences.length > 0 && orderedIds.indexOf(id) === 0 && clip.duration >= 4) {
-          // Cut out REAL detected silence intervals inside the video while keeping all spoken moments
+          // Cut out REAL detected silence intervals while keeping all spoken moments
           const clipEnd = (clip.sourceIn || 0) + clip.duration;
           let pos = clip.sourceIn || 0;
           const voicedRanges: { start: number; dur: number }[] = [];
           const sortedSil = [...detectedSilences]
-            .filter((s) => s.end > pos + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.45)
+            .filter((s) => s.end > pos + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.48)
             .sort((a, b) => a.start - b.start);
 
           for (const sil of sortedSil) {
@@ -1195,8 +1196,25 @@ export default function App() {
             voicedRanges.push({ start: pos, dur: clipEnd - pos });
           }
 
-          if (voicedRanges.length >= 2) {
-            voicedRanges.slice(0, 8).forEach((vr) => {
+          // Sub-split any long continuous speaking block so the camera still gets dynamic zoom cuts!
+          const dynamicRanges: { start: number; dur: number }[] = [];
+          for (const vr of voicedRanges) {
+            if (canAutoSplit && vr.dur > targetSegDur * 1.75) {
+              const parts = Math.max(2, Math.round(vr.dur / targetSegDur));
+              const partDur = vr.dur / parts;
+              for (let p = 0; p < parts; p++) {
+                dynamicRanges.push({
+                  start: vr.start + p * partDur,
+                  dur: partDur,
+                });
+              }
+            } else {
+              dynamicRanges.push(vr);
+            }
+          }
+
+          if (dynamicRanges.length >= 2) {
+            dynamicRanges.slice(0, maxSegs).forEach((vr) => {
               expanded.push({
                 clip,
                 edit,
@@ -1209,8 +1227,8 @@ export default function App() {
         }
 
         if (clip.kind === 'video' && canAutoSplit && clip.duration >= splitThreshold) {
-          const segCount = Math.min(7, Math.max(3, Math.round(clip.duration / targetSegDur)));
-          const silenceTrim = features.autoCutSilence ? 0.25 : 0;
+          const segCount = Math.min(maxSegs, Math.max(3, Math.round(clip.duration / targetSegDur)));
+          const silenceTrim = features.autoCutSilence ? 0.22 : 0;
           const totalGap = silenceTrim * (segCount - 1);
           const usableTotal = Math.max(segCount * 1.6, clip.duration - totalGap);
           const segDur = Number((usableTotal / segCount).toFixed(2));
@@ -1222,7 +1240,7 @@ export default function App() {
               clip,
               edit,
               segSourceIn: Number(safeSrcIn.toFixed(2)),
-              segDur: Number(Math.max(1.5, segDur).toFixed(2)),
+              segDur: Number(Math.max(1.4, segDur).toFixed(2)),
             });
             srcCursor += segDur + silenceTrim;
           }
@@ -1234,7 +1252,7 @@ export default function App() {
                 ? clamp(edit.duration, 2.0, Math.max(2.0, clip.duration), clip.duration)
                 : clip.duration;
           const nextDur = features.autoCutSilence
-            ? Number(Math.max(1.6, rawDur * 0.9).toFixed(2))
+            ? Number(Math.max(1.6, rawDur * 0.92).toFixed(2))
             : Number(Math.max(1.6, rawDur).toFixed(2));
           expanded.push({
             clip,
@@ -1261,30 +1279,32 @@ export default function App() {
               ? 'none'
               : clip.transitionIn;
         const transitionDuration = features.autoTransitions
-          ? Number(clamp(edit?.transitionDuration, 0.25, 1.2, trDefaultDur).toFixed(2))
+          ? Number(clamp(edit?.transitionDuration, 0.25, 1.0, trDefaultDur).toFixed(2))
           : clip.transitionDuration;
 
-        // Alternate Ken Burns zoom & pan so every scene visibly moves
+        // Strong alternating punch-in / pull-out framing so every scene visibly moves
         const zoomInScene = idx % 2 === 0;
         const rawPanStart = Number(edit?.panXStart);
         const rawPanEnd = Number(edit?.panXEnd);
-        const hasRealPan = Number.isFinite(rawPanStart) && Math.abs(rawPanStart) >= 1 && Math.abs(rawPanEnd) >= 1;
+        const hasRealPan = Number.isFinite(rawPanStart) && Math.abs(rawPanStart) >= 2 && Math.abs(rawPanEnd) >= 2;
         const motion = features.autoMotion
           ? {
               ...clip.motion,
               speed: 1, // Keep native 1x decoding smooth & audio-synced
-              scaleStart: zoomInScene ? 1.0 : 1.14,
-              scaleEnd: zoomInScene ? 1.15 : 1.02,
+              scaleStart: zoomInScene ? 1.0 : 1.25,
+              scaleEnd: zoomInScene ? 1.24 : 1.03,
               panXStart: hasRealPan
-                ? Math.round(clamp(rawPanStart, -8, 8, zoomInScene ? -4 : 4))
+                ? Math.round(clamp(rawPanStart, -8, 8, zoomInScene ? -5 : 5))
                 : zoomInScene
-                  ? -4
-                  : 4,
+                  ? -5
+                  : 5,
               panXEnd: hasRealPan
-                ? Math.round(clamp(rawPanEnd, -8, 8, zoomInScene ? 4 : -4))
+                ? Math.round(clamp(rawPanEnd, -8, 8, zoomInScene ? 5 : -5))
                 : zoomInScene
-                  ? 4
-                  : -4,
+                  ? 5
+                  : -5,
+              panYStart: zoomInScene ? 0 : -2,
+              panYEnd: zoomInScene ? -2 : 1,
               speedRamp:
                 idx === 0 && edit?.speedRamp && validRamps.includes(edit.speedRamp)
                   ? edit.speedRamp
@@ -1296,11 +1316,11 @@ export default function App() {
           ? {
               ...clip.grade,
               exposure: Math.round(clamp(edit?.exposure, -20, 20, 5)),
-              contrast: Math.round(clamp(edit?.contrast, 8, 36, 18)),
-              saturation: Math.round(clamp(edit?.saturation, -20, 36, 14)),
-              temperature: Math.round(clamp(edit?.temperature, -24, 24, 8)),
-              fade: Math.round(clamp(edit?.fade, 0, 18, 5)),
-              vignette: Math.round(clamp(edit?.vignette, 10, 34, 18)),
+              contrast: Math.round(clamp(edit?.contrast, 18, 36, 24)),
+              saturation: Math.round(clamp(edit?.saturation, 12, 36, 20)),
+              temperature: Math.round(clamp(edit?.temperature, -24, 24, 9)),
+              fade: Math.round(clamp(edit?.fade, 0, 14, 4)),
+              vignette: Math.round(clamp(edit?.vignette, 16, 36, 24)),
               lutId: 'custom',
             }
           : clip.grade;
@@ -1323,21 +1343,31 @@ export default function App() {
       });
 
       const totalLen = Math.max(2, Number(cursor.toFixed(2)));
-      const ctaDur = features.addCtaCard ? Math.min(2.4, totalLen * 0.32) : 0;
+      const ctaDur = features.addCtaCard ? Math.min(2.4, totalLen * 0.25) : 0;
       const captionSpaceEnd = Math.max(1.2, totalLen - (features.addCtaCard ? ctaDur + 0.1 : 0.1));
 
-      // Distribute captions evenly across the ENTIRE montage so none stop early or extend past the video
+      // Use ONLY real transcribed spoken captions — never invent fake editing-feature captions!
       const rawCaptions =
-        features.autoCaptions && Array.isArray(plan.captions)
+        (features.autoCaptions || features.wordByWord) && Array.isArray(plan.captions)
           ? plan.captions.filter((c) => c && typeof c.text === 'string' && c.text.trim())
           : [];
+
+      const scaleFactor =
+        plan.sourceAnalyzedDuration && plan.sourceAnalyzedDuration > 0.5
+          ? captionSpaceEnd / plan.sourceAnalyzedDuration
+          : 1;
 
       const baseCaptions: CaptionItem[] =
         rawCaptions.length > 0
           ? rawCaptions.map((c, i) => {
-              const slotDur = captionSpaceEnd / rawCaptions.length;
-              const start = Number((i * slotDur + 0.08).toFixed(2));
-              const end = Number(Math.max(start + 0.7, Math.min(captionSpaceEnd, (i + 1) * slotDur - 0.06)).toFixed(2));
+              const hasRealTiming =
+                typeof c.start === 'number' && typeof c.end === 'number' && c.end > c.start + 0.1;
+              const start = hasRealTiming
+                ? Number(Math.max(0.04, Math.min(captionSpaceEnd - 0.5, c.start * scaleFactor)).toFixed(2))
+                : Number(((i * captionSpaceEnd) / rawCaptions.length + 0.06).toFixed(2));
+              const end = hasRealTiming
+                ? Number(Math.max(start + 0.45, Math.min(captionSpaceEnd, c.end * scaleFactor)).toFixed(2))
+                : Number(Math.max(start + 0.55, Math.min(captionSpaceEnd, ((i + 1) * captionSpaceEnd) / rawCaptions.length - 0.05)).toFixed(2));
               return {
                 id: `ai-cap-${stamp}-${i}`,
                 text: c.text.trim(),
@@ -1348,19 +1378,12 @@ export default function App() {
                   : c.style && validStyles.includes(c.style)
                     ? c.style
                     : 'cinema',
-                positionY: 84,
+                positionY: 82,
                 fontScale: 1,
                 color: '#FFFFFF',
               };
             })
-          : features.wordByWord
-            ? project.captions.map((c) => ({
-                ...c,
-                start: Math.max(0, Math.min(totalLen - 0.8, c.start)),
-                end: Math.max(0.8, Math.min(totalLen, c.end)),
-                style: 'bold-pop' as CaptionStyleId,
-              }))
-            : project.captions;
+          : [];
 
       const nextCaptions: CaptionItem[] = features.addCtaCard
         ? [
@@ -1399,7 +1422,7 @@ export default function App() {
             : project.markers
         : project.markers;
 
-      // Non-destructive audio handling: clean original sound + real generated music bed + optional AI Voiceover!
+      // Non-destructive audio handling: preserve real speaker audio & ALWAYS attach clean music bed on audio2!
       const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
       let nextAudio: AudioTrackState = project.audio;
       let nextAudio2: AudioTrackState | null = project.audio2 ?? null;
@@ -1411,10 +1434,11 @@ export default function App() {
         nextAudio = {
           ...project.audio,
           duration: Math.min(project.audio.duration || totalLen, totalLen),
+          volume: plan.speechDetected ? 1 : project.audio.volume,
         };
       }
 
-      if (voiceover?.audioBase64) {
+      if (voiceover?.audioBase64 && !plan.speechDetected) {
         try {
           const byteChars = atob(voiceover.audioBase64);
           const byteArr = new Uint8Array(byteChars.length);
@@ -1446,7 +1470,7 @@ export default function App() {
             peaks,
           };
           if (hasExistingRealAudio) {
-            nextAudio = { ...nextAudio, volume: Math.min(nextAudio.volume, 0.38) };
+            nextAudio = { ...nextAudio, volume: Math.min(nextAudio.volume, 0.3) };
             nextAudio2 = voiceTrack;
           } else {
             nextAudio = voiceTrack;
@@ -1480,7 +1504,7 @@ export default function App() {
             isAmbientSynth: false,
             start: 0,
             duration: music.duration,
-            volume: addedVoiceover || hasExistingRealAudio ? 0.28 : 0.72,
+            volume: plan.speechDetected ? 0.18 : addedVoiceover || hasExistingRealAudio ? 0.25 : 0.68,
             fadeIn: 0.3,
             fadeOut: 0.65,
             muted: false,
@@ -1490,7 +1514,7 @@ export default function App() {
             nextAudio = musicTrack;
             nextPrimaryAudioVisible = true;
             addedMusic = true;
-          } else if (!addedVoiceover || !hasExistingRealAudio) {
+          } else if (!(hasExistingRealAudio && addedVoiceover)) {
             nextAudio2 = musicTrack;
             addedMusic = true;
           }
@@ -1515,17 +1539,29 @@ export default function App() {
       setSelectedClipId(updatedTrack1[0]?.id ?? null);
       setCurrentTime(0);
       timeRef.current = 0;
+      pendingSeekRef.current = true;
       setActiveTab('editor');
-      // Immediately play the finished montage so the user sees & hears all edits live
       setIsPlaying(true);
+
+      const captionMsg =
+        baseCaptions.length > 0
+          ? locale === 'ar'
+            ? ` + تفريغ ${baseCaptions.length} جملة منطوقة`
+            : ` + ${baseCaptions.length} real captions`
+          : features.autoCaptions || features.wordByWord
+            ? locale === 'ar'
+              ? ' (لم يُرصد كلام واضح للتفريغ)'
+              : ' (no clear speech detected)'
+            : '';
+
       showToast(
         locale === 'ar'
-          ? `جاهز! ${updatedTrack1.length} مشاهد${features.autoCaptions ? ' + كابشن ريلز' : ''}${
-              features.autoMotion ? ' + زووم ومؤثرات' : ''
-            }${addedMusic ? ' + مزيكا' : ''}${addedVoiceover ? ' + تعليق صوتي' : ''}`
-          : `Ready! ${updatedTrack1.length} scenes${addedMusic ? ' + music' : ''}${
+          ? `جاهز! ${updatedTrack1.length} مشاهد ديناميكية${features.autoMotion ? ' + زووم وانتقالات' : ''}${
+              addedMusic ? ' + مزيكا' : ''
+            }${addedVoiceover ? ' + تعليق صوتي' : ''}${captionMsg}`
+          : `Ready! ${updatedTrack1.length} dynamic scenes${addedMusic ? ' + music' : ''}${
               addedVoiceover ? ' + voiceover' : ''
-            }`
+            }${captionMsg}`
       );
     },
     [project, commitProject, locale, showToast]
