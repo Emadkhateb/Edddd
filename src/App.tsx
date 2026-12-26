@@ -170,7 +170,8 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+    const delay = msg.length > 50 ? 7000 : 3500;
+    toastTimerRef.current = window.setTimeout(() => setToast(null), delay);
   }, []);
 
   // Track portrait mobile state & attempt automatic landscape orientation lock
@@ -2587,65 +2588,80 @@ export default function App() {
             showToast(copy.downloadReady);
           }}
           onAutoTranscribeVideo={async (onStatus) => {
-            const firstVideo = project.clips.find((c) => (c.track ?? 1) === 1 && c.kind === 'video');
-            const src =
-              firstVideo?.src ||
-              (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null);
-            if (!src) {
+            try {
+              const targetVideo =
+                project.clips.find((c) => (c.track ?? 1) === 1 && c.kind === 'video') ||
+                project.clips.find((c) => c.kind === 'video');
+              const src =
+                targetVideo?.src ||
+                (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null) ||
+                (project.audio2?.src && !project.audio2.isAmbientSynth ? project.audio2.src : null);
+              if (!src) {
+                return {
+                  count: 0,
+                  error:
+                    locale === 'ar'
+                      ? 'أضف فيديو أو ملف صوت إلى المخطط الزمني أولاً.'
+                      : 'Add a video or audio clip to the timeline first.',
+                };
+              }
+              const res = await transcribeMediaUrl(src, locale, onStatus);
+              if (!res.text) {
+                return {
+                  count: 0,
+                  error:
+                    res.error ||
+                    (locale === 'ar'
+                      ? 'لم يتم رصد كلام واضح في الفيديو.'
+                      : 'No clear speech detected.'),
+                };
+              }
+              const trackForDur = targetVideo ? (targetVideo.track ?? 1) : 1;
+              const totalVideoDur = Math.max(
+                1,
+                project.clips
+                  .filter((c) => (c.track ?? 1) === trackForDur)
+                  .reduce((m, c) => Math.max(m, c.start + c.duration), 0) || res.duration
+              );
+              const segs = buildCaptionSegmentsFromTranscript(
+                res.text,
+                res.duration > 0.3 ? res.duration : totalVideoDur,
+                res.speechRanges,
+                4
+              );
+              const scale = res.duration > 0.5 ? totalVideoDur / res.duration : 1;
+              const stamp = Date.now();
+              const items: CaptionItem[] = segs.map((seg, i) => {
+                const start = Number(Math.max(0.04, Math.min(totalVideoDur - 0.5, seg.start * scale)).toFixed(2));
+                const end = Number(Math.max(start + 0.45, Math.min(totalVideoDur, seg.end * scale)).toFixed(2));
+                return {
+                  id: `auto-cap-${stamp}-${i}`,
+                  text: seg.text,
+                  start,
+                  end,
+                  style: 'bold-pop',
+                  positionY: 82,
+                  fontScale: 1,
+                  color: '#FFFFFF',
+                };
+              });
+              commitProject((prev) => ({ ...prev, captions: items }));
+              showToast(
+                locale === 'ar'
+                  ? `تم تفريغ ${items.length} جملة منطوقة فوق الفيديو!`
+                  : `Transcribed ${items.length} captions onto the video!`
+              );
+              return { count: items.length, error: null };
+            } catch (err) {
               return {
                 count: 0,
                 error:
-                  locale === 'ar'
-                    ? 'أضف فيديو أو ملف صوت إلى المخطط الزمني أولاً.'
-                    : 'Add a video or audio clip to the timeline first.',
-              };
-            }
-            const res = await transcribeMediaUrl(src, locale, onStatus);
-            if (!res.text) {
-              return {
-                count: 0,
-                error:
-                  res.error ||
+                  (err as Error)?.message ||
                   (locale === 'ar'
-                    ? 'لم يتم رصد كلام واضح في الفيديو.'
-                    : 'No clear speech detected.'),
+                    ? 'حدث خطأ أثناء تفريغ كلام الفيديو.'
+                    : 'Unexpected error while transcribing video.'),
               };
             }
-            const totalVideoDur = Math.max(
-              1,
-              project.clips
-                .filter((c) => (c.track ?? 1) === 1)
-                .reduce((m, c) => Math.max(m, c.start + c.duration), 0) || res.duration
-            );
-            const segs = buildCaptionSegmentsFromTranscript(
-              res.text,
-              res.duration > 0.3 ? res.duration : totalVideoDur,
-              res.speechRanges,
-              4
-            );
-            const scale = res.duration > 0.5 ? totalVideoDur / res.duration : 1;
-            const stamp = Date.now();
-            const items: CaptionItem[] = segs.map((seg, i) => {
-              const start = Number(Math.max(0.04, Math.min(totalVideoDur - 0.5, seg.start * scale)).toFixed(2));
-              const end = Number(Math.max(start + 0.45, Math.min(totalVideoDur, seg.end * scale)).toFixed(2));
-              return {
-                id: `auto-cap-${stamp}-${i}`,
-                text: seg.text,
-                start,
-                end,
-                style: 'bold-pop',
-                positionY: 82,
-                fontScale: 1,
-                color: '#FFFFFF',
-              };
-            });
-            commitProject((prev) => ({ ...prev, captions: items }));
-            showToast(
-              locale === 'ar'
-                ? `تم تفريغ ${items.length} جملة منطوقة فوق الفيديو!`
-                : `Transcribed ${items.length} captions onto the video!`
-            );
-            return { count: items.length, error: null };
           }}
         />
       )}

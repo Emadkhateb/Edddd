@@ -770,6 +770,24 @@ ${transcriptInstruction}
   }
 });
 
+// Always return JSON (never HTML) for unknown /api/* routes or body-parser errors
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found' });
+});
+
+app.use((err: { status?: number; type?: string; message?: string }, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (req.path.startsWith('/api/')) {
+    const status = err?.type === 'entity.too.large' ? 413 : err?.status && err.status >= 400 ? err.status : 500;
+    const message =
+      err?.type === 'entity.too.large'
+        ? 'حجم الملف المرسل أكبر من الحد المسموح. جرّب مقطعاً أصغر.'
+        : err?.message || 'حدث خطأ في الخادم.';
+    res.status(status).json({ error: message });
+    return;
+  }
+  next(err);
+});
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {

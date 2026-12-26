@@ -342,10 +342,13 @@ export function AiAutoEditModal({
       let analyzedDuration = track1Clips.reduce((s, c) => s + c.duration, 0);
       let realTranscript = '';
 
-      const firstVideo = track1Clips.find((c) => c.kind === 'video');
+      const firstVideo =
+        track1Clips.find((c) => c.kind === 'video') ||
+        project.clips.find((c) => c.kind === 'video');
       const analyzeSrc =
         firstVideo?.src ||
-        (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null);
+        (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null) ||
+        (project.audio2?.src && !project.audio2.isAmbientSynth ? project.audio2.src : null);
 
       let transcribeWarning: string | null = null;
 
