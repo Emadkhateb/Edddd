@@ -146,6 +146,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const lastActiveClipIdBySrcRef = useRef<Map<string, string>>(new Map());
+  const pendingSeekRef = useRef<boolean>(false);
   const audioElRef = useRef<HTMLMediaElement | null>(null);
   const audio2ElRef = useRef<HTMLMediaElement | null>(null);
   const synthRef = useRef<AmbientSynthEngine>(new AmbientSynthEngine());
@@ -359,6 +360,10 @@ export default function App() {
             (project.secondaryVideoEnabled !== false && project.secondaryVideoVisible !== false))
       );
 
+      const audio1AllowedNow = soloAudioSlot === null || soloAudioSlot === 1;
+      const audio1ActiveNow =
+        audio1AllowedNow && project.primaryAudioVisible !== false && !project.audio.muted;
+
       activeClips.forEach((activeClip) => {
         activeVideoSrcs.add(activeClip.src);
         const vid = mediaMapRef.current.get(activeClip.src);
@@ -374,28 +379,42 @@ export default function App() {
           const clipSwitched = prevClipId !== activeClip.id;
           lastActiveClipIdBySrcRef.current.set(activeClip.src, activeClip.id);
 
+          // Single hardware decoder: when Track 1 video IS Track 1 audio, play sound directly from vid!
+          const usesNativeVideoAudio =
+            playingNow &&
+            (activeClip.track ?? 1) === 1 &&
+            audio1ActiveNow &&
+            Boolean(project.audio.src && project.audio.src === activeClip.src);
+
           if (playingNow) {
+            if (usesNativeVideoAudio) {
+              vid.muted = false;
+              vid.volume = Math.max(0, Math.min(1, project.audio.volume));
+            } else {
+              vid.muted = true;
+            }
             if (Math.abs(vid.playbackRate - clipRate) > 0.02) {
               vid.playbackRate = clipRate;
             }
+            const explicitSeek = pendingSeekRef.current;
             if (vid.paused) {
               try {
-                if (Math.abs(vid.currentTime - safeTarget) > 0.18) {
+                if (explicitSeek || clipSwitched || Math.abs(vid.currentTime - safeTarget) > 0.35) {
                   vid.currentTime = safeTarget;
                 }
               } catch {
                 // ignore seek before metadata
               }
               vid.play().catch(() => undefined);
-            } else if (clipSwitched && Math.abs(vid.currentTime - safeTarget) > 0.15) {
-              // Instant frame-accurate jump cut when crossing into a new split segment
+            } else if (explicitSeek || (clipSwitched && Math.abs(vid.currentTime - safeTarget) > 0.35)) {
+              // Seek only on explicit scrub or actual clip cut transition (never mid-clip!)
               try {
                 vid.currentTime = safeTarget;
               } catch {
                 // ignore
               }
-            } else if (Math.abs(vid.currentTime - safeTarget) > 0.65) {
-              // Only re-sync on large drift so hardware decoding stays silky smooth
+            } else if (Math.abs(vid.currentTime - safeTarget) > 3.0) {
+              // Extreme desync recovery only (prevents 3-second MP4 keyframe snap-back!)
               try {
                 vid.currentTime = safeTarget;
               } catch {
@@ -404,7 +423,8 @@ export default function App() {
             }
           } else {
             if (!vid.paused) vid.pause();
-            if (Math.abs(vid.currentTime - safeTarget) > 0.06) {
+            vid.muted = true;
+            if (Math.abs(vid.currentTime - safeTarget) > 0.08) {
               try {
                 vid.currentTime = safeTarget;
               } catch {
@@ -415,10 +435,15 @@ export default function App() {
         }
       });
 
-      // Pause any inactive video elements so decoders stay free
+      if (pendingSeekRef.current) {
+        pendingSeekRef.current = false;
+      }
+
+      // Pause & mute any inactive video elements so decoders stay free
       mediaMapRef.current.forEach((media, key) => {
-        if (media instanceof HTMLVideoElement && !activeVideoSrcs.has(key) && !media.paused) {
-          media.pause();
+        if (media instanceof HTMLVideoElement && !activeVideoSrcs.has(key)) {
+          if (!media.paused) media.pause();
+          media.muted = true;
         }
       });
 
@@ -438,7 +463,7 @@ export default function App() {
             : 'Empty project — import video or images to begin',
       });
     },
-    [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel, locale]
+    [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel, locale, soloAudioSlot]
   );
 
   // Draw immediately on scrub/edit; avoid triggering expensive React Scope re-renders on every playback frame
@@ -485,8 +510,21 @@ export default function App() {
       audio2ElRef.current?.pause();
     }
 
+    const initialTrack1Clip = project.clips.find(
+      (c) =>
+        (c.track ?? 1) === 1 &&
+        c.kind === 'video' &&
+        timeRef.current >= c.start &&
+        timeRef.current < c.start + c.duration
+    );
+    const startsWithSharedVideoAudio = Boolean(
+      initialTrack1Clip && project.audio.src && project.audio.src === initialTrack1Clip.src
+    );
+
     if (audio1Active) {
-      if (project.audio.src && audioElRef.current) {
+      if (startsWithSharedVideoAudio) {
+        audioElRef.current?.pause();
+      } else if (project.audio.src && audioElRef.current) {
         const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
         audioElRef.current.playbackRate = playbackSpeed;
         if (timeRef.current >= project.audio.start && timeRef.current < audioEnd) {
@@ -513,13 +551,41 @@ export default function App() {
     let lastTs = performance.now();
 
     const loop = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000) * playbackSpeedRef.current;
+      const dt = Math.min(0.08, (now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
       let next = timeRef.current + dt;
+
+      // Use active playing Track 1 <video> element as master clock so playhead never fights MP4 keyframes
+      const activeTrack1Clip = project.clips.find(
+        (c) =>
+          (c.track ?? 1) === 1 &&
+          c.kind === 'video' &&
+          timeRef.current >= c.start &&
+          timeRef.current < c.start + c.duration
+      );
+      const activeVid = activeTrack1Clip ? mediaMapRef.current.get(activeTrack1Clip.src) : null;
+      const vidSharesAudio1 = Boolean(
+        activeTrack1Clip && project.audio.src && project.audio.src === activeTrack1Clip.src
+      );
+
+      if (
+        activeTrack1Clip &&
+        activeVid instanceof HTMLVideoElement &&
+        !activeVid.paused &&
+        !activeVid.seeking &&
+        activeVid.readyState >= 2
+      ) {
+        const clipSpeed = Math.max(0.25, activeTrack1Clip.motion.speed || 1);
+        const derived = activeTrack1Clip.start + (activeVid.currentTime - (activeTrack1Clip.sourceIn || 0)) / clipSpeed;
+        if (derived >= activeTrack1Clip.start && derived <= activeTrack1Clip.start + activeTrack1Clip.duration + 0.15) {
+          next = Math.max(timeRef.current, derived);
+        }
+      }
 
       if (next >= rangeEnd) {
         if (isLooping) {
           next = rangeStart;
+          pendingSeekRef.current = true;
           if (audioElRef.current) {
             audioElRef.current.pause();
             audioElRef.current.currentTime = Math.max(0, rangeStart - project.audio.start);
@@ -539,7 +605,12 @@ export default function App() {
         const fadeOutFactor =
           project.audio.fadeOut > 0 ? Math.min(1, (duration - next) / project.audio.fadeOut) : 1;
         const envVol = project.audio.volume * Math.max(0, Math.min(fadeInFactor, fadeOutFactor));
-        if (audioElRef.current && project.audio.src) {
+        if (vidSharesAudio1) {
+          // Single-decoder mode: native video element plays its own audio, keep duplicate audioEl paused
+          if (audioElRef.current && !audioElRef.current.paused) {
+            audioElRef.current.pause();
+          }
+        } else if (audioElRef.current && project.audio.src) {
           const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
           if (Math.abs(audioElRef.current.playbackRate - playbackSpeedRef.current) > 0.02) {
             audioElRef.current.playbackRate = playbackSpeedRef.current;
@@ -593,6 +664,7 @@ export default function App() {
     isPlaying,
     duration,
     isLooping,
+    project.clips,
     project.primaryAudioVisible,
     project.audio.muted,
     project.audio.src,
@@ -2349,10 +2421,14 @@ export default function App() {
               isEmpty={project.clips.length === 0}
               locale={locale}
               onTogglePlay={() => setIsPlaying((p) => !p)}
-              onSeek={(t) => setCurrentTime(Math.max(0, Math.min(duration, t)))}
-              onStepFrame={(delta) =>
-                setCurrentTime((t) => Math.max(0, Math.min(duration, Number((t + delta / project.fps).toFixed(3)))))
-              }
+              onSeek={(t) => {
+                pendingSeekRef.current = true;
+                setCurrentTime(Math.max(0, Math.min(duration, t)));
+              }}
+              onStepFrame={(delta) => {
+                pendingSeekRef.current = true;
+                setCurrentTime((t) => Math.max(0, Math.min(duration, Number((t + delta / project.fps).toFixed(3)))));
+              }}
               onToggleLoop={() => setIsLooping((l) => !l)}
               onToggleMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
               onPlaybackSpeedChange={setPlaybackSpeed}
@@ -2389,7 +2465,10 @@ export default function App() {
             snapEnabled={snapEnabled}
             zoom={zoom}
             locale={locale}
-            onSeek={(t) => setCurrentTime(Math.max(0, Math.min(duration, t)))}
+            onSeek={(t) => {
+              pendingSeekRef.current = true;
+              setCurrentTime(Math.max(0, Math.min(duration, t)));
+            }}
             onSelectClip={(id) => {
               setSelectedClipId(id);
               setSelectedCaptionId(null);

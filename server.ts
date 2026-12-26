@@ -49,6 +49,16 @@ function formatApiError(err: unknown): { status: number; message: string } {
   return { status: e?.status && e.status >= 400 ? e.status : 500, message: msg };
 }
 
+function parseJsonClean(raw: string | undefined): Record<string, unknown> {
+  const cleaned = (raw || '{}')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  return JSON.parse(cleaned || '{}') as Record<string, unknown>;
+}
+
 // 1. AI Script & Scene Planner
 app.post('/api/ai/script', async (req, res) => {
   if (!ensureApiKey(res)) return;
@@ -63,7 +73,7 @@ app.post('/api/ai/script', async (req, res) => {
 
   try {
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       system_instruction: `You are a senior video director and scriptwriter. Write engaging, tight, ready-to-record video scripts in ${langLabel}. Keep narration punchy and fit cleanly within ${targetDur} seconds. Output strictly valid JSON matching the schema.`,
       input: `Topic: ${topic.trim()}\nTone: ${String(tone || 'سينمائي')}\nPlatform: ${String(platform || 'ريلز / تيك توك')}\nTarget Duration: ${targetDur} seconds`,
       response_format: {
@@ -98,8 +108,7 @@ app.post('/api/ai/script', async (req, res) => {
       store: false,
     });
 
-    const raw = interaction.output_text?.trim() || '{}';
-    res.json(JSON.parse(raw));
+    res.json(parseJsonClean(interaction.output_text));
   } catch (err) {
     const info = formatApiError(err);
     res.status(info.status).json({ error: info.message });
@@ -179,7 +188,7 @@ app.post('/api/ai/auto-color', async (req, res) => {
 
   try {
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       system_instruction: `You are a professional DaVinci Resolve colorist. Analyze the video frame and return refined, cinematic color-grading adjustments matching the requested mood. Keep values subtle and tasteful. Write "note" in ${langLabel}.`,
       input: [
         {
@@ -228,7 +237,7 @@ app.post('/api/ai/auto-color', async (req, res) => {
       store: false,
     });
 
-    const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+    const parsed = parseJsonClean(interaction.output_text);
     const clamp = (n: unknown, min: number, max: number) =>
       Math.max(min, Math.min(max, Math.round(Number(n) || 0)));
 
@@ -260,7 +269,7 @@ app.post('/api/ai/viral-pack', async (req, res) => {
 
   try {
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       system_instruction: `You are a social video packaging specialist. Create high-retention titles, description, hashtags, and practical editing tips in ${langLabel}. Output strictly valid JSON.`,
       input: `Project Title: ${String(projectTitle || '')}\nPlatform: ${String(platform || 'ريلز / يوتيوب')}\nTimeline Captions: ${captionText}`,
       response_format: {
@@ -281,7 +290,7 @@ app.post('/api/ai/viral-pack', async (req, res) => {
       store: false,
     });
 
-    res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+    res.json(parseJsonClean(interaction.output_text));
   } catch (err) {
     const info = formatApiError(err);
     res.status(info.status).json({ error: info.message });

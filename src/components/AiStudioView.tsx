@@ -92,23 +92,51 @@ export function AiStudioView({
     { id: 'publish', label: isAr ? 'حزمة النشر' : 'Publishing Pack', icon: <Share2 className="w-4 h-4" /> },
   ];
 
+  const readJsonWithTimeout = async (url: string, body: Record<string, unknown>, timeoutMs = 28000) => {
+    const controller = new AbortController();
+    const tid = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      const ct = resp.headers.get('content-type') || '';
+      const raw = await resp.text();
+      if (!ct.includes('application/json') || raw.trimStart().startsWith('<')) {
+        throw new Error(
+          isAr ? 'انتهت مهلة الاتصال بخدمة الذكاء الاصطناعي — حاول مرة أخرى.' : 'AI request timed out — please retry.'
+        );
+      }
+      const data = JSON.parse(raw);
+      if (!resp.ok) {
+        throw new Error(data.error || (isAr ? 'فشل الطلب، حاول مرة أخرى.' : 'AI request failed.'));
+      }
+      return data;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        throw new Error(
+          isAr ? 'استغرق الطلب وقتاً طويلاً — جرّب مرة أخرى.' : 'Request took too long — please try again.'
+        );
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(tid);
+    }
+  };
+
   const handleGenerateScript = async () => {
     setBusy(true);
     setError(null);
     try {
-      const resp = await fetch('/api/ai/script', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic,
-          tone,
-          platform,
-          durationSec: targetSec,
-          locale,
-        }),
+      const data = await readJsonWithTimeout('/api/ai/script', {
+        topic,
+        tone,
+        platform,
+        durationSec: targetSec,
+        locale,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || (isAr ? 'فشل توليد السيناريو' : 'Script generation failed'));
       setScriptResult(data);
       if (data.voiceoverText) setVoText(data.voiceoverText);
     } catch (e) {
@@ -138,18 +166,17 @@ export function AiStudioView({
     setBusy(true);
     setError(null);
     try {
-      const resp = await fetch('/api/ai/voiceover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await readJsonWithTimeout(
+        '/api/ai/voiceover',
+        {
           text: voText,
           voice: voiceId,
           style: voiceStyle,
           locale,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || (isAr ? 'فشل إنشاء التعليق الصوتي' : 'Voiceover failed'));
+        },
+        32000
+      );
+      if (!data.audioBase64) throw new Error(isAr ? 'لم يتم إرجاع ملف صوتي.' : 'No audio returned.');
       const byteStr = atob(data.audioBase64);
       const bytes = new Uint8Array(byteStr.length);
       for (let i = 0; i < byteStr.length; i++) bytes[i] = byteStr.charCodeAt(i);
@@ -182,13 +209,11 @@ export function AiStudioView({
     setError(null);
     setColorNote(null);
     try {
-      const resp = await fetch('/api/ai/auto-color', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: img, mood: colorMood, locale }),
+      const data = await readJsonWithTimeout('/api/ai/auto-color', {
+        imageBase64: img,
+        mood: colorMood,
+        locale,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || (isAr ? 'فشل تحليل الألوان' : 'Color analysis failed'));
       const { note, ...gradePatch } = data;
       onApplyAiGrade(gradePatch, note || '');
       setColorNote(note || (isAr ? 'تم تطبيق التدرّج المقترح على اللقطة المختارة.' : 'Applied AI grade.'));
@@ -215,13 +240,11 @@ export function AiStudioView({
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      const resp = await fetch('/api/ai/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioBase64: base64, mimeType: file.type || 'audio/wav', locale }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || (isAr ? 'فشل تفريغ الصوت' : 'Transcription failed'));
+      const data = await readJsonWithTimeout(
+        '/api/ai/transcribe',
+        { audioBase64: base64, mimeType: file.type || 'audio/wav', locale },
+        35000
+      );
       setTranscriptText(data.text || '');
     } catch (err) {
       setError((err as Error).message);
@@ -256,18 +279,12 @@ export function AiStudioView({
     setBusy(true);
     setError(null);
     try {
-      const resp = await fetch('/api/ai/viral-pack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectTitle: project.title,
-          captions: project.captions.map((c) => c.text),
-          platform,
-          locale,
-        }),
+      const data = await readJsonWithTimeout('/api/ai/viral-pack', {
+        projectTitle: project.title,
+        captions: project.captions.map((c) => c.text),
+        platform,
+        locale,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || (isAr ? 'فشل إنشاء حزمة النشر' : 'Publishing pack failed'));
       setViralResult(data);
     } catch (e) {
       setError((e as Error).message);
