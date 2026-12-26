@@ -134,12 +134,24 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [autoEditOpen, setAutoEditOpen] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [inPoint, setInPoint] = useState<number | null>(null);
+  const [outPoint, setOutPoint] = useState<number | null>(null);
+  const [soloAudioSlot, setSoloAudioSlot] = useState<1 | 2 | null>(null);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const audioElRef = useRef<HTMLMediaElement | null>(null);
+  const audio2ElRef = useRef<HTMLMediaElement | null>(null);
   const synthRef = useRef<AmbientSynthEngine>(new AmbientSynthEngine());
   const timeRef = useRef(0);
+  const isPlayingRef = useRef(false);
+  const playbackSpeedRef = useRef(1);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const copy = UI_COPY[locale];
@@ -221,6 +233,9 @@ export default function App() {
         audio: project.audio.src?.startsWith('blob:')
           ? { ...project.audio, src: null, isAmbientSynth: true }
           : project.audio,
+        audio2: project.audio2?.src?.startsWith('blob:')
+          ? { ...project.audio2, src: null, isAmbientSynth: false, muted: true }
+          : project.audio2 ?? null,
       };
       localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(serializable));
     } catch {
@@ -269,9 +284,9 @@ export default function App() {
     };
   }, [project.clips]);
 
-  // Sync HTMLMediaElement for audio tracks (supports both audio files AND audio inside video files)
+  // Sync HTMLMediaElement for audio track 1 (supports both audio files AND audio inside video files)
   useEffect(() => {
-    if (project.audio.src) {
+    if (project.audio.src && project.primaryAudioVisible !== false) {
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
         audioElRef.current?.pause();
         const mediaEl = document.createElement('video');
@@ -284,9 +299,28 @@ export default function App() {
       audioElRef.current.volume = project.audio.muted ? 0 : project.audio.volume;
     } else {
       audioElRef.current?.pause();
-      audioElRef.current = null;
+      if (!project.audio.src) audioElRef.current = null;
     }
-  }, [project.audio.src, project.audio.volume, project.audio.muted]);
+  }, [project.audio.src, project.audio.volume, project.audio.muted, project.primaryAudioVisible]);
+
+  // Sync HTMLMediaElement for audio track 2 (simultaneous secondary track)
+  useEffect(() => {
+    if (project.audio2?.src) {
+      if (!audio2ElRef.current || audio2ElRef.current.src !== project.audio2.src) {
+        audio2ElRef.current?.pause();
+        const mediaEl = document.createElement('video');
+        mediaEl.src = project.audio2.src;
+        mediaEl.playsInline = true;
+        mediaEl.preload = 'auto';
+        audio2ElRef.current = mediaEl;
+      }
+      audio2ElRef.current.muted = project.audio2.muted;
+      audio2ElRef.current.volume = project.audio2.muted ? 0 : project.audio2.volume;
+    } else {
+      audio2ElRef.current?.pause();
+      audio2ElRef.current = null;
+    }
+  }, [project.audio2?.src, project.audio2?.volume, project.audio2?.muted]);
 
   // Safe zone localized label
   const safeZoneLabel = useMemo(() => {
@@ -295,32 +329,89 @@ export default function App() {
     return locale === 'ar' ? found.labelAr : found.labelEn;
   }, [project.safeZone, locale]);
 
-  // Render helper
+  // Keep refs in sync for zero-overhead RAF playback
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    playbackSpeedRef.current = playbackSpeed;
+  }, [isPlaying, playbackSpeed]);
+
+  // Render helper — uses native vid.play() during playback so video never stutters or plays in slow motion
   const drawFrame = useCallback(
-    (time: number) => {
+    (time: number, playingOverride?: boolean) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const activeClip = project.clips.find((c) => time >= c.start && time < c.start + c.duration);
-      if (activeClip && activeClip.kind === 'video') {
+      const playingNow = playingOverride ?? isPlayingRef.current;
+      const speedNow = playbackSpeedRef.current;
+
+      const activeVideoSrcs = new Set<string>();
+      const activeClips = project.clips.filter(
+        (c) =>
+          c.kind === 'video' &&
+          time >= c.start &&
+          time < c.start + c.duration &&
+          ((c.track ?? 1) === 1 ||
+            (project.secondaryVideoEnabled !== false && project.secondaryVideoVisible !== false))
+      );
+
+      activeClips.forEach((activeClip) => {
+        activeVideoSrcs.add(activeClip.src);
         const vid = mediaMapRef.current.get(activeClip.src);
         if (vid instanceof HTMLVideoElement) {
-          const target = Math.max(0, activeClip.sourceIn + (time - activeClip.start) * activeClip.motion.speed);
-          if (Math.abs(vid.currentTime - target) > 0.14) {
-            try {
-              vid.currentTime = Math.min(vid.duration || target, target);
-            } catch {
-              // ignore seek errors before metadata loads
+          const clipRate = Math.max(0.25, Math.min(4, speedNow * (activeClip.motion.speed || 1)));
+          const target = Math.max(
+            0,
+            activeClip.sourceIn + (time - activeClip.start) * (activeClip.motion.speed || 1)
+          );
+          const safeTarget = vid.duration ? Math.min(vid.duration - 0.02, target) : target;
+
+          if (playingNow) {
+            if (Math.abs(vid.playbackRate - clipRate) > 0.02) {
+              vid.playbackRate = clipRate;
+            }
+            if (vid.paused) {
+              try {
+                if (Math.abs(vid.currentTime - safeTarget) > 0.25) {
+                  vid.currentTime = safeTarget;
+                }
+              } catch {
+                // ignore seek before metadata
+              }
+              vid.play().catch(() => undefined);
+            } else if (Math.abs(vid.currentTime - safeTarget) > 0.65) {
+              // Only re-sync on large drift so hardware decoding stays silky smooth
+              try {
+                vid.currentTime = safeTarget;
+              } catch {
+                // ignore
+              }
+            }
+          } else {
+            if (!vid.paused) vid.pause();
+            if (Math.abs(vid.currentTime - safeTarget) > 0.06) {
+              try {
+                vid.currentTime = safeTarget;
+              } catch {
+                // ignore seek errors before metadata loads
+              }
             }
           }
         }
-      }
+      });
+
+      // Pause any inactive video elements so decoders stay free
+      mediaMapRef.current.forEach((media, key) => {
+        if (media instanceof HTMLVideoElement && !activeVideoSrcs.has(key) && !media.paused) {
+          media.pause();
+        }
+      });
 
       renderProjectFrame(ctx, project, time, {
         mediaMap: mediaMapRef.current,
         showSafeZone: true,
+        isPlaying: playingNow,
         compareSplit,
         compareLabels: {
           original: copy.compareOriginal,
@@ -336,23 +427,54 @@ export default function App() {
     [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel, locale]
   );
 
+  // Draw immediately on scrub/edit; avoid triggering expensive React Scope re-renders on every playback frame
   useEffect(() => {
     timeRef.current = currentTime;
-    drawFrame(currentTime);
-    setRenderTick((t) => t + 1);
-  }, [currentTime, project, compareSplit, activeTab, drawFrame]);
+    drawFrame(currentTime, isPlaying);
+    if (!isPlaying) {
+      setRenderTick((t) => t + 1);
+    }
+  }, [currentTime, isPlaying, project, compareSplit, activeTab, drawFrame]);
 
-  // Playback Loop
+  // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
     if (!isPlaying) {
       synthRef.current.stop();
       audioElRef.current?.pause();
+      audio2ElRef.current?.pause();
+      mediaMapRef.current.forEach((m) => {
+        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
+      });
       return;
     }
 
-    if (!project.audio.muted) {
+    const audio1Allowed = soloAudioSlot === null || soloAudioSlot === 1;
+    const audio2Allowed = soloAudioSlot === null || soloAudioSlot === 2;
+    const audio1Active = audio1Allowed && project.primaryAudioVisible !== false && !project.audio.muted;
+    const audio2 = project.audio2 ?? null;
+    const audio2Active = audio2Allowed && Boolean(audio2 && !audio2.muted && audio2.src);
+
+    const rangeStart = inPoint !== null && outPoint !== null && outPoint > inPoint ? inPoint : 0;
+    const rangeEnd = inPoint !== null && outPoint !== null && outPoint > inPoint ? outPoint : duration;
+
+    if (timeRef.current < rangeStart || timeRef.current >= rangeEnd) {
+      timeRef.current = rangeStart;
+      setCurrentTime(rangeStart);
+    }
+
+    // Mute inactive audio elements immediately
+    if (!audio1Active) {
+      audioElRef.current?.pause();
+      synthRef.current.stop();
+    }
+    if (!audio2Active) {
+      audio2ElRef.current?.pause();
+    }
+
+    if (audio1Active) {
       if (project.audio.src && audioElRef.current) {
         const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
+        audioElRef.current.playbackRate = playbackSpeed;
         if (timeRef.current >= project.audio.start && timeRef.current < audioEnd) {
           audioElRef.current.currentTime = Math.max(0, timeRef.current - project.audio.start);
           audioElRef.current.volume = project.audio.volume;
@@ -363,34 +485,51 @@ export default function App() {
       }
     }
 
+    if (audio2Active && audio2 && audio2ElRef.current) {
+      const audio2End = audio2.start + Math.max(0.5, audio2.duration || duration);
+      audio2ElRef.current.playbackRate = playbackSpeed;
+      if (timeRef.current >= audio2.start && timeRef.current < audio2End) {
+        audio2ElRef.current.currentTime = Math.max(0, timeRef.current - audio2.start);
+        audio2ElRef.current.volume = audio2.volume;
+        audio2ElRef.current.play().catch(() => undefined);
+      }
+    }
+
     let rafId = 0;
     let lastTs = performance.now();
 
     const loop = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      const dt = Math.min(0.1, (now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
       let next = timeRef.current + dt;
 
-      if (next >= duration) {
+      if (next >= rangeEnd) {
         if (isLooping) {
-          next = 0;
+          next = rangeStart;
           if (audioElRef.current) {
             audioElRef.current.pause();
-            audioElRef.current.currentTime = 0;
+            audioElRef.current.currentTime = Math.max(0, rangeStart - project.audio.start);
+          }
+          if (audio2ElRef.current && audio2) {
+            audio2ElRef.current.pause();
+            audio2ElRef.current.currentTime = Math.max(0, rangeStart - audio2.start);
           }
         } else {
-          next = duration;
+          next = rangeEnd;
           setIsPlaying(false);
         }
       }
 
-      if (!project.audio.muted) {
+      if (audio1Active) {
         const fadeInFactor = project.audio.fadeIn > 0 ? Math.min(1, next / project.audio.fadeIn) : 1;
         const fadeOutFactor =
           project.audio.fadeOut > 0 ? Math.min(1, (duration - next) / project.audio.fadeOut) : 1;
         const envVol = project.audio.volume * Math.max(0, Math.min(fadeInFactor, fadeOutFactor));
         if (audioElRef.current && project.audio.src) {
           const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
+          if (Math.abs(audioElRef.current.playbackRate - playbackSpeedRef.current) > 0.02) {
+            audioElRef.current.playbackRate = playbackSpeedRef.current;
+          }
           if (next >= project.audio.start && next < audioEnd) {
             audioElRef.current.volume = envVol;
             if (audioElRef.current.paused) {
@@ -400,8 +539,27 @@ export default function App() {
           } else if (!audioElRef.current.paused) {
             audioElRef.current.pause();
           }
-        } else {
+        } else if (project.audio.isAmbientSynth) {
           synthRef.current.setVolume(envVol);
+        }
+      }
+
+      if (audio2Active && audio2 && audio2ElRef.current) {
+        const fadeIn2 = audio2.fadeIn > 0 ? Math.min(1, next / audio2.fadeIn) : 1;
+        const fadeOut2 = audio2.fadeOut > 0 ? Math.min(1, (duration - next) / audio2.fadeOut) : 1;
+        const envVol2 = audio2.volume * Math.max(0, Math.min(fadeIn2, fadeOut2));
+        const audio2End = audio2.start + Math.max(0.5, audio2.duration || duration);
+        if (Math.abs(audio2ElRef.current.playbackRate - playbackSpeedRef.current) > 0.02) {
+          audio2ElRef.current.playbackRate = playbackSpeedRef.current;
+        }
+        if (next >= audio2.start && next < audio2End) {
+          audio2ElRef.current.volume = envVol2;
+          if (audio2ElRef.current.paused) {
+            audio2ElRef.current.currentTime = Math.max(0, next - audio2.start);
+            audio2ElRef.current.play().catch(() => undefined);
+          }
+        } else if (!audio2ElRef.current.paused) {
+          audio2ElRef.current.pause();
         }
       }
 
@@ -415,8 +573,27 @@ export default function App() {
       cancelAnimationFrame(rafId);
       synthRef.current.stop();
       audioElRef.current?.pause();
+      audio2ElRef.current?.pause();
     };
-  }, [isPlaying, duration, isLooping, project.audio.muted, project.audio.src, project.audio.isAmbientSynth, project.audio.volume, project.audio.fadeIn, project.audio.fadeOut, project.audio.start]);
+  }, [
+    isPlaying,
+    duration,
+    isLooping,
+    project.primaryAudioVisible,
+    project.audio.muted,
+    project.audio.src,
+    project.audio.isAmbientSynth,
+    project.audio.volume,
+    project.audio.fadeIn,
+    project.audio.fadeOut,
+    project.audio.start,
+    project.audio.duration,
+    project.audio2,
+    soloAudioSlot,
+    playbackSpeed,
+    inPoint,
+    outPoint,
+  ]);
 
   // History-aware project updater
   const commitProject = useCallback((updater: (prev: ProjectState) => ProjectState) => {
@@ -513,10 +690,21 @@ export default function App() {
   }, [selectedClip, commitProject, locale, showToast]);
 
   const handleDeleteClip = useCallback(() => {
-    if (!selectedClip || project.clips.length <= 1) return;
+    if (!selectedClip) return;
+    const isTrack2 = selectedClip.track === 2;
+    const primaryCount = project.clips.filter((c) => (c.track ?? 1) === 1).length;
+    if (!isTrack2 && primaryCount <= 1) return;
+
     commitProject((prev) => {
+      if (isTrack2) {
+        return {
+          ...prev,
+          clips: prev.clips.filter((c) => c.id !== selectedClip.id),
+        };
+      }
+      const overlayClips = prev.clips.filter((c) => c.track === 2);
       const remaining = prev.clips
-        .filter((c) => c.id !== selectedClip.id)
+        .filter((c) => (c.track ?? 1) === 1 && c.id !== selectedClip.id)
         .sort((a, b) => a.start - b.start);
       let cursor = 0;
       const rippled = remaining.map((c) => {
@@ -524,10 +712,18 @@ export default function App() {
         cursor += c.duration;
         return next;
       });
-      return { ...prev, clips: rippled };
+      return { ...prev, clips: [...rippled, ...overlayClips] };
     });
     setSelectedClipId(project.clips.find((c) => c.id !== selectedClip.id)?.id ?? null);
-    showToast(locale === 'ar' ? 'تم حذف اللقطة وإغلاق الفراغ' : 'Ripple-deleted clip');
+    showToast(
+      isTrack2
+        ? locale === 'ar'
+          ? 'تم حذف اللقطة من المسار الثاني'
+          : 'Removed overlay clip'
+        : locale === 'ar'
+          ? 'تم حذف اللقطة وإغلاق الفراغ'
+          : 'Ripple-deleted clip'
+    );
   }, [selectedClip, project.clips, commitProject, locale, showToast]);
 
   // Markers & Audio Analysis
@@ -654,10 +850,13 @@ export default function App() {
       }
     }
 
-    const sorted = [...project.clips].sort((a, b) => a.start - b.start);
+    const overlayClips = project.clips.filter((c) => c.track === 2);
+    const sorted = project.clips
+      .filter((c) => (c.track ?? 1) === 1)
+      .sort((a, b) => a.start - b.start);
     const prevTotal = sorted.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
 
-    // Close all dead-air gaps between clips and gently tighten pauses on longer clips
+    // Close all dead-air gaps between primary clips and gently tighten pauses on longer clips
     let cursor = 0;
     let totalSaved = 0;
     const avgTrimRatio = silenceSeconds > 0.6 ? Math.min(0.28, silenceSeconds / Math.max(2, prevTotal)) : 0.1;
@@ -688,7 +887,7 @@ export default function App() {
 
     commitProject((prev) => ({
       ...prev,
-      clips: tightenedClips,
+      clips: [...tightenedClips, ...overlayClips],
       captions: adjustedCaptions,
       markers: prev.markers.filter((m) => m.kind !== 'silence'),
     }));
@@ -1039,8 +1238,8 @@ export default function App() {
     [locale, showToast]
   );
 
-  const handleExtractAudioFromAsset = useCallback(
-    async (asset: MediaAsset, startAt = 0, switchToEditor = true) => {
+  const handleExtractAudioFromAssetToSlot = useCallback(
+    async (asset: MediaAsset, slot: 1 | 2, startAt = 0, switchToEditor = true) => {
       let peaks = Array(72)
         .fill(0)
         .map((_, idx) => 0.22 + Math.abs(Math.sin(idx * 0.43)) * 0.52);
@@ -1052,42 +1251,50 @@ export default function App() {
       } catch {
         // fallback waveform bars; native video/audio playback still plays the real sound
       }
-      commitProject((prev) => ({
-        ...prev,
-        audio: {
-          ...prev.audio,
-          id: `audio-${Date.now()}`,
-          name:
-            asset.kind === 'video'
-              ? `${asset.name} (${locale === 'ar' ? 'صوت الفيديو' : 'Video Audio'})`
-              : asset.name,
-          src: asset.src,
-          isAmbientSynth: false,
-          start: Number(startAt.toFixed(2)),
-          duration: Math.max(0.5, dur),
-          volume: 1,
-          fadeIn: 0,
-          fadeOut: 0,
-          muted: false,
-          peaks,
-        },
-      }));
+      const nextTrack: AudioTrackState = {
+        id: `audio-${slot}-${Date.now()}`,
+        name:
+          asset.kind === 'video'
+            ? `${asset.name} (${locale === 'ar' ? 'صوت الفيديو' : 'Video Audio'})`
+            : asset.name,
+        src: asset.src,
+        isAmbientSynth: false,
+        start: Number(startAt.toFixed(2)),
+        duration: Math.max(0.5, dur),
+        volume: 1,
+        fadeIn: 0,
+        fadeOut: 0,
+        muted: false,
+        peaks,
+      };
+      commitProject((prev) =>
+        slot === 1
+          ? { ...prev, primaryAudioVisible: true, audio: nextTrack }
+          : { ...prev, audio2: nextTrack }
+      );
       if (switchToEditor) setActiveTab('editor');
       showToast(
         asset.kind === 'video'
           ? locale === 'ar'
-            ? 'تم استخراج صوت الفيديو وإدراجه في مسار الصوت'
-            : 'Extracted video audio onto audio track'
+            ? `تم استخراج صوت الفيديو وإدراجه في حقل الصوت ${slot}`
+            : `Extracted video audio onto Audio Track ${slot}`
           : locale === 'ar'
-            ? 'تم إدراج الملف الصوتي على المخطط الزمني'
-            : 'Added audio track to timeline'
+            ? `تم إدراج الملف الصوتي في حقل الصوت ${slot}`
+            : `Added audio to Audio Track ${slot}`
       );
     },
     [commitProject, locale, showToast]
   );
 
-  const handleImportAudioFile = useCallback(
-    async (file: File) => {
+  const handleExtractAudioFromAsset = useCallback(
+    async (asset: MediaAsset, startAt = 0, switchToEditor = true) => {
+      await handleExtractAudioFromAssetToSlot(asset, 1, startAt, switchToEditor);
+    },
+    [handleExtractAudioFromAssetToSlot]
+  );
+
+  const handleImportAudioFileToSlot = useCallback(
+    async (file: File, slot: 1 | 2) => {
       const url = URL.createObjectURL(file);
       const isVideo = file.type.startsWith('video/');
       const dur = await new Promise<number>((resolve) => {
@@ -1106,18 +1313,141 @@ export default function App() {
         isBlob: true,
       };
       setAssets((prev) => [newAsset, ...prev]);
-      await handleExtractAudioFromAsset(newAsset, 0, false);
+      await handleExtractAudioFromAssetToSlot(newAsset, slot, 0, false);
     },
-    [handleExtractAudioFromAsset]
+    [handleExtractAudioFromAssetToSlot]
   );
 
-  const handleClearAudio = useCallback(() => {
-    audioElRef.current?.pause();
-    synthRef.current.stop();
+  const handleClearAudioSlot = useCallback(
+    (slot: 1 | 2) => {
+      const emptyTrack: AudioTrackState = {
+        id: `audio-empty-${slot}-${Date.now()}`,
+        name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
+        src: null,
+        isAmbientSynth: false,
+        start: 0,
+        duration: 0,
+        volume: 0.9,
+        fadeIn: 0,
+        fadeOut: 0,
+        muted: true,
+        peaks: Array(72).fill(0.06),
+      };
+      if (slot === 1) {
+        audioElRef.current?.pause();
+        synthRef.current.stop();
+        commitProject((prev) => ({ ...prev, audio: emptyTrack }));
+      } else {
+        audio2ElRef.current?.pause();
+        commitProject((prev) => ({ ...prev, audio2: emptyTrack }));
+      }
+      showToast(
+        locale === 'ar'
+          ? `تم تفريغ حقل الصوت ${slot}`
+          : `Cleared Audio Track ${slot}`
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleAddSecondaryVideoTrack = useCallback(() => {
     commitProject((prev) => ({
       ...prev,
-      audio: {
-        id: `audio-empty-${Date.now()}`,
+      secondaryVideoEnabled: true,
+      secondaryVideoVisible: true,
+    }));
+    showToast(
+      locale === 'ar'
+        ? 'تم فتح حقل الصور والفيديو الثاني'
+        : 'Added second video/image overlay track'
+    );
+  }, [commitProject, locale, showToast]);
+
+  const handleCloseSecondaryVideoTrack = useCallback(() => {
+    commitProject((prev) => ({
+      ...prev,
+      secondaryVideoEnabled: false,
+    }));
+    showToast(
+      locale === 'ar'
+        ? 'تم إغلاق حقل الصور والفيديو الثاني'
+        : 'Closed Video Track 2'
+    );
+  }, [commitProject, locale, showToast]);
+
+  const handleToggleSecondaryVideoVisible = useCallback(() => {
+    setProject((prev) => ({
+      ...prev,
+      secondaryVideoVisible: prev.secondaryVideoVisible === false ? true : false,
+    }));
+  }, []);
+
+  const handleImportMediaToTrack2 = useCallback(
+    async (file: File) => {
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith('video/');
+      let dur = 4.5;
+      if (isVideo) {
+        dur = await new Promise<number>((resolve) => {
+          const el = document.createElement('video');
+          el.preload = 'metadata';
+          el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
+          el.onerror = () => resolve(5);
+          el.src = url;
+        });
+      }
+      const newAsset: MediaAsset = {
+        id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        kind: isVideo ? 'video' : 'image',
+        src: url,
+        duration: dur,
+        isBlob: true,
+      };
+      setAssets((prev) => [newAsset, ...prev]);
+
+      const newClip: VideoClip = {
+        id: `clip-t2-${Date.now()}`,
+        assetId: newAsset.id,
+        name: newAsset.name,
+        kind: isVideo ? 'video' : 'image',
+        src: newAsset.src,
+        start: Number(timeRef.current.toFixed(2)),
+        duration: Math.max(1.5, Math.min(180, dur)),
+        sourceIn: 0,
+        sourceDuration: dur,
+        opacity: 1,
+        blendMode: 'source-over',
+        transitionIn: 'crossfade',
+        transitionDuration: 0.4,
+        grade: { ...DEFAULT_GRADE },
+        chromaKey: { ...DEFAULT_CHROMA },
+        motion: { ...DEFAULT_MOTION },
+        volume: 1,
+        muted: true,
+        track: 2,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        secondaryVideoEnabled: true,
+        secondaryVideoVisible: true,
+        clips: [...prev.clips, newClip],
+      }));
+      setSelectedClipId(newClip.id);
+      showToast(
+        locale === 'ar'
+          ? 'تمت إضافة الوسائط إلى حقل الصور والفيديو الثاني'
+          : 'Added media to Video Track 2'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleAddAudioTrack2 = useCallback(() => {
+    commitProject((prev) => ({
+      ...prev,
+      audio2: prev.audio2 ?? {
+        id: `audio2-empty-${Date.now()}`,
         name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
         src: null,
         isAmbientSynth: false,
@@ -1130,8 +1460,65 @@ export default function App() {
         peaks: Array(72).fill(0.06),
       },
     }));
-    showToast(locale === 'ar' ? 'تم تفريغ مسار الصوت' : 'Audio track cleared');
+    showToast(
+      locale === 'ar'
+        ? 'تمت إضافة حقل الصوت الثاني'
+        : 'Added second audio track'
+    );
   }, [commitProject, locale, showToast]);
+
+  const handleReopenAudioTrack1 = useCallback(() => {
+    commitProject((prev) => ({
+      ...prev,
+      primaryAudioVisible: true,
+    }));
+    showToast(
+      locale === 'ar'
+        ? 'تم إظهار حقل الصوت الأول'
+        : 'Restored Audio Track 1'
+    );
+  }, [commitProject, locale, showToast]);
+
+  const handleCloseAudioTrack = useCallback(
+    (slot: 1 | 2) => {
+      if (slot === 1) {
+        audioElRef.current?.pause();
+        synthRef.current.stop();
+        commitProject((prev) => ({
+          ...prev,
+          primaryAudioVisible: false,
+          audio: { ...prev.audio, muted: true },
+        }));
+        showToast(
+          locale === 'ar'
+            ? 'تم إغلاق حقل الصوت الأول (يمكنك إعادته من زر + صوت 1)'
+            : 'Closed Audio Track 1'
+        );
+      } else {
+        audio2ElRef.current?.pause();
+        commitProject((prev) => ({
+          ...prev,
+          audio2: null,
+        }));
+        showToast(
+          locale === 'ar'
+            ? 'تم إغلاق حقل الصوت الثاني'
+            : 'Closed Audio Track 2'
+        );
+      }
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleToggleAudioMuteSlot = useCallback((slot: 1 | 2) => {
+    setProject((prev) => {
+      if (slot === 1) {
+        return { ...prev, audio: { ...prev.audio, muted: !prev.audio.muted } };
+      }
+      if (!prev.audio2) return prev;
+      return { ...prev, audio2: { ...prev.audio2, muted: !prev.audio2.muted } };
+    });
+  }, []);
 
   const handleAddAssetToTimeline = useCallback(
     async (asset: MediaAsset) => {
@@ -1290,11 +1677,16 @@ export default function App() {
                 fadeOut: 0,
                 peaks: Array(72).fill(0.06),
               },
+              audio2: null,
+              primaryAudioVisible: true,
+              secondaryVideoEnabled: false,
+              secondaryVideoVisible: true,
             };
 
       setIsPlaying(false);
       synthRef.current.stop();
       audioElRef.current?.pause();
+      audio2ElRef.current?.pause();
       setCurrentTime(0);
       timeRef.current = 0;
       setPast([]);
@@ -1367,6 +1759,132 @@ export default function App() {
     setProject((prev) => ({ ...prev, audio: updater(prev.audio) }));
   }, []);
 
+  const handleUpdateAudio2 = useCallback((updater: (audio: AudioTrackState) => AudioTrackState) => {
+    setProject((prev) => (prev.audio2 ? { ...prev, audio2: updater(prev.audio2) } : prev));
+  }, []);
+
+  const handleApplyTransitionToAll = useCallback(
+    (type: TransitionType, transitionDuration: number) => {
+      commitProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c, idx) =>
+          (c.track ?? 1) === 1 && idx > 0
+            ? { ...c, transitionIn: type, transitionDuration }
+            : c
+        ),
+      }));
+      showToast(
+        locale === 'ar'
+          ? 'تم تطبيق الانتقال على جميع اللقطات'
+          : 'Applied transition to all clips'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleToggleSoloAudioSlot = useCallback((slot: 1 | 2) => {
+    setSoloAudioSlot((curr) => (curr === slot ? null : slot));
+  }, []);
+
+  const handleToggleRecordVoice = useCallback(async () => {
+    if (isRecordingVoice && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsRecordingVoice(false);
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast(
+        locale === 'ar'
+          ? 'المتصفح لا يدعم تسجيل الميكروفون المباشر'
+          : 'Microphone recording is not supported here'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const startAt = Number(timeRef.current.toFixed(2));
+      recordChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const url = URL.createObjectURL(blob);
+        let peaks = Array(72)
+          .fill(0)
+          .map((_, idx) => 0.25 + Math.abs(Math.sin(idx * 0.5)) * 0.55);
+        let dur = Math.max(1, recordingSeconds || 3);
+        try {
+          const analysis = await analyzeAudioBuffer(url, 108);
+          if (analysis.peaks.length > 0) peaks = analysis.peaks;
+          if (analysis.duration > 0.2) dur = Number(analysis.duration.toFixed(2));
+        } catch {
+          // keep fallback waveform
+        }
+        const recAsset: MediaAsset = {
+          id: `rec-asset-${Date.now()}`,
+          name: locale === 'ar' ? 'تعليق ميكروفون' : 'Voiceover Recording',
+          kind: 'audio',
+          src: url,
+          duration: dur,
+          isBlob: true,
+        };
+        setAssets((prev) => [recAsset, ...prev]);
+        commitProject((prev) => ({
+          ...prev,
+          audio2: {
+            id: `audio2-rec-${Date.now()}`,
+            name: recAsset.name,
+            src: url,
+            isAmbientSynth: false,
+            start: startAt,
+            duration: dur,
+            volume: 1,
+            fadeIn: 0.05,
+            fadeOut: 0.1,
+            muted: false,
+            peaks,
+          },
+        }));
+        setRecordingSeconds(0);
+        showToast(
+          locale === 'ar'
+            ? 'تم حفظ التسجيل الصوتي وإدراجه على حقل الصوت الثاني'
+            : 'Voiceover saved onto Audio Track 2'
+        );
+      };
+
+      setRecordingSeconds(0);
+      setIsRecordingVoice(true);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+      recorder.start();
+      showToast(
+        locale === 'ar'
+          ? 'جاري تسجيل التعليق الصوتي... اضغط إيقاف عند الانتهاء'
+          : 'Recording voiceover... press Stop when done'
+      );
+    } catch {
+      showToast(
+        locale === 'ar'
+          ? 'يرجى السماح بالوصول إلى الميكروفون للتسجيل'
+          : 'Please allow microphone access to record'
+      );
+    }
+  }, [isRecordingVoice, recordingSeconds, commitProject, locale, showToast]);
+
   const handleGrabFrame = useCallback(() => {
     if (canvasRef.current) {
       exportCurrentFramePNG(canvasRef.current, project.title);
@@ -1384,19 +1902,40 @@ export default function App() {
     }
   }, [project, currentTime, locale, showToast]);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (including Pinnacle Studio J/K/L shuttle & I/O In/Out marks)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const key = e.key.toLowerCase();
 
       if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
-      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
+      } else if (key === 'k') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlaybackSpeed(1);
+      } else if (key === 'l') {
+        e.preventDefault();
+        setIsPlaying(true);
+        setPlaybackSpeed((sp) => (sp < 1 ? 1 : sp === 1 ? 1.5 : 2));
+      } else if (key === 'j') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setCurrentTime((t) => Math.max(0, Number((t - 1).toFixed(2))));
+      } else if (key === 'i') {
+        e.preventDefault();
+        setInPoint(Number(timeRef.current.toFixed(2)));
+        showToast(locale === 'ar' ? 'تم تحديد نقطة البداية [' : 'Marked In [');
+      } else if (key === 'o') {
+        e.preventDefault();
+        setOutPoint(Number(timeRef.current.toFixed(2)));
+        showToast(locale === 'ar' ? 'تم تحديد نقطة النهاية ]' : 'Marked Out ]');
+      } else if (key === 's' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         handleSplit();
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (key === 'm') {
         e.preventDefault();
         handleAddMarker();
       } else if (e.key === 'ArrowRight') {
@@ -1412,11 +1951,11 @@ export default function App() {
         setCurrentTime((t) =>
           Math.max(0, Math.min(duration, Number((t + dirDelta / project.fps).toFixed(3))))
         );
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      } else if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.metaKey || e.ctrlKey) && key === 'y') {
         e.preventDefault();
         handleRedo();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1426,7 +1965,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip]);
+  }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip, showToast]);
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-[#1B1F26] text-[#E2E8F0] flex flex-col">
@@ -1441,10 +1980,27 @@ export default function App() {
         currentTime={currentTime}
         duration={duration}
         fps={project.fps}
+        aspectRatio={project.aspectRatio}
+        safeZone={project.safeZone}
+        inOutDuration={inPoint !== null && outPoint !== null && outPoint > inPoint ? outPoint - inPoint : null}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onNewProject={() => setNewProjectOpen(true)}
+        onSaveSnapshot={() =>
+          handleSaveSnapshot(
+            `${project.title} ${new Date().toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`
+          )
+        }
+        onSplit={handleSplit}
+        onDuplicate={handleDuplicate}
+        onDeleteClip={handleDeleteClip}
         onAutoEdit={() => setAutoEditOpen(true)}
+        onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
+        onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
+        onFpsChange={(fps) => commitProject((prev) => ({ ...prev, fps }))}
         onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
         onToggleFullscreen={handleToggleLandscapeFullscreen}
       />
@@ -1495,11 +2051,15 @@ export default function App() {
               captions={project.captions}
               assets={assets}
               audio={project.audio}
+              audio2={project.audio2 ?? null}
               sourceCanvasRef={canvasRef}
               renderTick={renderTick}
               locale={locale}
               onUpdateClip={handleUpdateClip}
+              onApplyTransitionToAll={handleApplyTransitionToAll}
               onUpdateAudio={handleUpdateAudio}
+              onUpdateAudio2={handleUpdateAudio2}
+              onAddAudioTrack2={handleAddAudioTrack2}
               onAddAssetToTimeline={handleAddAssetToTimeline}
               onAddCaption={handleAddCaption}
               onUpdateCaption={handleUpdateCaption}
@@ -1520,6 +2080,9 @@ export default function App() {
               aspectRatio={project.aspectRatio}
               safeZone={project.safeZone}
               compareSplit={compareSplit}
+              playbackSpeed={playbackSpeed}
+              inPoint={inPoint}
+              outPoint={outPoint}
               isEmpty={project.clips.length === 0}
               locale={locale}
               onTogglePlay={() => setIsPlaying((p) => !p)}
@@ -1529,6 +2092,13 @@ export default function App() {
               }
               onToggleLoop={() => setIsLooping((l) => !l)}
               onToggleMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
+              onPlaybackSpeedChange={setPlaybackSpeed}
+              onSetInPoint={() => setInPoint(Number(timeRef.current.toFixed(2)))}
+              onSetOutPoint={() => setOutPoint(Number(timeRef.current.toFixed(2)))}
+              onClearInOut={() => {
+                setInPoint(null);
+                setOutPoint(null);
+              }}
               onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
               onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
               onCompareSplitChange={setCompareSplit}
@@ -1542,6 +2112,10 @@ export default function App() {
             clips={project.clips}
             captions={project.captions}
             audio={project.audio}
+            audio2={project.audio2 ?? null}
+            primaryAudioVisible={project.primaryAudioVisible !== false}
+            secondaryVideoEnabled={Boolean(project.secondaryVideoEnabled)}
+            secondaryVideoVisible={project.secondaryVideoVisible !== false}
             markers={project.markers}
             currentTime={currentTime}
             duration={duration}
@@ -1571,9 +2145,21 @@ export default function App() {
             onDetectBeats={handleDetectBeats}
             onDetectSilence={handleDetectSilence}
             onSmartCutSilence={handleSmartCutSilence}
-            onToggleAudioMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
-            onImportAudioFile={handleImportAudioFile}
-            onClearAudio={handleClearAudio}
+            onAddSecondaryVideoTrack={handleAddSecondaryVideoTrack}
+            onCloseSecondaryVideoTrack={handleCloseSecondaryVideoTrack}
+            onToggleSecondaryVideoVisible={handleToggleSecondaryVideoVisible}
+            onImportMediaToTrack2={handleImportMediaToTrack2}
+            onAddAudioTrack2={handleAddAudioTrack2}
+            onReopenAudioTrack1={handleReopenAudioTrack1}
+            onCloseAudioTrack={handleCloseAudioTrack}
+            onToggleAudioMuteSlot={handleToggleAudioMuteSlot}
+            soloAudioSlot={soloAudioSlot}
+            onToggleSoloAudioSlot={handleToggleSoloAudioSlot}
+            isRecordingVoice={isRecordingVoice}
+            recordingSeconds={recordingSeconds}
+            onToggleRecordVoice={handleToggleRecordVoice}
+            onImportAudioFileToSlot={handleImportAudioFileToSlot}
+            onClearAudioSlot={handleClearAudioSlot}
             onResizeClip={handleResizeClip}
           />
         </main>

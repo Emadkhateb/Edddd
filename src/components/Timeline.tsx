@@ -10,12 +10,15 @@ import {
   Magnet,
   Mic,
   Plus,
+  Radio,
   Scissors,
+  Square,
   Trash2,
   Type,
   Unlock,
   Volume2,
   VolumeX,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -27,6 +30,10 @@ interface TimelineProps {
   clips: VideoClip[];
   captions: CaptionItem[];
   audio: AudioTrackState;
+  audio2: AudioTrackState | null;
+  primaryAudioVisible: boolean;
+  secondaryVideoEnabled: boolean;
+  secondaryVideoVisible: boolean;
   markers: TimelineMarker[];
   currentTime: number;
   duration: number;
@@ -53,9 +60,21 @@ interface TimelineProps {
   onDetectBeats: () => void;
   onDetectSilence: () => void;
   onSmartCutSilence: () => void;
-  onToggleAudioMute: () => void;
-  onImportAudioFile: (file: File) => void;
-  onClearAudio: () => void;
+  onAddSecondaryVideoTrack: () => void;
+  onCloseSecondaryVideoTrack: () => void;
+  onToggleSecondaryVideoVisible: () => void;
+  onImportMediaToTrack2: (file: File) => void;
+  onAddAudioTrack2: () => void;
+  onReopenAudioTrack1: () => void;
+  onCloseAudioTrack: (slot: 1 | 2) => void;
+  onToggleAudioMuteSlot: (slot: 1 | 2) => void;
+  soloAudioSlot: 1 | 2 | null;
+  onToggleSoloAudioSlot: (slot: 1 | 2) => void;
+  isRecordingVoice: boolean;
+  recordingSeconds: number;
+  onToggleRecordVoice: () => void;
+  onImportAudioFileToSlot: (file: File, slot: 1 | 2) => void;
+  onClearAudioSlot: (slot: 1 | 2) => void;
   onResizeClip: (id: string, newStart: number, newDuration: number) => void;
 }
 
@@ -71,6 +90,10 @@ export function Timeline({
   clips,
   captions,
   audio,
+  audio2,
+  primaryAudioVisible,
+  secondaryVideoEnabled,
+  secondaryVideoVisible,
   markers,
   currentTime,
   duration,
@@ -97,18 +120,36 @@ export function Timeline({
   onDetectBeats,
   onDetectSilence,
   onSmartCutSilence,
-  onToggleAudioMute,
-  onImportAudioFile,
-  onClearAudio,
+  onAddSecondaryVideoTrack,
+  onCloseSecondaryVideoTrack,
+  onToggleSecondaryVideoVisible,
+  onImportMediaToTrack2,
+  onAddAudioTrack2,
+  onReopenAudioTrack1,
+  onCloseAudioTrack,
+  onToggleAudioMuteSlot,
+  soloAudioSlot,
+  onToggleSoloAudioSlot,
+  isRecordingVoice,
+  recordingSeconds,
+  onToggleRecordVoice,
+  onImportAudioFileToSlot,
+  onClearAudioSlot,
   onResizeClip,
 }: TimelineProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement>(null);
+  const video2FileInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
+  const audio2FileInputRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const hasAudio = Boolean(audio.src || audio.isAmbientSynth);
+  const hasAudio2 = Boolean(audio2 && (audio2.src || audio2.isAmbientSynth));
+
+  const primaryClips = useMemo(() => clips.filter((c) => (c.track ?? 1) === 1), [clips]);
+  const secondaryClips = useMemo(() => clips.filter((c) => c.track === 2), [clips]);
 
   // Auto-follow playhead smoothly while playing
   useEffect(() => {
@@ -125,7 +166,9 @@ export function Timeline({
   const [captionLocked, setCaptionLocked] = useState(false);
   const [captionVisible, setCaptionVisible] = useState(true);
   const [videoLocked, setVideoLocked] = useState(false);
+  const [video2Locked, setVideo2Locked] = useState(false);
   const [audioLocked, setAudioLocked] = useState(false);
+  const [audio2Locked, setAudio2Locked] = useState(false);
 
   const pxPerSec = Math.round(62 * zoom);
   const timelineWidth = Math.max(920, Math.ceil((duration + 4) * pxPerSec));
@@ -139,16 +182,22 @@ export function Timeline({
     return ticks;
   }, [duration, zoom]);
 
-  // Dynamic live audio meter level computed from real waveform peak at playhead
+  // Dynamic live audio meter level computed from real waveform peaks across active audio tracks
   const meterPct = useMemo(() => {
-    if (audio.muted || audio.peaks.length === 0) return 0;
-    const idx = Math.min(
-      audio.peaks.length - 1,
-      Math.max(0, Math.floor((currentTime / Math.max(1, duration)) * audio.peaks.length))
+    const samplePeak = (track: AudioTrackState | null, active: boolean) => {
+      if (!track || !active || track.muted || track.peaks.length === 0) return 0;
+      const trackDur = Math.max(1, track.duration || duration);
+      if (currentTime < track.start || currentTime > track.start + trackDur) return 0;
+      const rel = (currentTime - track.start) / trackDur;
+      const idx = Math.min(track.peaks.length - 1, Math.max(0, Math.floor(rel * track.peaks.length)));
+      return track.peaks[idx] * track.volume;
+    };
+    const amp = Math.min(
+      1.2,
+      samplePeak(audio, primaryAudioVisible && hasAudio) + samplePeak(audio2, hasAudio2)
     );
-    const amp = audio.peaks[idx] * audio.volume;
     return isPlaying ? Math.min(100, Math.round(amp * 115)) : Math.min(35, Math.round(amp * 38));
-  }, [audio.muted, audio.peaks, audio.volume, currentTime, duration, isPlaying]);
+  }, [audio, audio2, primaryAudioVisible, hasAudio, hasAudio2, currentTime, duration, isPlaying]);
 
   const snapTime = (rawTime: number, excludeClipId?: string): number => {
     if (!snapEnabled) return rawTime;
@@ -178,7 +227,7 @@ export function Timeline({
     clip: VideoClip,
     edge: 'move' | 'left' | 'right'
   ) => {
-    if (videoLocked) return;
+    if (clip.track === 2 ? video2Locked : videoLocked) return;
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     onSelectClip(clip.id);
@@ -259,6 +308,40 @@ export function Timeline({
 
           <button
             type="button"
+            onClick={onToggleRecordVoice}
+            title={
+              isRecordingVoice
+                ? isAr
+                  ? 'إيقاف التسجيل الصوتي وإدراجه على المسار'
+                  : 'Stop recording'
+                : isAr
+                  ? 'تسجيل تعليق صوتي مباشر من الميكروفون'
+                  : 'Record live voiceover'
+            }
+            className={`flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-sm whitespace-nowrap transition-colors border ${
+              isRecordingVoice
+                ? 'bg-rose-600 text-white border-rose-400 animate-pulse'
+                : 'bg-[#2D333F] hover:bg-[#3A4252] text-[#E2E8F0] border-[rgba(180,194,214,0.16)]'
+            }`}
+          >
+            {isRecordingVoice ? (
+              <>
+                <Square className="w-3 h-3 fill-current" />
+                <span className="font-mono" dir="ltr">
+                  {String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:
+                  {String(recordingSeconds % 60).padStart(2, '0')}
+                </span>
+              </>
+            ) : (
+              <>
+                <Radio className="w-3.5 h-3.5 text-rose-400" />
+                <span className="hidden md:inline">{isAr ? 'تسجيل' : 'Record'}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenAiVoice}
             title={isAr ? 'تعليق صوتي ذكي' : 'AI Voiceover'}
             className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-sm hover:bg-[#363D4B] text-[#E2E8F0] whitespace-nowrap"
@@ -314,6 +397,46 @@ export function Timeline({
           >
             {copy.detectSilence}
           </button>
+
+          {(!secondaryVideoEnabled || !audio2 || !primaryAudioVisible) && (
+            <span className="h-4 w-px bg-[rgba(180,194,214,0.18)] mx-1" aria-hidden="true" />
+          )}
+
+          {!secondaryVideoEnabled && (
+            <button
+              type="button"
+              onClick={onAddSecondaryVideoTrack}
+              title={isAr ? 'إضافة حقل صور وفيديو ثاني (طبقة فوق الفيديو)' : 'Add second video/image overlay track'}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-sm bg-[#7C3AED]/20 hover:bg-[#7C3AED] text-[#DDD6FE] hover:text-white border border-[#8B5CF6]/50 whitespace-nowrap transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <span>{isAr ? 'فيديو 2' : 'Video 2'}</span>
+            </button>
+          )}
+
+          {!primaryAudioVisible && (
+            <button
+              type="button"
+              onClick={onReopenAudioTrack1}
+              title={isAr ? 'إظهار حقل الصوت الأول' : 'Show Audio Track 1'}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-sm bg-[#2D4F6E]/40 hover:bg-[#4A7AA8] text-[#BAE6FD] hover:text-white border border-[#4A7AA8]/60 whitespace-nowrap transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <span>{isAr ? 'صوت 1' : 'Audio 1'}</span>
+            </button>
+          )}
+
+          {!audio2 && (
+            <button
+              type="button"
+              onClick={onAddAudioTrack2}
+              title={isAr ? 'إضافة حقل صوت ثاني' : 'Add second audio track'}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-sm bg-[#0E7490]/25 hover:bg-[#0E7490] text-[#A5F3FC] hover:text-white border border-[#0EA5E9]/50 whitespace-nowrap transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <span>{isAr ? 'صوت 2' : 'Audio 2'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -395,7 +518,66 @@ export function Timeline({
             </button>
           </div>
 
-          {/* Track 2: Video (Primary Orange-Highlighted Lane) */}
+          {/* Optional Video Track 2: Secondary Overlay / B-Roll Track */}
+          {secondaryVideoEnabled && (
+            <div className="h-[40px] lg:h-[52px] px-2 border-b border-[#181C22] bg-[#29243A] flex items-center justify-between gap-1">
+              <input
+                ref={video2FileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onImportMediaToTrack2(file);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setVideo2Locked((l) => !l)}
+                  className={video2Locked ? 'text-[#E88224]' : 'text-[#A78BFA] hover:text-white'}
+                  title={isAr ? 'قفل مسار الفيديو الثاني' : 'Lock Video Track 2'}
+                >
+                  {video2Locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                </button>
+                <span className="truncate font-semibold text-[#DDD6FE]">
+                  {isAr ? 'الفيديو (2)' : 'Video (2)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => video2FileInputRef.current?.click()}
+                  title={isAr ? 'إضافة صورة أو فيديو للمسار الثاني' : 'Add image or video to track 2'}
+                  className="p-0.5 text-[#C4B5FD] hover:text-white"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleSecondaryVideoVisible}
+                  title={isAr ? 'إظهار / إخفاء المسار الثاني' : 'Toggle Track 2 visibility'}
+                  className={secondaryVideoVisible ? 'p-0.5 text-[#A78BFA] hover:text-white' : 'p-0.5 text-[#E88224]'}
+                >
+                  {secondaryVideoVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={onCloseSecondaryVideoTrack}
+                  title={isAr ? 'إغلاق حقل الفيديو الثاني' : 'Close Video Track 2'}
+                  aria-label={isAr ? 'إغلاق حقل الفيديو الثاني' : 'Close Video Track 2'}
+                  className="p-0.5 text-[#98A3B3] hover:text-rose-400"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Track 2 (Primary): Video (Orange-Highlighted Lane) */}
           <div className="h-[46px] lg:h-[62px] px-2 border-b border-[#181C22] bg-[#2D333F] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
               <button
@@ -407,72 +589,180 @@ export function Timeline({
                 {videoLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               </button>
               <span className="truncate font-semibold text-[#E2E8F0]">
-                {isAr ? 'الفيديو (2)' : 'A/V Track (2)'}
+                {isAr ? 'الفيديو (1)' : 'A/V Track (1)'}
               </span>
             </div>
           </div>
 
-          {/* Track 3: Audio Waveform Lane */}
-          <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
-            <input
-              ref={audioFileInputRef}
-              type="file"
-              accept="audio/*,video/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  onImportAudioFile(file);
-                  e.target.value = '';
-                }
-              }}
-            />
-            <div className="flex items-center gap-1 min-w-0">
-              <button
-                type="button"
-                onClick={() => setAudioLocked((l) => !l)}
-                className={audioLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
-                title={isAr ? 'قفل المسار' : 'Lock'}
-              >
-                {audioLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-              </button>
-              <span className="truncate font-medium">
-                {isAr ? 'الصوت (3)' : 'Audio (3)'}
-              </span>
+          {/* Audio Track 1 (Closable) */}
+          {primaryAudioVisible && (
+            <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
+              <input
+                ref={audioFileInputRef}
+                type="file"
+                accept="audio/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onImportAudioFileToSlot(file, 1);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setAudioLocked((l) => !l)}
+                  className={audioLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
+                  title={isAr ? 'قفل المسار' : 'Lock'}
+                >
+                  {audioLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                </button>
+                <span className="truncate font-medium">
+                  {isAr ? 'الصوت (1)' : 'Audio (1)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  title={isAr ? 'إضافة ملف صوتي أو استخراج الصوت من فيديو' : 'Add audio or extract from video'}
+                  aria-label={isAr ? 'إضافة صوت 1' : 'Add audio 1'}
+                  className="p-0.5 text-[#E88224] hover:text-[#F6AD67]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                {hasAudio && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onClearAudioSlot(1)}
+                      title={isAr ? 'تفريغ مسار الصوت الأول' : 'Clear audio track 1'}
+                      aria-label={isAr ? 'حذف الصوت 1' : 'Clear audio 1'}
+                      className="p-0.5 text-[#8B949E] hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleSoloAudioSlot(1)}
+                      title={isAr ? 'سولو — سماع الصوت الأول فقط' : 'Solo Audio Track 1'}
+                      className={`px-1 py-0.5 rounded-sm text-[9px] font-bold leading-none border ${
+                        soloAudioSlot === 1
+                          ? 'bg-[#E88224] text-[#111419] border-[#F29238]'
+                          : 'text-[#98A3B3] border-transparent hover:text-white'
+                      }`}
+                    >
+                      S
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleAudioMuteSlot(1)}
+                      title={audio.muted ? copy.unmute : copy.mute}
+                      className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
+                    >
+                      {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onCloseAudioTrack(1)}
+                  title={isAr ? 'إغلاق حقل الصوت الأول' : 'Close Audio Track 1'}
+                  aria-label={isAr ? 'إغلاق حقل الصوت الأول' : 'Close Audio Track 1'}
+                  className="p-0.5 text-[#8B949E] hover:text-rose-400"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => audioFileInputRef.current?.click()}
-                title={isAr ? 'إضافة ملف صوتي أو استخراج الصوت من فيديو' : 'Add audio or extract from video'}
-                aria-label={isAr ? 'إضافة صوت' : 'Add audio'}
-                className="p-0.5 text-[#E88224] hover:text-[#F6AD67]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              {hasAudio && (
-                <>
-                  <button
-                    type="button"
-                    onClick={onClearAudio}
-                    title={isAr ? 'تفريغ مسار الصوت' : 'Clear audio track'}
-                    aria-label={isAr ? 'حذف الصوت' : 'Clear audio'}
-                    className="p-0.5 text-[#8B949E] hover:text-rose-400"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onToggleAudioMute}
-                    title={audio.muted ? copy.unmute : copy.mute}
-                    className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
-                  >
-                    {audio.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
-                  </button>
-                </>
-              )}
+          )}
+
+          {/* Optional Audio Track 2 (Closable) */}
+          {audio2 && (
+            <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] bg-[#182930] flex items-center justify-between gap-1">
+              <input
+                ref={audio2FileInputRef}
+                type="file"
+                accept="audio/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onImportAudioFileToSlot(file, 2);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setAudio2Locked((l) => !l)}
+                  className={audio2Locked ? 'text-[#E88224]' : 'text-[#67E8F9] hover:text-white'}
+                  title={isAr ? 'قفل المسار الصوتي الثاني' : 'Lock Audio Track 2'}
+                >
+                  {audio2Locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                </button>
+                <span className="truncate font-medium text-[#CFFAFE]">
+                  {isAr ? 'الصوت (2)' : 'Audio (2)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => audio2FileInputRef.current?.click()}
+                  title={isAr ? 'إضافة ملف صوتي ثاني أو استخراج صوت من فيديو' : 'Add second audio or extract from video'}
+                  aria-label={isAr ? 'إضافة صوت 2' : 'Add audio 2'}
+                  className="p-0.5 text-[#22D3EE] hover:text-white"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                {hasAudio2 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onClearAudioSlot(2)}
+                      title={isAr ? 'تفريغ مسار الصوت الثاني' : 'Clear audio track 2'}
+                      aria-label={isAr ? 'حذف الصوت 2' : 'Clear audio 2'}
+                      className="p-0.5 text-[#8B949E] hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleSoloAudioSlot(2)}
+                      title={isAr ? 'سولو — سماع الصوت الثاني فقط' : 'Solo Audio Track 2'}
+                      className={`px-1 py-0.5 rounded-sm text-[9px] font-bold leading-none border ${
+                        soloAudioSlot === 2
+                          ? 'bg-[#22D3EE] text-[#082F49] border-[#67E8F9]'
+                          : 'text-[#98A3B3] border-transparent hover:text-white'
+                      }`}
+                    >
+                      S
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleAudioMuteSlot(2)}
+                      title={audio2.muted ? copy.unmute : copy.mute}
+                      className="p-0.5 text-[#98A3B3] hover:text-[#E2E8F0]"
+                    >
+                      {audio2.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-[#67E8F9]" />}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onCloseAudioTrack(2)}
+                  title={isAr ? 'إغلاق حقل الصوت الثاني' : 'Close Audio Track 2'}
+                  aria-label={isAr ? 'إغلاق حقل الصوت الثاني' : 'Close Audio Track 2'}
+                  className="p-0.5 text-[#98A3B3] hover:text-rose-400"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Live dB Audio Level Meter in Footer Corner matching screenshot */}
           <div className="h-6 lg:h-7 px-2 bg-[#1D2129] flex flex-col justify-center gap-0.5" dir="ltr">
@@ -575,7 +865,93 @@ export function Timeline({
                 })}
             </div>
 
-            {/* Track 2: Primary Video Track (Orange selection bar + start/end thumbnails) */}
+            {/* Optional Video Track 2: Purple Overlay / B-Roll Track */}
+            {secondaryVideoEnabled && (
+              <div
+                onPointerDown={(e) => {
+                  if (e.target === e.currentTarget && secondaryClips.length > 0) {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setScrubbing(true);
+                    onSeek(clientXToTime(e.clientX));
+                  }
+                }}
+                onPointerMove={(e) => {
+                  if (scrubbing) onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerUp={() => setScrubbing(false)}
+                className={`h-[40px] lg:h-[52px] border-b border-[#252A34] relative bg-[#1D1928] ${
+                  secondaryVideoVisible ? '' : 'opacity-45'
+                }`}
+              >
+                {secondaryClips.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => video2FileInputRef.current?.click()}
+                    dir={isAr ? 'rtl' : 'ltr'}
+                    className="sticky left-2 right-2 my-1 h-[calc(100%-8px)] w-[min(420px,calc(100%-16px))] px-3 rounded-sm border border-dashed border-[#8B5CF6]/70 bg-[#2E1E4A]/40 hover:bg-[#3B2660]/70 hover:border-[#C4B5FD] text-[#DDD6FE] hover:text-white text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                    <span className="truncate">
+                      {isAr
+                        ? 'اضغط لإضافة صورة أو فيديو للمسار الثاني (طبقة علوية)'
+                        : 'Click to add image or video to Overlay Track 2'}
+                    </span>
+                  </button>
+                ) : (
+                  secondaryClips.map((clip) => {
+                    const isSelected = clip.id === selectedClipId;
+                    const widthPx = Math.max(44, clip.duration * pxPerSec);
+                    return (
+                      <div
+                        key={clip.id}
+                        onPointerDown={(e) => startClipDrag(e, clip, 'move')}
+                        onPointerMove={handleClipDragMove}
+                        onPointerUp={() => setDrag(null)}
+                        className={`absolute top-1 bottom-1 rounded-sm overflow-hidden select-none cursor-grab active:cursor-grabbing border ${
+                          isSelected
+                            ? 'border-[#E88224] z-10'
+                            : 'border-[#A78BFA]/70 hover:border-[#DDD6FE]'
+                        }`}
+                        style={{
+                          left: clip.start * pxPerSec,
+                          width: widthPx,
+                          background: 'linear-gradient(180deg, #7C3AED 0%, #5B21B6 100%)',
+                        }}
+                      >
+                        {isSelected && <div className="h-1.5 w-full bg-[#E88224]" />}
+                        <div className="relative h-full flex items-center justify-between">
+                          {clip.kind === 'image' && (
+                            <img
+                              src={clip.src}
+                              alt=""
+                              className="h-full w-9 object-cover border-e border-black/30 shrink-0 pointer-events-none"
+                            />
+                          )}
+                          <div className="flex-1 min-w-0 px-2 h-full flex flex-col justify-center pointer-events-none">
+                            <span dir="auto" className="text-[10px] font-semibold text-white truncate drop-shadow-sm">
+                              {clip.name}
+                            </span>
+                            <span className="text-[9px] font-mono text-white/75">
+                              {clip.duration.toFixed(1)}s
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          onPointerDown={(e) => startClipDrag(e, clip, 'left')}
+                          className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                        />
+                        <div
+                          onPointerDown={(e) => startClipDrag(e, clip, 'right')}
+                          className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E88224]/80"
+                        />
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Track 2 (Primary): Video Track (Orange selection bar + start/end thumbnails) */}
             <div
               onPointerDown={(e) => {
                 if (e.target === e.currentTarget) {
@@ -590,7 +966,7 @@ export function Timeline({
               onPointerUp={() => setScrubbing(false)}
               className="h-[46px] lg:h-[62px] border-b border-[#252A34] relative bg-[#20242D] cursor-pointer"
             >
-              {clips.map((clip) => {
+              {primaryClips.map((clip) => {
                 const isSelected = clip.id === selectedClipId;
                 const widthPx = Math.max(44, clip.duration * pxPerSec);
                 return (
@@ -664,66 +1040,131 @@ export function Timeline({
               })}
             </div>
 
-            {/* Track 3: Audio Track — Clickable empty slot accepts audio OR video audio extraction */}
-            <div
-              onPointerDown={(e) => {
-                if (!hasAudio) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setScrubbing(true);
-                onSeek(clientXToTime(e.clientX));
-              }}
-              onPointerMove={(e) => {
-                if (scrubbing && hasAudio) onSeek(clientXToTime(e.clientX));
-              }}
-              onPointerUp={() => setScrubbing(false)}
-              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]"
-            >
-              {!hasAudio ? (
-                <button
-                  type="button"
-                  onClick={() => audioFileInputRef.current?.click()}
-                  dir={isAr ? 'rtl' : 'ltr'}
-                  className="sticky left-2 right-2 my-1 h-[calc(100%-8px)] w-[min(420px,calc(100%-16px))] px-3 rounded-sm border border-dashed border-[#4A7AA8]/70 bg-[#223042]/40 hover:bg-[#2A3D55]/70 hover:border-[#E88224] text-[#C5CDD9] hover:text-[#E2E8F0] text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#E88224] shrink-0" />
-                  <span className="truncate">
-                    {isAr
-                      ? 'اضغط لإضافة صوت أو استخراج الصوت من فيديو'
-                      : 'Click to add audio or extract from a video'}
-                  </span>
-                </button>
-              ) : (
-                <div
-                  onDoubleClick={() => audioFileInputRef.current?.click()}
-                  title={isAr ? 'انقر مرتين لتبديل الصوت أو اختيار فيديو' : 'Double-click to replace audio'}
-                  className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
-                    audio.muted
-                      ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
-                      : 'bg-[#2D4F6E] border-[#4A7AA8]'
-                  }`}
-                  style={{
-                    left: audio.start * pxPerSec,
-                    width: Math.max(96, Math.max(2, audio.duration || duration) * pxPerSec),
-                  }}
-                >
-                  <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
-                    {audio.peaks.map((p, idx) => (
-                      <span
-                        key={idx}
-                        className="flex-1 bg-[#14202B]/80"
-                        style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
-                      />
-                    ))}
-                  </div>
-                  <span
-                    dir="auto"
-                    className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+            {/* Audio Track 1 (Closable) */}
+            {primaryAudioVisible && (
+              <div
+                onPointerDown={(e) => {
+                  if (!hasAudio) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerMove={(e) => {
+                  if (scrubbing && hasAudio) onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerUp={() => setScrubbing(false)}
+                className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027]"
+              >
+                {!hasAudio ? (
+                  <button
+                    type="button"
+                    onClick={() => audioFileInputRef.current?.click()}
+                    dir={isAr ? 'rtl' : 'ltr'}
+                    className="sticky left-2 right-2 my-1 h-[calc(100%-8px)] w-[min(420px,calc(100%-16px))] px-3 rounded-sm border border-dashed border-[#4A7AA8]/70 bg-[#223042]/40 hover:bg-[#2A3D55]/70 hover:border-[#E88224] text-[#C5CDD9] hover:text-[#E2E8F0] text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    {audio.name}
-                  </span>
-                </div>
-              )}
-            </div>
+                    <Plus className="w-3.5 h-3.5 text-[#E88224] shrink-0" />
+                    <span className="truncate">
+                      {isAr
+                        ? 'اضغط لإضافة صوت أو استخراج الصوت من فيديو'
+                        : 'Click to add audio or extract from a video'}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    onDoubleClick={() => audioFileInputRef.current?.click()}
+                    title={isAr ? 'انقر مرتين لتبديل الصوت أو اختيار فيديو' : 'Double-click to replace audio'}
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
+                      audio.muted
+                        ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
+                        : 'bg-[#2D4F6E] border-[#4A7AA8]'
+                    }`}
+                    style={{
+                      left: audio.start * pxPerSec,
+                      width: Math.max(96, Math.max(2, audio.duration || duration) * pxPerSec),
+                    }}
+                  >
+                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                      {audio.peaks.map((p, idx) => (
+                        <span
+                          key={idx}
+                          className="flex-1 bg-[#14202B]/80"
+                          style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      dir="auto"
+                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+                    >
+                      {audio.name}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Audio Track 2 (Optional & Closable — Teal) */}
+            {audio2 && (
+              <div
+                onPointerDown={(e) => {
+                  if (!hasAudio2) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setScrubbing(true);
+                  onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerMove={(e) => {
+                  if (scrubbing && hasAudio2) onSeek(clientXToTime(e.clientX));
+                }}
+                onPointerUp={() => setScrubbing(false)}
+                className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#152329]"
+              >
+                {!hasAudio2 ? (
+                  <button
+                    type="button"
+                    onClick={() => audio2FileInputRef.current?.click()}
+                    dir={isAr ? 'rtl' : 'ltr'}
+                    className="sticky left-2 right-2 my-1 h-[calc(100%-8px)] w-[min(420px,calc(100%-16px))] px-3 rounded-sm border border-dashed border-[#0EA5E9]/60 bg-[#0E7490]/20 hover:bg-[#0E7490]/40 hover:border-[#67E8F9] text-[#CFFAFE] hover:text-white text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+                    <span className="truncate">
+                      {isAr
+                        ? 'اضغط لإضافة صوت ثاني أو استخراج الصوت من فيديو'
+                        : 'Click to add second audio or extract from video'}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    onDoubleClick={() => audio2FileInputRef.current?.click()}
+                    title={isAr ? 'انقر مرتين لتبديل الصوت الثاني أو اختيار فيديو' : 'Double-click to replace audio 2'}
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
+                      audio2.muted
+                        ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
+                        : 'bg-[#0E7490] border-[#22D3EE]'
+                    }`}
+                    style={{
+                      left: audio2.start * pxPerSec,
+                      width: Math.max(96, Math.max(2, audio2.duration || duration) * pxPerSec),
+                    }}
+                  >
+                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                      {audio2.peaks.map((p, idx) => (
+                        <span
+                          key={idx}
+                          className="flex-1 bg-[#082F49]/80"
+                          style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      dir="auto"
+                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#ECFEFF]"
+                    >
+                      {audio2.name}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Bottom Timecode Ruler & Markers */}
             <div

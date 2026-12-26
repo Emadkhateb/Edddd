@@ -33,6 +33,9 @@ interface PreviewMonitorProps {
   aspectRatio: AspectRatio;
   safeZone: SafeZoneMode;
   compareSplit: number | null;
+  playbackSpeed: number;
+  inPoint: number | null;
+  outPoint: number | null;
   isEmpty?: boolean;
   locale: Locale;
   onTogglePlay: () => void;
@@ -40,6 +43,10 @@ interface PreviewMonitorProps {
   onStepFrame: (delta: number) => void;
   onToggleLoop: () => void;
   onToggleMute: () => void;
+  onPlaybackSpeedChange: (speed: number) => void;
+  onSetInPoint: () => void;
+  onSetOutPoint: () => void;
+  onClearInOut: () => void;
   onAspectChange: (ratio: AspectRatio) => void;
   onSafeZoneChange: (zone: SafeZoneMode) => void;
   onCompareSplitChange: (split: number | null) => void;
@@ -59,6 +66,9 @@ export function PreviewMonitor({
   aspectRatio,
   safeZone,
   compareSplit,
+  playbackSpeed,
+  inPoint,
+  outPoint,
   isEmpty = false,
   locale,
   onTogglePlay,
@@ -66,6 +76,10 @@ export function PreviewMonitor({
   onStepFrame,
   onToggleLoop,
   onToggleMute,
+  onPlaybackSpeedChange,
+  onSetInPoint,
+  onSetOutPoint,
+  onClearInOut,
   onAspectChange,
   onSafeZoneChange,
   onCompareSplitChange,
@@ -79,7 +93,7 @@ export function PreviewMonitor({
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const [previewMode, setPreviewMode] = useState<MonitorMode>('timeline');
-  const [playbackSpeed, setPlaybackSpeed] = useState<'0.5x' | '1x' | '1.5x' | '2x'>('1x');
+  const [monitorZoom, setMonitorZoom] = useState<'fit' | '50' | '100' | '150'>('fit');
 
   const ratioObj = ASPECT_RATIOS.find((r) => r.id === aspectRatio) || ASPECT_RATIOS[0];
 
@@ -123,6 +137,8 @@ export function PreviewMonitor({
   };
 
   const playheadPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const inPct = inPoint !== null && duration > 0 ? Math.min(100, Math.max(0, (inPoint / duration) * 100)) : null;
+  const outPct = outPoint !== null && duration > 0 ? Math.min(100, Math.max(0, (outPoint / duration) * 100)) : null;
   const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
@@ -277,9 +293,16 @@ export function PreviewMonitor({
             ref={canvasRef}
             width={ratioObj.width >= ratioObj.height ? 960 : Math.round((540 * ratioObj.width) / ratioObj.height)}
             height={ratioObj.width >= ratioObj.height ? Math.round((960 * ratioObj.height) / ratioObj.width) : 540}
-            className={`max-w-full max-h-full w-auto h-auto block bg-[#0D1117] border shadow-md ${
-              compareSplit !== null ? 'border-[#E88224]' : 'border-[#333A48]'
-            }`}
+            className={`block bg-[#0D1117] border shadow-md transition-transform duration-150 ${
+              monitorZoom === 'fit' ? 'max-w-full max-h-full w-auto h-auto' : 'max-w-none max-h-none w-auto h-auto'
+            } ${compareSplit !== null ? 'border-[#E88224]' : 'border-[#333A48]'}`}
+            style={
+              monitorZoom === 'fit'
+                ? undefined
+                : {
+                    height: `${monitorZoom === '50' ? 50 : monitorZoom === '100' ? 100 : 150}%`,
+                  }
+            }
           />
           {isEmpty && onImportClick && (
             <button
@@ -317,6 +340,12 @@ export function PreviewMonitor({
           ))}
         </div>
         <div className="h-1.5 bg-[#2A2F3A] rounded-full mb-0.5 relative">
+          {inPct !== null && outPct !== null && outPct > inPct && (
+            <div
+              className="absolute top-0 bottom-0 bg-[#E88224]/35 border-x border-[#E88224] rounded-[1px]"
+              style={{ left: `${inPct}%`, width: `${outPct - inPct}%` }}
+            />
+          )}
           <div className="h-full bg-[#E88224]/45 rounded-full" style={{ width: `${playheadPct}%` }} />
           <span
             className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-3.5 bg-[#E2E8F0] border border-[#DC4C3E] rounded-[1px]"
@@ -328,20 +357,64 @@ export function PreviewMonitor({
       {/* Classic Compact Transport Strip — Arabic RTL ordered */}
       <div className="h-8 [@media(max-height:520px)]:h-7 lg:h-9 shrink-0 px-2.5 bg-[#262B35] border-t border-[#14171D] flex items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-2 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0] hidden sm:inline">
-            {isAr ? 'ملاءمة' : 'Fit'}
-          </span>
           <select
-            value={playbackSpeed}
-            onChange={(e) => setPlaybackSpeed(e.target.value as '0.5x' | '1x' | '1.5x' | '2x')}
+            value={monitorZoom}
+            onChange={(e) => setMonitorZoom(e.target.value as 'fit' | '50' | '100' | '150')}
+            aria-label={isAr ? 'مقياس المعاينة' : 'Monitor zoom'}
+            className="hidden sm:inline px-1.5 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0]"
+          >
+            <option value="fit">{isAr ? 'ملاءمة' : 'Fit'}</option>
+            <option value="50">50%</option>
+            <option value="100">100%</option>
+            <option value="150">150%</option>
+          </select>
+          <select
+            value={String(playbackSpeed)}
+            onChange={(e) => onPlaybackSpeedChange(Number(e.target.value))}
             aria-label={isAr ? 'سرعة المعاينة' : 'Preview speed'}
             className="px-1.5 py-0.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-[#E2E8F0] font-mono"
           >
-            <option value="0.5x">0.5x</option>
-            <option value="1x">1x</option>
-            <option value="1.5x">1.5x</option>
-            <option value="2x">2x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1">1x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2x</option>
           </select>
+          <div className="hidden md:flex items-center gap-0.5 ms-1" dir="ltr">
+            <button
+              type="button"
+              onClick={onSetInPoint}
+              title={isAr ? 'تحديد نقطة البداية (I)' : 'Mark In (I)'}
+              className={`px-1.5 py-0.5 rounded-sm font-mono font-bold border text-[10px] ${
+                inPoint !== null
+                  ? 'bg-[#E88224]/25 border-[#E88224] text-[#F7B270]'
+                  : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#B3BCC9] hover:text-white'
+              }`}
+            >
+              [
+            </button>
+            <button
+              type="button"
+              onClick={onSetOutPoint}
+              title={isAr ? 'تحديد نقطة النهاية (O)' : 'Mark Out (O)'}
+              className={`px-1.5 py-0.5 rounded-sm font-mono font-bold border text-[10px] ${
+                outPoint !== null
+                  ? 'bg-[#E88224]/25 border-[#E88224] text-[#F7B270]'
+                  : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#B3BCC9] hover:text-white'
+              }`}
+            >
+              ]
+            </button>
+            {(inPoint !== null || outPoint !== null) && (
+              <button
+                type="button"
+                onClick={onClearInOut}
+                title={isAr ? 'إلغاء النطاق المحدد' : 'Clear In/Out'}
+                className="px-1 py-0.5 text-[10px] text-[#98A3B3] hover:text-rose-400"
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Center: Playback buttons mirrored properly in Arabic RTL */}

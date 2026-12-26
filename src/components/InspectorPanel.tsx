@@ -7,6 +7,7 @@ import {
   Music,
   Plus,
   RotateCcw,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Type,
@@ -35,7 +36,7 @@ import {
 } from '../types/editor';
 import { ScopesPanel } from './ScopesPanel';
 
-type ExtendedInspectorTab = InspectorTab | 'library' | 'titles';
+type ExtendedInspectorTab = InspectorTab | 'library' | 'transitions' | 'titles';
 
 interface InspectorPanelProps {
   activeTab: InspectorTab;
@@ -44,11 +45,15 @@ interface InspectorPanelProps {
   captions: CaptionItem[];
   assets: MediaAsset[];
   audio: AudioTrackState;
+  audio2: AudioTrackState | null;
   sourceCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   renderTick: number;
   locale: Locale;
   onUpdateClip: (id: string, updater: (clip: VideoClip) => VideoClip) => void;
+  onApplyTransitionToAll: (type: TransitionType, duration: number) => void;
   onUpdateAudio: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onUpdateAudio2: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onAddAudioTrack2: () => void;
   onAddAssetToTimeline: (asset: MediaAsset) => void;
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
@@ -123,11 +128,15 @@ export function InspectorPanel({
   captions,
   assets,
   audio,
+  audio2,
   sourceCanvasRef,
   renderTick,
   locale,
   onUpdateClip,
+  onApplyTransitionToAll,
   onUpdateAudio,
+  onUpdateAudio2,
+  onAddAudioTrack2,
   onAddAssetToTimeline,
   onAddCaption,
   onUpdateCaption,
@@ -146,7 +155,7 @@ export function InspectorPanel({
 
   const selectMode = (mode: ExtendedInspectorTab) => {
     setPanelMode(mode);
-    if (mode !== 'library' && mode !== 'titles') {
+    if (mode !== 'library' && mode !== 'titles' && mode !== 'transitions') {
       onTabChange(mode);
     }
   };
@@ -158,16 +167,18 @@ export function InspectorPanel({
 
   const railTools: { id: ExtendedInspectorTab; icon: React.ReactNode; label: string }[] = [
     { id: 'library', icon: <FolderOpen className="w-4 h-4" />, label: isAr ? 'المكتبة' : 'Library' },
+    { id: 'transitions', icon: <Shuffle className="w-4 h-4" />, label: isAr ? 'الانتقالات' : 'Transitions' },
     { id: 'color', icon: <SlidersHorizontal className="w-4 h-4" />, label: copy.tabColor },
     { id: 'motion', icon: <Zap className="w-4 h-4" />, label: copy.tabMotion },
     { id: 'composite', icon: <Layers className="w-4 h-4" />, label: copy.tabComposite },
     { id: 'titles', icon: <Type className="w-4 h-4" />, label: copy.captionTrack },
-    { id: 'audio', icon: <Music className="w-4 h-4" />, label: copy.tabAudio },
+    { id: 'audio', icon: <Music className="w-4 h-4" />, label: isAr ? 'مازج الصوت' : 'Audio Mixer' },
     { id: 'scopes', icon: <BarChart3 className="w-4 h-4" />, label: copy.tabScopes },
   ];
 
   const headerTabs: { id: ExtendedInspectorTab; label: string }[] = [
     { id: 'library', label: isAr ? 'المكتبة' : 'Library' },
+    { id: 'transitions', label: isAr ? 'انتقالات' : 'Transitions' },
     { id: 'color', label: isAr ? 'الألوان' : 'Color' },
     { id: 'composite', label: isAr ? 'الكروما' : 'Key/Mask' },
     { id: 'motion', label: isAr ? 'الحركة' : 'Motion' },
@@ -274,6 +285,68 @@ export function InspectorPanel({
                 ))}
               </div>
             </div>
+          ) : panelMode === 'transitions' ? (
+            <div className="space-y-2.5">
+              <div className="px-2 py-1 bg-[#2D333F] rounded-sm flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#E2E8F0]">
+                  {isAr ? 'مكتبة الانتقالات' : 'Transitions Library'}
+                </span>
+                {clip && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyTransitionToAll(clip.transitionIn, clip.transitionDuration)}
+                    className="px-2 py-0.5 rounded-sm bg-[#E88224] text-[#111419] font-semibold text-[10px] hover:bg-[#F29238]"
+                  >
+                    {isAr ? 'تطبيق للكل' : 'Apply All'}
+                  </button>
+                )}
+              </div>
+              {clip ? (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TRANSITION_OPTIONS.map((tr) => {
+                      const active = clip.transitionIn === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateClip(clip.id, (c) => ({ ...c, transitionIn: tr.id }))
+                          }
+                          className={`p-2 rounded-sm border text-start transition-colors flex flex-col gap-1 ${
+                            active
+                              ? 'bg-[#E88224]/20 border-[#E88224] text-[#F7B270]'
+                              : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#C5CDD9] hover:border-[#E88224]/60'
+                          }`}
+                        >
+                          <div className="h-6 rounded-sm bg-gradient-to-r from-[#2D4F6E] via-[#E88224]/50 to-[#3E6696] flex items-center justify-center text-[10px] font-bold text-white/90">
+                            ⇄
+                          </div>
+                          <span className="text-[11px] font-semibold truncate">
+                            {isAr ? tr.labelAr : tr.labelEn}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="pt-2 border-t border-[rgba(180,194,214,0.14)]">
+                    <ParameterRow
+                      label={isAr ? 'مدة الانتقال (ث)' : 'Duration (s)'}
+                      value={clip.transitionDuration}
+                      min={0.2}
+                      max={2}
+                      step={0.1}
+                      resetTo={0.7}
+                      onChange={(v) =>
+                        onUpdateClip(clip.id, (c) => ({ ...c, transitionDuration: v }))
+                      }
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="py-6 text-center text-xs text-[#98A3B3]">{copy.noClipSelected}</div>
+              )}
+            </div>
           ) : panelMode === 'titles' ? (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between pb-1.5 border-b border-[rgba(180,194,214,0.14)]">
@@ -315,45 +388,106 @@ export function InspectorPanel({
           ) : panelMode === 'scopes' ? (
             <ScopesPanel sourceCanvasRef={sourceCanvasRef} renderTick={renderTick} locale={locale} />
           ) : panelMode === 'audio' ? (
-            <div className="space-y-2.5">
-              <div className="px-2 py-1.5 bg-[#1B1F26] border border-[rgba(180,194,214,0.14)] rounded-sm flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-[#E2E8F0] truncate">{audio.name}</span>
-                <label className="flex items-center gap-1 text-[#98A3B3] shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={audio.muted}
-                    onChange={(e) => onUpdateAudio((a) => ({ ...a, muted: e.target.checked }))}
-                    className="accent-[#E88224]"
-                  />
-                  <span>{copy.mute}</span>
-                </label>
+            <div className="space-y-3">
+              {/* Track 1 Mixer Channel */}
+              <div className="p-2 bg-[#1B1F26] border border-[#4A7AA8]/45 rounded-sm space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] pb-1 border-b border-[rgba(180,194,214,0.12)]">
+                  <span className="font-semibold text-[#BAE6FD] truncate">
+                    {isAr ? `الصوت (1): ${audio.name}` : `Audio (1): ${audio.name}`}
+                  </span>
+                  <label className="flex items-center gap-1 text-[#98A3B3] shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={audio.muted}
+                      onChange={(e) => onUpdateAudio((a) => ({ ...a, muted: e.target.checked }))}
+                      className="accent-[#E88224]"
+                    />
+                    <span>{copy.mute}</span>
+                  </label>
+                </div>
+                <ParameterRow
+                  label={isAr ? 'مستوى الصوت' : 'Volume'}
+                  value={Math.round(audio.volume * 100)}
+                  min={0}
+                  max={100}
+                  resetTo={80}
+                  onChange={(v) => onUpdateAudio((a) => ({ ...a, volume: v / 100 }))}
+                />
+                <ParameterRow
+                  label={isAr ? 'تلاشي الدخول' : 'Fade In'}
+                  value={audio.fadeIn}
+                  min={0}
+                  max={4}
+                  step={0.1}
+                  resetTo={0.5}
+                  onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeIn: v }))}
+                />
+                <ParameterRow
+                  label={isAr ? 'تلاشي الخروج' : 'Fade Out'}
+                  value={audio.fadeOut}
+                  min={0}
+                  max={4}
+                  step={0.1}
+                  resetTo={0.5}
+                  onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeOut: v }))}
+                />
               </div>
-              <ParameterRow
-                label={isAr ? 'مستوى الصوت' : 'Volume'}
-                value={Math.round(audio.volume * 100)}
-                min={0}
-                max={100}
-                resetTo={80}
-                onChange={(v) => onUpdateAudio((a) => ({ ...a, volume: v / 100 }))}
-              />
-              <ParameterRow
-                label={isAr ? 'تلاشي الدخول' : 'Fade In'}
-                value={audio.fadeIn}
-                min={0}
-                max={4}
-                step={0.1}
-                resetTo={0.5}
-                onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeIn: v }))}
-              />
-              <ParameterRow
-                label={isAr ? 'تلاشي الخروج' : 'Fade Out'}
-                value={audio.fadeOut}
-                min={0}
-                max={4}
-                step={0.1}
-                resetTo={0.5}
-                onChange={(v) => onUpdateAudio((a) => ({ ...a, fadeOut: v }))}
-              />
+
+              {/* Track 2 Mixer Channel */}
+              {audio2 ? (
+                <div className="p-2 bg-[#14232A] border border-[#0EA5E9]/45 rounded-sm space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] pb-1 border-b border-[rgba(180,194,214,0.12)]">
+                    <span className="font-semibold text-[#A5F3FC] truncate">
+                      {isAr ? `الصوت (2): ${audio2.name}` : `Audio (2): ${audio2.name}`}
+                    </span>
+                    <label className="flex items-center gap-1 text-[#98A3B3] shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={audio2.muted}
+                        onChange={(e) => onUpdateAudio2((a) => ({ ...a, muted: e.target.checked }))}
+                        className="accent-[#0EA5E9]"
+                      />
+                      <span>{copy.mute}</span>
+                    </label>
+                  </div>
+                  <ParameterRow
+                    label={isAr ? 'مستوى الصوت' : 'Volume'}
+                    value={Math.round(audio2.volume * 100)}
+                    min={0}
+                    max={100}
+                    resetTo={90}
+                    onChange={(v) => onUpdateAudio2((a) => ({ ...a, volume: v / 100 }))}
+                  />
+                  <ParameterRow
+                    label={isAr ? 'تلاشي الدخول' : 'Fade In'}
+                    value={audio2.fadeIn}
+                    min={0}
+                    max={4}
+                    step={0.1}
+                    resetTo={0}
+                    onChange={(v) => onUpdateAudio2((a) => ({ ...a, fadeIn: v }))}
+                  />
+                  <ParameterRow
+                    label={isAr ? 'تلاشي الخروج' : 'Fade Out'}
+                    value={audio2.fadeOut}
+                    min={0}
+                    max={4}
+                    step={0.1}
+                    resetTo={0}
+                    onChange={(v) => onUpdateAudio2((a) => ({ ...a, fadeOut: v }))}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onAddAudioTrack2}
+                  className="w-full py-2 px-3 rounded-sm border border-dashed border-[#0EA5E9]/60 bg-[#0E7490]/15 hover:bg-[#0E7490]/35 text-[#A5F3FC] text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'إضافة حقل صوت ثاني للمازج' : 'Add Audio Track 2'}</span>
+                </button>
+              )}
+
               <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[rgba(180,194,214,0.14)]">
                 <button
                   type="button"

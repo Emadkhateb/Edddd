@@ -8,6 +8,43 @@ export interface RenderOptions {
   emptyStateText?: string;
   mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>;
   forceFullQuality?: boolean;
+  isPlaying?: boolean;
+}
+
+// Reusable offscreen canvas pool to eliminate per-frame GC stalls during video playback
+const offscreenPool: HTMLCanvasElement[] = [];
+function getOffscreen(slot: number, w: number, h: number): HTMLCanvasElement {
+  let c = offscreenPool[slot];
+  if (!c) {
+    c = document.createElement('canvas');
+    offscreenPool[slot] = c;
+  }
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  return c;
+}
+
+function buildFastCssFilter(clip: VideoClip): string {
+  const g = clip.grade;
+  const parts: string[] = [];
+  if (g.exposure !== 0) {
+    parts.push(`brightness(${Math.max(0.15, Math.pow(2, g.exposure / 75)).toFixed(3)})`);
+  }
+  if (g.contrast !== 0) {
+    parts.push(`contrast(${Math.max(0.2, (g.contrast + 100) / 100).toFixed(3)})`);
+  }
+  if (g.saturation !== 0) {
+    parts.push(`saturate(${Math.max(0, (g.saturation + 100) / 100).toFixed(3)})`);
+  }
+  if (g.temperature > 0) {
+    parts.push(`sepia(${Math.min(0.65, g.temperature / 140).toFixed(3)})`);
+  } else if (g.temperature < 0) {
+    parts.push(`hue-rotate(${Math.max(-25, g.temperature * 0.22).toFixed(1)}deg)`);
+  }
+  if (g.tint !== 0) {
+    parts.push(`hue-rotate(${(g.tint * 0.25).toFixed(1)}deg)`);
+  }
+  return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
 export function getClipProgress(clip: VideoClip, timelineTime: number): number {
@@ -223,24 +260,40 @@ function renderClipToOffscreen(
   w: number,
   h: number,
   timelineTime: number,
-  applyGrade: boolean
+  applyGrade: boolean,
+  slot = 0,
+  fastPlayback = false
 ): HTMLCanvasElement {
-  const off = document.createElement('canvas');
-  off.width = w;
-  off.height = h;
-  const oCtx = off.getContext('2d', { willReadFrequently: applyGrade });
+  const off = getOffscreen(slot, w, h);
+  const oCtx = off.getContext('2d', { willReadFrequently: applyGrade && !fastPlayback });
   if (!oCtx) return off;
 
+  oCtx.save();
+  oCtx.filter = 'none';
   oCtx.fillStyle = '#0D1117';
   oCtx.fillRect(0, 0, w, h);
 
   const progress = getClipProgress(clip, timelineTime);
-  drawTransformedMedia(oCtx, media, clip, w, h, progress);
-
-  if (applyGrade) {
-    applyPixelGradeAndChroma(oCtx, clip, w, h, timelineTime);
+  const useGpuFilter = applyGrade && fastPlayback && !clip.chromaKey.enabled;
+  if (useGpuFilter) {
+    oCtx.filter = buildFastCssFilter(clip);
+    drawTransformedMedia(oCtx, media, clip, w, h, progress);
+    oCtx.filter = 'none';
+    if (clip.grade.fade > 0) {
+      oCtx.fillStyle = `rgba(28, 32, 39, ${(clip.grade.fade / 100) * 0.45})`;
+      oCtx.fillRect(0, 0, w, h);
+    }
     drawVignette(oCtx, w, h, clip.grade.vignette);
+  } else {
+    drawTransformedMedia(oCtx, media, clip, w, h, progress);
+    if (applyGrade && hasPixelGrade(clip)) {
+      applyPixelGradeAndChroma(oCtx, clip, w, h, timelineTime);
+    }
+    if (applyGrade) {
+      drawVignette(oCtx, w, h, clip.grade.vignette);
+    }
   }
+  oCtx.restore();
   return off;
 }
 
@@ -418,97 +471,128 @@ function drawFramePass(
   w: number,
   h: number,
   mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
-  applyGrade: boolean
+  applyGrade: boolean,
+  fastPlayback = false
 ) {
   ctx.fillStyle = '#0D1117';
   ctx.fillRect(0, 0, w, h);
 
-  const sorted = [...project.clips].sort((a, b) => a.start - b.start);
+  const sorted = [...project.clips]
+    .filter((c) => (c.track ?? 1) === 1)
+    .sort((a, b) => a.start - b.start);
   const currentIdx = sorted.findIndex((c) => time >= c.start && time < c.start + c.duration);
   const activeClip = currentIdx >= 0 ? sorted[currentIdx] : sorted[sorted.length - 1];
-  if (!activeClip) return;
 
-  const media = mediaMap.get(activeClip.id) || mediaMap.get(activeClip.src);
-  if (!media) {
-    ctx.fillStyle = '#141921';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#8B949E';
-    ctx.font = '500 16px "IBM Plex Sans Arabic", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(activeClip.name, w / 2, h / 2);
-    return;
+  if (activeClip) {
+    const media = mediaMap.get(activeClip.id) || mediaMap.get(activeClip.src);
+    if (!media) {
+      ctx.fillStyle = '#141921';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#8B949E';
+      ctx.font = '500 16px "IBM Plex Sans Arabic", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(activeClip.name, w / 2, h / 2);
+    } else {
+      const prevClip = currentIdx > 0 ? sorted[currentIdx - 1] : null;
+      const elapsedInClip = time - activeClip.start;
+      const trDur = Math.max(0.15, Math.min(activeClip.transitionDuration, activeClip.duration * 0.45));
+      const inTransition =
+        activeClip.transitionIn !== 'none' && elapsedInClip < trDur && elapsedInClip >= 0;
+
+      const currentCanvas = renderClipToOffscreen(activeClip, media, w, h, time, applyGrade, 0, fastPlayback);
+
+      if (inTransition && prevClip) {
+        const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
+        const prevMedia = mediaMap.get(prevClip.id) || mediaMap.get(prevClip.src);
+        const prevCanvas = prevMedia
+          ? renderClipToOffscreen(
+              prevClip,
+              prevMedia,
+              w,
+              h,
+              prevClip.start + prevClip.duration - 0.02,
+              applyGrade,
+              1,
+              fastPlayback
+            )
+          : null;
+
+        if (prevCanvas) {
+          ctx.drawImage(prevCanvas, 0, 0, w, h);
+        }
+
+        ctx.save();
+        if (activeClip.transitionIn === 'crossfade') {
+          ctx.globalAlpha = t * activeClip.opacity;
+          ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (activeClip.transitionIn === 'dip-black') {
+          ctx.fillStyle = '#000000';
+          if (t < 0.5) {
+            ctx.globalAlpha = t * 2;
+            ctx.fillRect(0, 0, w, h);
+          } else {
+            ctx.drawImage(currentCanvas, 0, 0, w, h);
+            ctx.globalAlpha = (1 - t) * 2;
+            ctx.fillRect(0, 0, w, h);
+          }
+        } else if (activeClip.transitionIn === 'dip-white') {
+          ctx.fillStyle = '#FFFFFF';
+          if (t < 0.5) {
+            ctx.globalAlpha = t * 2;
+            ctx.fillRect(0, 0, w, h);
+          } else {
+            ctx.drawImage(currentCanvas, 0, 0, w, h);
+            ctx.globalAlpha = (1 - t) * 2;
+            ctx.fillRect(0, 0, w, h);
+          }
+        } else if (activeClip.transitionIn === 'wipe-right') {
+          ctx.beginPath();
+          ctx.rect(0, 0, w * t, h);
+          ctx.clip();
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (activeClip.transitionIn === 'wipe-up') {
+          ctx.beginPath();
+          ctx.rect(0, h * (1 - t), w, h * t);
+          ctx.clip();
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (activeClip.transitionIn === 'zoom-in') {
+          const z = 1.28 - 0.28 * t;
+          ctx.globalAlpha = t;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(z, z);
+          ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
+        } else if (activeClip.transitionIn === 'slide-left') {
+          ctx.drawImage(currentCanvas, (1 - t) * w, 0, w, h);
+        }
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.globalAlpha = activeClip.opacity;
+        ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
+        ctx.drawImage(currentCanvas, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
   }
 
-  const prevClip = currentIdx > 0 ? sorted[currentIdx - 1] : null;
-  const elapsedInClip = time - activeClip.start;
-  const trDur = Math.max(0.15, Math.min(activeClip.transitionDuration, activeClip.duration * 0.45));
-  const inTransition =
-    activeClip.transitionIn !== 'none' && elapsedInClip < trDur && elapsedInClip >= 0;
+  // Secondary Overlay / B-Roll Video & Image Track (Track 2)
+  if (project.secondaryVideoEnabled !== false && project.secondaryVideoVisible !== false) {
+    const overlayClips = project.clips
+      .filter((c) => c.track === 2 && time >= c.start && time < c.start + c.duration)
+      .sort((a, b) => a.start - b.start);
 
-  const currentCanvas = renderClipToOffscreen(activeClip, media, w, h, time, applyGrade);
-
-  if (inTransition && prevClip) {
-    const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
-    const prevMedia = mediaMap.get(prevClip.id) || mediaMap.get(prevClip.src);
-    const prevCanvas = prevMedia
-      ? renderClipToOffscreen(prevClip, prevMedia, w, h, prevClip.start + prevClip.duration - 0.02, applyGrade)
-      : null;
-
-    if (prevCanvas) {
-      ctx.drawImage(prevCanvas, 0, 0, w, h);
+    for (let idx = 0; idx < overlayClips.length; idx++) {
+      const overlay = overlayClips[idx];
+      const oMedia = mediaMap.get(overlay.id) || mediaMap.get(overlay.src);
+      if (!oMedia) continue;
+      const oCanvas = renderClipToOffscreen(overlay, oMedia, w, h, time, applyGrade, 2 + (idx % 2), fastPlayback);
+      ctx.save();
+      ctx.globalAlpha = overlay.opacity;
+      ctx.globalCompositeOperation = applyGrade ? overlay.blendMode : 'source-over';
+      ctx.drawImage(oCanvas, 0, 0, w, h);
+      ctx.restore();
     }
-
-    ctx.save();
-    if (activeClip.transitionIn === 'crossfade') {
-      ctx.globalAlpha = t * activeClip.opacity;
-      ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
-      ctx.drawImage(currentCanvas, 0, 0, w, h);
-    } else if (activeClip.transitionIn === 'dip-black') {
-      ctx.fillStyle = '#000000';
-      if (t < 0.5) {
-        ctx.globalAlpha = t * 2;
-        ctx.fillRect(0, 0, w, h);
-      } else {
-        ctx.drawImage(currentCanvas, 0, 0, w, h);
-        ctx.globalAlpha = (1 - t) * 2;
-        ctx.fillRect(0, 0, w, h);
-      }
-    } else if (activeClip.transitionIn === 'dip-white') {
-      ctx.fillStyle = '#FFFFFF';
-      if (t < 0.5) {
-        ctx.globalAlpha = t * 2;
-        ctx.fillRect(0, 0, w, h);
-      } else {
-        ctx.drawImage(currentCanvas, 0, 0, w, h);
-        ctx.globalAlpha = (1 - t) * 2;
-        ctx.fillRect(0, 0, w, h);
-      }
-    } else if (activeClip.transitionIn === 'wipe-right') {
-      ctx.beginPath();
-      ctx.rect(0, 0, w * t, h);
-      ctx.clip();
-      ctx.drawImage(currentCanvas, 0, 0, w, h);
-    } else if (activeClip.transitionIn === 'wipe-up') {
-      ctx.beginPath();
-      ctx.rect(0, h * (1 - t), w, h * t);
-      ctx.clip();
-      ctx.drawImage(currentCanvas, 0, 0, w, h);
-    } else if (activeClip.transitionIn === 'zoom-in') {
-      const z = 1.28 - 0.28 * t;
-      ctx.globalAlpha = t;
-      ctx.translate(w / 2, h / 2);
-      ctx.scale(z, z);
-      ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
-    } else if (activeClip.transitionIn === 'slide-left') {
-      ctx.drawImage(currentCanvas, (1 - t) * w, 0, w, h);
-    }
-    ctx.restore();
-  } else {
-    ctx.save();
-    ctx.globalAlpha = activeClip.opacity;
-    ctx.globalCompositeOperation = applyGrade ? activeClip.blendMode : 'source-over';
-    ctx.drawImage(currentCanvas, 0, 0, w, h);
-    ctx.restore();
   }
 }
 
@@ -545,17 +629,16 @@ export function renderProjectFrame(
   }
 
   // Main graded pass
-  drawFramePass(ctx, project, time, w, h, options.mediaMap, true);
+  const fastPlayback = Boolean(options.isPlaying && !options.forceFullQuality);
+  drawFramePass(ctx, project, time, w, h, options.mediaMap, true, fastPlayback);
 
   // Interactive Before/After split-wipe comparison curtain
   if (typeof options.compareSplit === 'number') {
     const splitX = Math.max(0, Math.min(w, options.compareSplit * w));
-    const origCanvas = document.createElement('canvas');
-    origCanvas.width = w;
-    origCanvas.height = h;
+    const origCanvas = getOffscreen(4, w, h);
     const oCtx = origCanvas.getContext('2d');
     if (oCtx) {
-      drawFramePass(oCtx, project, time, w, h, options.mediaMap, false);
+      drawFramePass(oCtx, project, time, w, h, options.mediaMap, false, fastPlayback);
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, splitX, h);

@@ -98,6 +98,7 @@ export interface VideoClip {
   motion: MotionSettings;
   volume: number; // 0 to 1
   muted: boolean;
+  track?: 1 | 2; // 1 = primary video track, 2 = overlay / B-roll track
 }
 
 export interface AudioTrackState {
@@ -158,6 +159,10 @@ export interface ProjectState {
   clips: VideoClip[];
   captions: CaptionItem[];
   audio: AudioTrackState;
+  audio2?: AudioTrackState | null;
+  primaryAudioVisible?: boolean;
+  secondaryVideoEnabled?: boolean;
+  secondaryVideoVisible?: boolean;
   markers: TimelineMarker[];
 }
 
