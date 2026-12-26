@@ -357,7 +357,7 @@ app.post('/api/ai/auto-edit', async (req, res) => {
   try {
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
-      system_instruction: `You are an elite film editor and creative director performing an automatic full montage.
+      system_instruction: `You are an elite film editor and creative director performing an automatic full EditFast-style montage.
 Analyze the provided timeline clips and user instructions, then return STRICTLY valid JSON matching the schema.
 Language for all human text (projectTitle, summary, captions, voiceoverScript, markers labels): ${langLabel}.
 Allowed transitionIn values: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
@@ -365,10 +365,13 @@ Allowed speedRamp values: "normal", "slow-mo", "hyper", "flash-in", "hero-slow",
 Allowed caption style values: "cinema", "bold-pop", "lower-third", "minimal".
 Rules:
 - Keep clipEdits containing EVERY clip id from the input list in the exact best storytelling order.
-- Each clip duration must be between 2.0 and 8.0 seconds based on requested pacing ("fast" ~2.2-3.5s, "medium" ~3.5-5s, "cinematic" ~4.5-7s).
-- Keep color grading subtle, cinematic, and cohesive across all clips.
-- Keep captions concise (3 to 7 words each) and fit cleanly within the cumulative clip durations.
-- Keep voiceoverScript natural and short enough to match the total timeline length (~2 words/sec in Arabic).`,
+- Each clip duration must be between 2.2 and 8.0 seconds for images/short clips (for a single long video, keep duration closer to its natural length up to 18s or let the editor split it into scenes).
+- Use noticeable percentage pan values for panXStart/panXEnd between -6 and 6 (NOT tiny decimals like 0.05).
+- Use visible scale zoom (scaleStart 1.0 to 1.05, scaleEnd 1.10 to 1.18).
+- Keep color grading clearly visible and cinematic across all clips (exposure -10..12, contrast 10..28, saturation 8..26, temperature -12..18, fade 0..14, vignette 12..28).
+- Generate 3 to 5 concise captions (3 to 7 words each) that span the full montage story from start to finish.
+- Always write a natural, energetic voiceoverScript (12 to 28 words) when voiceover is enabled.
+- Place 3 to 6 beat/scene markers spread across the montage.`,
       input: `Clips on timeline:\n${clipSummary}\n\nTarget mood: ${String(mood || 'سينمائي متوازن')}\nTarget pacing: ${String(pacing || 'medium')}\nEnabled features: ${JSON.stringify(requested)}\nUser instructions: ${String(prompt || 'اصنع مونتاجاً سينمائياً جذاباً ومتناسقاً جاهزاً للنشر.')}`,
       response_format: {
         type: 'text',

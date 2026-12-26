@@ -36,6 +36,7 @@ import {
   ProjectSnapshot,
   ProjectState,
   SafeZoneMode,
+  SilenceRegion,
   SpeedRampId,
   TimelineMarker,
   TransitionType,
@@ -47,6 +48,7 @@ import {
   analyzeAudioBuffer,
   detectBeatMarkersFromPeaks,
 } from './utils/audioAnalysis';
+import { generateBackgroundMusicWav } from './utils/musicGenerator';
 import { getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
 import {
   exportCMX3600EDL,
@@ -143,6 +145,7 @@ export default function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
+  const lastActiveClipIdBySrcRef = useRef<Map<string, string>>(new Map());
   const audioElRef = useRef<HTMLMediaElement | null>(null);
   const audio2ElRef = useRef<HTMLMediaElement | null>(null);
   const synthRef = useRef<AmbientSynthEngine>(new AmbientSynthEngine());
@@ -367,19 +370,30 @@ export default function App() {
           );
           const safeTarget = vid.duration ? Math.min(vid.duration - 0.02, target) : target;
 
+          const prevClipId = lastActiveClipIdBySrcRef.current.get(activeClip.src);
+          const clipSwitched = prevClipId !== activeClip.id;
+          lastActiveClipIdBySrcRef.current.set(activeClip.src, activeClip.id);
+
           if (playingNow) {
             if (Math.abs(vid.playbackRate - clipRate) > 0.02) {
               vid.playbackRate = clipRate;
             }
             if (vid.paused) {
               try {
-                if (Math.abs(vid.currentTime - safeTarget) > 0.25) {
+                if (Math.abs(vid.currentTime - safeTarget) > 0.18) {
                   vid.currentTime = safeTarget;
                 }
               } catch {
                 // ignore seek before metadata
               }
               vid.play().catch(() => undefined);
+            } else if (clipSwitched && Math.abs(vid.currentTime - safeTarget) > 0.15) {
+              // Instant frame-accurate jump cut when crossing into a new split segment
+              try {
+                vid.currentTime = safeTarget;
+              } catch {
+                // ignore
+              }
             } else if (Math.abs(vid.currentTime - safeTarget) > 0.65) {
               // Only re-sync on large drift so hardware decoding stays silky smooth
               try {
@@ -1010,12 +1024,14 @@ export default function App() {
     [selectedClip, commitProject, locale, showToast]
   );
 
-  // One-click AI Auto-Montage execution
+  // One-click AI Auto-Montage execution (cuts real silences, Reels captions, motion/zoom/transitions/color, clean audio + real music bed + optional voiceover)
   const handleApplyAutoEdit = useCallback(
     async (
       plan: AutoEditPlan,
       features: AutoEditFeatures,
-      voiceover?: { audioBase64: string; mimeType: string; script: string }
+      voiceover?: { audioBase64: string; mimeType: string; script: string },
+      pacing: 'fast' | 'medium' | 'cinematic' = 'fast',
+      detectedSilences: SilenceRegion[] = []
     ) => {
       const validTransitions: TransitionType[] = [
         'none',
@@ -1027,6 +1043,13 @@ export default function App() {
         'zoom-in',
         'slide-left',
       ];
+      const crispTransitions: TransitionType[] = [
+        'zoom-in',
+        'wipe-right',
+        'slide-left',
+        'crossfade',
+        'dip-black',
+      ];
       const validRamps: SpeedRampId[] = [
         'normal',
         'slow-mo',
@@ -1036,13 +1059,22 @@ export default function App() {
         'ease-out',
         'montage',
       ];
+      const defaultRamps: SpeedRampId[] =
+        pacing === 'fast'
+          ? ['flash-in', 'montage', 'hyper']
+          : pacing === 'cinematic'
+            ? ['hero-slow', 'slow-mo', 'ease-out']
+            : ['ease-out', 'hero-slow', 'normal'];
       const validStyles: CaptionStyleId[] = ['cinema', 'bold-pop', 'lower-third', 'minimal'];
       const clamp = (n: unknown, min: number, max: number, fallback: number) => {
         const val = Number(n);
         return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
       };
 
-      const existingMap = new Map<string, VideoClip>(project.clips.map((c) => [c.id, c]));
+      // Keep Track 2 overlay clips untouched while intelligently editing Track 1
+      const overlayClips = project.clips.filter((c) => c.track === 2);
+      const track1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
+      const existingMap = new Map<string, VideoClip>(track1Clips.map((c) => [c.id, c]));
       const orderedIds: string[] = [];
       const editMap = new Map<string, NonNullable<AutoEditPlan['clipEdits']>[number]>();
       (plan.clipEdits || []).forEach((edit) => {
@@ -1051,123 +1083,265 @@ export default function App() {
           editMap.set(edit.clipId, edit);
         }
       });
-      project.clips.forEach((c) => {
+      track1Clips.forEach((c) => {
         if (!editMap.has(c.id)) orderedIds.push(c.id);
       });
 
-      const nextDurMultiplier = features.autoCutSilence ? 0.86 : 1;
-      let cursor = 0;
-      const updatedClips: VideoClip[] = orderedIds.map((id, idx) => {
+      const targetSegDur = pacing === 'fast' ? 3.0 : pacing === 'cinematic' ? 5.2 : 4.0;
+      const splitThreshold = pacing === 'fast' ? 5.2 : pacing === 'cinematic' ? 8.2 : 6.6;
+      const trDefaultDur = pacing === 'fast' ? 0.38 : pacing === 'cinematic' ? 0.7 : 0.52;
+      const canAutoSplit =
+        features.autoPacing ||
+        features.autoTransitions ||
+        features.autoMotion ||
+        features.autoCutSilence;
+
+      // Expand any long video clip into multiple crisp dynamic scenes across its REAL sourceDuration
+      const expanded: { clip: VideoClip; edit?: NonNullable<AutoEditPlan['clipEdits']>[number]; segSourceIn: number; segDur: number }[] = [];
+      for (const id of orderedIds) {
         const clip = existingMap.get(id)!;
         const edit = editMap.get(id);
-        const rawDur =
-          features.autoPacing && edit?.duration
-            ? clamp(edit.duration, 2, 10, clip.duration)
-            : clip.duration;
-        const nextDur = Number(Math.max(1.6, rawDur * nextDurMultiplier).toFixed(2));
-        const transitionIn =
-          features.autoTransitions && idx > 0 && edit?.transitionIn && validTransitions.includes(edit.transitionIn)
+        const fullSourceDur = Math.max(clip.duration, clip.sourceDuration || clip.duration);
+
+        if (clip.kind === 'video' && features.autoCutSilence && detectedSilences.length > 0 && orderedIds.indexOf(id) === 0 && clip.duration >= 4) {
+          // Cut out REAL detected silence intervals inside the video while keeping all spoken moments
+          const clipEnd = (clip.sourceIn || 0) + clip.duration;
+          let pos = clip.sourceIn || 0;
+          const voicedRanges: { start: number; dur: number }[] = [];
+          const sortedSil = [...detectedSilences]
+            .filter((s) => s.end > pos + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.45)
+            .sort((a, b) => a.start - b.start);
+
+          for (const sil of sortedSil) {
+            const segEnd = Math.max(pos, Math.min(clipEnd, sil.start + 0.08));
+            if (segEnd - pos >= 0.8) {
+              voicedRanges.push({ start: pos, dur: segEnd - pos });
+            }
+            pos = Math.max(pos, sil.end - 0.06);
+          }
+          if (clipEnd - pos >= 0.8) {
+            voicedRanges.push({ start: pos, dur: clipEnd - pos });
+          }
+
+          if (voicedRanges.length >= 2) {
+            voicedRanges.slice(0, 8).forEach((vr) => {
+              expanded.push({
+                clip,
+                edit,
+                segSourceIn: Number(vr.start.toFixed(2)),
+                segDur: Number(Math.max(1.2, vr.dur).toFixed(2)),
+              });
+            });
+            continue;
+          }
+        }
+
+        if (clip.kind === 'video' && canAutoSplit && clip.duration >= splitThreshold) {
+          const segCount = Math.min(7, Math.max(3, Math.round(clip.duration / targetSegDur)));
+          const silenceTrim = features.autoCutSilence ? 0.25 : 0;
+          const totalGap = silenceTrim * (segCount - 1);
+          const usableTotal = Math.max(segCount * 1.6, clip.duration - totalGap);
+          const segDur = Number((usableTotal / segCount).toFixed(2));
+          let srcCursor = clip.sourceIn || 0;
+
+          for (let s = 0; s < segCount; s++) {
+            const safeSrcIn = Math.max(0, Math.min(fullSourceDur - Math.min(fullSourceDur, segDur), srcCursor));
+            expanded.push({
+              clip,
+              edit,
+              segSourceIn: Number(safeSrcIn.toFixed(2)),
+              segDur: Number(Math.max(1.5, segDur).toFixed(2)),
+            });
+            srcCursor += segDur + silenceTrim;
+          }
+        } else {
+          const rawDur =
+            features.autoPacing && clip.kind === 'image' && edit?.duration
+              ? clamp(edit.duration, 2.0, 8.0, clip.duration)
+              : features.autoPacing && clip.kind === 'video' && edit?.duration && clip.duration <= 8
+                ? clamp(edit.duration, 2.0, Math.max(2.0, clip.duration), clip.duration)
+                : clip.duration;
+          const nextDur = features.autoCutSilence
+            ? Number(Math.max(1.6, rawDur * 0.9).toFixed(2))
+            : Number(Math.max(1.6, rawDur).toFixed(2));
+          expanded.push({
+            clip,
+            edit,
+            segSourceIn: clip.sourceIn || 0,
+            segDur: nextDur,
+          });
+        }
+      }
+
+      const stamp = Date.now();
+      let cursor = 0;
+      const updatedTrack1: VideoClip[] = expanded.map(({ clip, edit, segSourceIn, segDur }, idx) => {
+        const aiTransition =
+          edit?.transitionIn && edit.transitionIn !== 'none' && validTransitions.includes(edit.transitionIn)
             ? edit.transitionIn
-            : features.autoTransitions && idx > 0
-              ? 'crossfade'
+            : null;
+        const transitionIn: TransitionType =
+          features.autoTransitions && idx > 0
+            ? idx === 1 && aiTransition
+              ? aiTransition
+              : crispTransitions[idx % crispTransitions.length]
+            : idx === 0
+              ? 'none'
               : clip.transitionIn;
-        const transitionDuration =
-          features.autoTransitions && edit?.transitionDuration
-            ? Number(clamp(edit.transitionDuration, 0.25, 1.4, 0.6).toFixed(2))
-            : clip.transitionDuration;
+        const transitionDuration = features.autoTransitions
+          ? Number(clamp(edit?.transitionDuration, 0.25, 1.2, trDefaultDur).toFixed(2))
+          : clip.transitionDuration;
+
+        // Alternate Ken Burns zoom & pan so every scene visibly moves
+        const zoomInScene = idx % 2 === 0;
+        const rawPanStart = Number(edit?.panXStart);
+        const rawPanEnd = Number(edit?.panXEnd);
+        const hasRealPan = Number.isFinite(rawPanStart) && Math.abs(rawPanStart) >= 1 && Math.abs(rawPanEnd) >= 1;
         const motion = features.autoMotion
           ? {
               ...clip.motion,
-              scaleStart: Number(clamp(edit?.scaleStart, 1, 1.25, 1).toFixed(2)),
-              scaleEnd: Number(clamp(edit?.scaleEnd, 1, 1.3, 1.12).toFixed(2)),
-              panXStart: Math.round(clamp(edit?.panXStart, -12, 12, idx % 2 === 0 ? -3 : 3)),
-              panXEnd: Math.round(clamp(edit?.panXEnd, -12, 12, idx % 2 === 0 ? 3 : -3)),
+              speed: 1, // Keep native 1x decoding smooth & audio-synced
+              scaleStart: zoomInScene ? 1.0 : 1.14,
+              scaleEnd: zoomInScene ? 1.15 : 1.02,
+              panXStart: hasRealPan
+                ? Math.round(clamp(rawPanStart, -8, 8, zoomInScene ? -4 : 4))
+                : zoomInScene
+                  ? -4
+                  : 4,
+              panXEnd: hasRealPan
+                ? Math.round(clamp(rawPanEnd, -8, 8, zoomInScene ? 4 : -4))
+                : zoomInScene
+                  ? 4
+                  : -4,
               speedRamp:
-                edit?.speedRamp && validRamps.includes(edit.speedRamp)
+                idx === 0 && edit?.speedRamp && validRamps.includes(edit.speedRamp)
                   ? edit.speedRamp
-                  : 'ease-out',
+                  : defaultRamps[idx % defaultRamps.length],
             }
           : clip.motion;
+
         const grade = features.autoColor
           ? {
               ...clip.grade,
-              exposure: Math.round(clamp(edit?.exposure, -35, 35, 4)),
-              contrast: Math.round(clamp(edit?.contrast, -20, 45, 14)),
-              saturation: Math.round(clamp(edit?.saturation, -50, 40, 8)),
-              temperature: Math.round(clamp(edit?.temperature, -40, 40, 6)),
-              fade: Math.round(clamp(edit?.fade, 0, 30, 6)),
-              vignette: Math.round(clamp(edit?.vignette, 0, 45, 16)),
+              exposure: Math.round(clamp(edit?.exposure, -20, 20, 5)),
+              contrast: Math.round(clamp(edit?.contrast, 8, 36, 18)),
+              saturation: Math.round(clamp(edit?.saturation, -20, 36, 14)),
+              temperature: Math.round(clamp(edit?.temperature, -24, 24, 8)),
+              fade: Math.round(clamp(edit?.fade, 0, 18, 5)),
+              vignette: Math.round(clamp(edit?.vignette, 10, 34, 18)),
               lutId: 'custom',
             }
           : clip.grade;
 
         const outClip: VideoClip = {
           ...clip,
+          id: expanded.length > track1Clips.length ? `ai-scene-${stamp}-${idx}` : clip.id,
           start: Number(cursor.toFixed(2)),
-          duration: nextDur,
+          duration: segDur,
+          sourceIn: segSourceIn,
+          sourceDuration: Math.max(clip.sourceDuration || clip.duration, segSourceIn + segDur),
           transitionIn,
           transitionDuration,
           motion,
           grade,
+          track: 1,
         };
-        cursor += nextDur;
+        cursor += segDur;
         return outClip;
       });
 
-      const totalLen = Math.max(2, cursor);
+      const totalLen = Math.max(2, Number(cursor.toFixed(2)));
+      const ctaDur = features.addCtaCard ? Math.min(2.4, totalLen * 0.32) : 0;
+      const captionSpaceEnd = Math.max(1.2, totalLen - (features.addCtaCard ? ctaDur + 0.1 : 0.1));
+
+      // Distribute captions evenly across the ENTIRE montage so none stop early or extend past the video
+      const rawCaptions =
+        features.autoCaptions && Array.isArray(plan.captions)
+          ? plan.captions.filter((c) => c && typeof c.text === 'string' && c.text.trim())
+          : [];
+
       const baseCaptions: CaptionItem[] =
-        features.autoCaptions && Array.isArray(plan.captions) && plan.captions.length > 0
-          ? plan.captions
-              .filter((c) => c && typeof c.text === 'string' && c.text.trim())
-              .map((c, i) => {
-                const start = Number(clamp(c.start, 0, Math.max(0.1, totalLen - 0.8), i * 2.2).toFixed(2));
-                const end = Number(clamp(c.end, start + 0.8, totalLen, Math.min(totalLen, start + 2.4)).toFixed(2));
-                return {
-                  id: `ai-cap-${Date.now()}-${i}`,
-                  text: c.text.trim(),
-                  start,
-                  end,
-                  style: features.wordByWord
-                    ? 'bold-pop'
-                    : c.style && validStyles.includes(c.style)
-                      ? c.style
-                      : 'cinema',
-                  positionY: 84,
-                  fontScale: 1,
-                  color: '#FFFFFF',
-                };
-              })
+        rawCaptions.length > 0
+          ? rawCaptions.map((c, i) => {
+              const slotDur = captionSpaceEnd / rawCaptions.length;
+              const start = Number((i * slotDur + 0.08).toFixed(2));
+              const end = Number(Math.max(start + 0.7, Math.min(captionSpaceEnd, (i + 1) * slotDur - 0.06)).toFixed(2));
+              return {
+                id: `ai-cap-${stamp}-${i}`,
+                text: c.text.trim(),
+                start,
+                end,
+                style: features.wordByWord
+                  ? 'bold-pop'
+                  : c.style && validStyles.includes(c.style)
+                    ? c.style
+                    : 'cinema',
+                positionY: 84,
+                fontScale: 1,
+                color: '#FFFFFF',
+              };
+            })
           : features.wordByWord
-            ? project.captions.map((c) => ({ ...c, style: 'bold-pop' as CaptionStyleId }))
+            ? project.captions.map((c) => ({
+                ...c,
+                start: Math.max(0, Math.min(totalLen - 0.8, c.start)),
+                end: Math.max(0.8, Math.min(totalLen, c.end)),
+                style: 'bold-pop' as CaptionStyleId,
+              }))
             : project.captions;
 
       const nextCaptions: CaptionItem[] = features.addCtaCard
         ? [
             ...baseCaptions,
             {
-              id: `ai-cta-${Date.now()}`,
+              id: `ai-cta-${stamp}`,
               text: locale === 'ar' ? 'تابعنا للمزيد ولا تنسَ الإعجاب' : 'Follow & Like for More',
-              start: Number(Math.max(0, totalLen - 2.3).toFixed(2)),
-              end: Number(totalLen.toFixed(2)),
+              start: Number(Math.max(0, totalLen - ctaDur).toFixed(2)),
+              end: totalLen,
               style: 'lower-third',
-              positionY: 80,
+              positionY: 78,
               fontScale: 0.96,
               color: '#FFFFFF',
             },
           ]
         : baseCaptions;
 
-      const nextMarkers: TimelineMarker[] =
-        features.autoMarkers && Array.isArray(plan.markers) && plan.markers.length > 0
-          ? plan.markers.map((m, i) => ({
-              id: `ai-mk-${Date.now()}-${i}`,
-              time: Number(clamp(m.time, 0, totalLen, i * 2).toFixed(2)),
-              label: m.label || (locale === 'ar' ? 'مشهد' : 'Beat'),
+      // Place markers right on each real scene cut when auto-splitting, otherwise clamp AI markers
+      const nextMarkers: TimelineMarker[] = features.autoMarkers
+        ? updatedTrack1.length > 1
+          ? updatedTrack1.map((c, i) => ({
+              id: `ai-mk-${stamp}-${i}`,
+              time: c.start,
+              label:
+                (Array.isArray(plan.markers) && plan.markers[i]?.label) ||
+                (locale === 'ar' ? `مشهد ${i + 1}` : `Scene ${i + 1}`),
               kind: 'beat',
             }))
-          : project.markers;
+          : Array.isArray(plan.markers) && plan.markers.length > 0
+            ? plan.markers.map((m, i) => ({
+                id: `ai-mk-${stamp}-${i}`,
+                time: Number(clamp(m.time, 0, totalLen, i * 2).toFixed(2)),
+                label: m.label || (locale === 'ar' ? 'مشهد' : 'Beat'),
+                kind: 'beat',
+              }))
+            : project.markers
+        : project.markers;
 
+      // Non-destructive audio handling: clean original sound + real generated music bed + optional AI Voiceover!
+      const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
       let nextAudio: AudioTrackState = project.audio;
+      let nextAudio2: AudioTrackState | null = project.audio2 ?? null;
+      let nextPrimaryAudioVisible = project.primaryAudioVisible !== false;
+      let addedVoiceover = false;
+      let addedMusic = false;
+
+      if (hasExistingRealAudio) {
+        nextAudio = {
+          ...project.audio,
+          duration: Math.min(project.audio.duration || totalLen, totalLen),
+        };
+      }
+
       if (voiceover?.audioBase64) {
         try {
           const byteChars = atob(voiceover.audioBase64);
@@ -1181,46 +1355,105 @@ export default function App() {
           let audioDur = totalLen;
           try {
             const analysis = await analyzeAudioBuffer(audioUrl, 108);
-            peaks = analysis.peaks;
-            audioDur = Math.max(2, Number(analysis.duration.toFixed(2)));
+            if (analysis.peaks.length > 0) peaks = analysis.peaks;
+            if (analysis.duration > 0.3) audioDur = Number(analysis.duration.toFixed(2));
           } catch {
             // keep fallback peaks
           }
-          nextAudio = {
-            id: `ai-vo-${Date.now()}`,
+          const voiceTrack: AudioTrackState = {
+            id: `ai-vo-${stamp}`,
             name: locale === 'ar' ? 'تعليق صوتي ذكي' : 'AI Voiceover',
             src: audioUrl,
             isAmbientSynth: false,
             start: 0,
             duration: audioDur,
-            volume: 0.95,
-            fadeIn: 0.15,
-            fadeOut: 0.4,
+            volume: 1,
+            fadeIn: 0.12,
+            fadeOut: 0.35,
             muted: false,
             peaks,
           };
+          if (hasExistingRealAudio) {
+            nextAudio = { ...nextAudio, volume: Math.min(nextAudio.volume, 0.38) };
+            nextAudio2 = voiceTrack;
+          } else {
+            nextAudio = voiceTrack;
+            nextPrimaryAudioVisible = true;
+          }
+          addedVoiceover = true;
         } catch {
           // ignore voiceover decode error
         }
       }
 
+      // Generate a real, clean, royalty-free WAV music bed matched to pacing
+      if (features.autoMusic) {
+        try {
+          const music = generateBackgroundMusicWav(totalLen, pacing);
+          const musicTrack: AudioTrackState = {
+            id: `ai-music-${stamp}`,
+            name:
+              pacing === 'fast'
+                ? locale === 'ar'
+                  ? 'مزيكا ريلز حماسية'
+                  : 'Reels Beat Bed'
+                : pacing === 'cinematic'
+                  ? locale === 'ar'
+                    ? 'مزيكا سينمائية هادئة'
+                    : 'Cinema Ambient Bed'
+                  : locale === 'ar'
+                    ? 'مزيكا دافئة متوازنة'
+                    : 'Warm Groove Bed',
+            src: music.url,
+            isAmbientSynth: false,
+            start: 0,
+            duration: music.duration,
+            volume: addedVoiceover || hasExistingRealAudio ? 0.28 : 0.72,
+            fadeIn: 0.3,
+            fadeOut: 0.65,
+            muted: false,
+            peaks: music.peaks,
+          };
+          if (!hasExistingRealAudio && !addedVoiceover) {
+            nextAudio = musicTrack;
+            nextPrimaryAudioVisible = true;
+            addedMusic = true;
+          } else if (!addedVoiceover || !hasExistingRealAudio) {
+            nextAudio2 = musicTrack;
+            addedMusic = true;
+          }
+        } catch {
+          // ignore synthesis failure
+        }
+      }
+
+      lastActiveClipIdBySrcRef.current.clear();
+      setInPoint(null);
+      setOutPoint(null);
       commitProject((prev) => ({
         ...prev,
         title: plan.projectTitle?.trim() || prev.title,
-        clips: updatedClips,
+        clips: [...updatedTrack1, ...overlayClips],
         captions: nextCaptions,
         markers: nextMarkers,
         audio: nextAudio,
+        audio2: nextAudio2,
+        primaryAudioVisible: nextPrimaryAudioVisible,
       }));
-      setSelectedClipId(updatedClips[0]?.id ?? null);
+      setSelectedClipId(updatedTrack1[0]?.id ?? null);
       setCurrentTime(0);
       timeRef.current = 0;
       setActiveTab('editor');
+      // Immediately play the finished montage so the user sees & hears all edits live
+      setIsPlaying(true);
       showToast(
-        plan.summary?.trim() ||
-          (locale === 'ar'
-            ? 'اكتمل المونتاج الذكي! يمكنك التشغيل الآن أو التراجع بأي وقت.'
-            : 'Auto-montage complete! Press Play to preview.')
+        locale === 'ar'
+          ? `جاهز! ${updatedTrack1.length} مشاهد${features.autoCaptions ? ' + كابشن ريلز' : ''}${
+              features.autoMotion ? ' + زووم ومؤثرات' : ''
+            }${addedMusic ? ' + مزيكا' : ''}${addedVoiceover ? ' + تعليق صوتي' : ''}`
+          : `Ready! ${updatedTrack1.length} scenes${addedMusic ? ' + music' : ''}${
+              addedVoiceover ? ' + voiceover' : ''
+            }`
       );
     },
     [project, commitProject, locale, showToast]
@@ -2303,6 +2536,30 @@ export default function App() {
         locale={locale}
         onClose={() => setAutoEditOpen(false)}
         onImportClick={() => setActiveTab('media')}
+        onImportVideoDirect={async (file) => {
+          const url = URL.createObjectURL(file);
+          const isVideo = file.type.startsWith('video/');
+          let dur = 4.5;
+          if (isVideo) {
+            dur = await new Promise<number>((resolve) => {
+              const el = document.createElement('video');
+              el.preload = 'metadata';
+              el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
+              el.onerror = () => resolve(5);
+              el.src = url;
+            });
+          }
+          const newAsset: MediaAsset = {
+            id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name.replace(/\.[^/.]+$/, ''),
+            kind: isVideo ? 'video' : 'image',
+            src: url,
+            duration: dur,
+            isBlob: true,
+          };
+          setAssets((prev) => [newAsset, ...prev]);
+          await handleAddAssetToTimeline(newAsset);
+        }}
         onApplyAutoEdit={handleApplyAutoEdit}
       />
 
