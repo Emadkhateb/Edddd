@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { Download, Play, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Download, Loader2, Play, Plus, Subtitles, Trash2, Upload } from 'lucide-react';
 import { CAPTION_STYLES, UI_COPY, formatShortTime } from '../data/presets';
 import { CaptionItem, CaptionStyleId, Locale } from '../types/editor';
 
@@ -16,6 +16,7 @@ interface CaptionsViewProps {
   onImportSRT: (text: string) => void;
   onExportSRT: () => void;
   onExportVTT: () => void;
+  onAutoTranscribeVideo?: (onStatus: (msg: string) => void) => Promise<{ count: number; error: string | null }>;
 }
 
 export function CaptionsView({
@@ -31,10 +32,31 @@ export function CaptionsView({
   onImportSRT,
   onExportSRT,
   onExportVTT,
+  onAutoTranscribeVideo,
 }: CaptionsViewProps) {
   const copy = UI_COPY[locale];
   const fileRef = useRef<HTMLInputElement>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
   const sorted = [...captions].sort((a, b) => a.start - b.start);
+
+  const handleAutoTranscribe = async () => {
+    if (!onAutoTranscribeVideo || transcribing) return;
+    setTranscribing(true);
+    setTranscribeErr(null);
+    setStatusMsg(locale === 'ar' ? 'جاري تحليل صوت الفيديو…' : 'Analyzing video audio…');
+    try {
+      const res = await onAutoTranscribeVideo((m) => setStatusMsg(m));
+      if (res.error) {
+        setTranscribeErr(res.error);
+      } else {
+        setStatusMsg('');
+      }
+    } finally {
+      setTranscribing(false);
+    }
+  };
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -54,12 +76,35 @@ export function CaptionsView({
             </h1>
             <p className="text-sm text-[#8B949E]">
               {locale === 'ar'
-                ? 'حرّر النصوص بتزامن لحظي مع المؤشر الزمني، وصدّر أو استورد ملفات SRT و VTT.'
-                : 'Edit synced captions with RTL shaping and import or export standard SRT / VTT files.'}
+                ? 'فرّغ كلام الفيديو تلقائياً أو حرّر النصوص بتزامن لحظي، وصدّر أو استورد ملفات SRT و VTT.'
+                : 'Auto-transcribe spoken video words or edit synced RTL captions and SRT / VTT files.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {onAutoTranscribeVideo && (
+              <button
+                type="button"
+                disabled={transcribing}
+                onClick={handleAutoTranscribe}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#0D1117] hover:bg-[#97C96D] disabled:opacity-60 whitespace-nowrap"
+              >
+                {transcribing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Subtitles className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {transcribing
+                    ? locale === 'ar'
+                      ? 'جاري التفريغ…'
+                      : 'Transcribing…'
+                    : locale === 'ar'
+                      ? 'تفريغ كلام الفيديو'
+                      : 'Auto-Transcribe'}
+                </span>
+              </button>
+            )}
             <input ref={fileRef} type="file" accept=".srt,.vtt,.txt" className="hidden" onChange={handleFile} />
             <button
               type="button"
@@ -96,16 +141,41 @@ export function CaptionsView({
           </div>
         </div>
 
+        {transcribing && statusMsg && (
+          <div className="p-3 rounded-md bg-[#E59838]/12 border border-[#E59838]/40 text-xs text-[#F5D08A] flex items-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <span>{statusMsg}</span>
+          </div>
+        )}
+
+        {transcribeErr && !transcribing && (
+          <div className="p-3 rounded-md bg-rose-500/12 border border-rose-500/40 text-xs text-rose-200">
+            {transcribeErr}
+          </div>
+        )}
+
         {sorted.length === 0 ? (
           <div className="py-12 text-center space-y-3 border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">
             <p className="text-sm text-[#8B949E]">{copy.noCaptionsYet}</p>
-            <button
-              type="button"
-              onClick={onAddCaption}
-              className="px-4 py-2 text-xs font-semibold rounded bg-[#E59838] text-[#0D1117]"
-            >
-              {copy.addCaption}
-            </button>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              {onAutoTranscribeVideo && (
+                <button
+                  type="button"
+                  disabled={transcribing}
+                  onClick={handleAutoTranscribe}
+                  className="px-4 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#0D1117] hover:bg-[#97C96D] disabled:opacity-60"
+                >
+                  {locale === 'ar' ? 'تفريغ كلام الفيديو تلقائياً' : 'Auto-Transcribe Video'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onAddCaption}
+                className="px-4 py-2 text-xs font-semibold rounded bg-[#E59838] text-[#0D1117]"
+              >
+                {copy.addCaption}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">

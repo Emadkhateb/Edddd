@@ -328,6 +328,15 @@ app.post('/api/ai/viral-pack', async (req, res) => {
   }
 });
 
+async function runFfmpegToWav(inPath: string, outPath: string, withFilters: boolean): Promise<void> {
+  const args = ['-y', '-i', inPath, '-map', '0:a:0?', '-vn', '-ac', '1', '-ar', '16000', '-t', '120'];
+  if (withFilters) {
+    args.push('-af', 'highpass=f=80,lowpass=f=8000,dynaudnorm=f=150:g=15');
+  }
+  args.push('-c:a', 'pcm_s16le', outPath);
+  await execFileAsync('ffmpeg', args, { timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+}
+
 async function extractCleanWavWithFfmpeg(inputBuffer: Buffer, extHint = '.bin'): Promise<Buffer> {
   const safeExt = /^[a-z0-9.]{1,10}$/i.test(extHint) ? extHint : '.bin';
   const id = crypto.randomUUID();
@@ -335,32 +344,39 @@ async function extractCleanWavWithFfmpeg(inputBuffer: Buffer, extHint = '.bin'):
   const outPath = path.join(os.tmpdir(), `cc-out-${id}.wav`);
   try {
     await fs.promises.writeFile(inPath, inputBuffer);
-    await execFileAsync(
-      'ffmpeg',
-      [
-        '-y',
-        '-i',
-        inPath,
-        '-vn',
-        '-ac',
-        '1',
-        '-ar',
-        '16000',
-        '-t',
-        '120',
-        '-af',
-        'highpass=f=80,lowpass=f=8000,dynaudnorm=f=150:g=15',
-        '-c:a',
-        'pcm_s16le',
-        outPath,
-      ],
-      { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
-    );
+    try {
+      await runFfmpegToWav(inPath, outPath, true);
+    } catch {
+      // Retry without audio filtergraph for unusual codecs/layouts
+      await runFfmpegToWav(inPath, outPath, false);
+    }
     return await fs.promises.readFile(outPath);
   } finally {
     await fs.promises.unlink(inPath).catch(() => undefined);
     await fs.promises.unlink(outPath).catch(() => undefined);
   }
+}
+
+function readRawRequestBody(req: express.Request, maxBytes = 60 * 1024 * 1024): Promise<Buffer> {
+  if (Buffer.isBuffer(req.body)) {
+    return Promise.resolve(req.body);
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error('FILE_TOO_LARGE'));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 function analyzePcmWav(wavBuf: Buffer): {
@@ -464,6 +480,7 @@ async function transcribeWavWithFallback(wavBuf: Buffer, locale: string): Promis
     }
   } catch (err) {
     const e = err as { status?: number; message?: string };
+    console.error('[transcribe] primary failed:', e?.status, e?.message);
     // Only fail fast on auth/quota errors; otherwise fall through to multimodal fallback
     if (e?.status === 403 || e?.status === 429 || (e?.message || '').includes('API_KEY_INVALID')) {
       throw err;
@@ -495,7 +512,18 @@ app.post(
   express.raw({ type: '*/*', limit: '60mb' }),
   async (req, res) => {
     if (!ensureApiKey(res)) return;
-    const body = req.body;
+    let body: Buffer;
+    try {
+      body = await readRawRequestBody(req, 60 * 1024 * 1024);
+    } catch (e) {
+      const tooBig = (e as Error).message === 'FILE_TOO_LARGE';
+      res.status(tooBig ? 413 : 400).json({
+        error: tooBig
+          ? 'حجم الفيديو كبير جداً. جرّب مقطعاً أصغر من 30 ميجابايت.'
+          : 'لم يصل ملف فيديو أو صوت صالح للاستخراج.',
+      });
+      return;
+    }
     if (!Buffer.isBuffer(body) || body.length < 64) {
       res.status(400).json({ error: 'لم يصل ملف فيديو أو صوت صالح للاستخراج.' });
       return;
@@ -541,7 +569,8 @@ app.post(
       });
     } catch (err) {
       const msg = (err as { message?: string })?.message || '';
-      if (msg.includes('does not contain any stream') || msg.includes('Output file is empty')) {
+      console.error('[extract-and-transcribe] error:', msg);
+      if (msg.includes('does not contain any stream') || msg.includes('Output file is empty') || msg.includes('matches no streams')) {
         res.json({
           text: '',
           phrases: [],

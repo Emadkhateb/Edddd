@@ -29,7 +29,7 @@ import {
 import {
   analyzeAudioBuffer,
   buildCaptionSegmentsFromTranscript,
-  extractAudioForTranscription,
+  transcribeMediaUrl,
 } from '../utils/audioAnalysis';
 
 export interface AutoEditFeatures {
@@ -81,6 +81,7 @@ export interface AutoEditPlan {
   speechDetected?: boolean;
   speechRanges?: { start: number; end: number }[];
   sourceAnalyzedDuration?: number;
+  transcribeError?: string | null;
 }
 
 interface AiAutoEditModalProps {
@@ -348,108 +349,21 @@ export function AiAutoEditModal({
 
       let transcribeWarning: string | null = null;
 
-      // Primary path: upload raw video/audio blob directly to server ffmpeg extractor (100% reliable on Android/TikTok MP4!)
-      let serverTranscribed = false;
-      if (analyzeSrc && (features.autoCaptions || features.wordByWord || features.autoCutSilence)) {
-        setStepText(
-          isAr
-            ? '1/4 — جاري استخراج الصوت من الفيديو وتفريغ الكلام الحقيقي…'
-            : '1/4 — Extracting video audio and transcribing real speech…'
-        );
+      if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
+        const result = await transcribeMediaUrl(analyzeSrc, locale, (status) => {
+          setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
+        });
+        realTranscript = result.text;
+        detectedSilences = result.silences;
+        speechRanges = result.speechRanges;
+        if (result.duration > 0.3) analyzedDuration = result.duration;
+        transcribeWarning = result.error;
+      } else if (analyzeSrc && features.autoCutSilence) {
         try {
-          const mediaResp = await fetch(analyzeSrc);
-          const mediaBlob = await mediaResp.blob();
-          if (mediaBlob.size > 0 && mediaBlob.size <= 55 * 1024 * 1024) {
-            const xController = new AbortController();
-            const xTimeout = window.setTimeout(() => xController.abort(), 55000);
-            try {
-              const xRes = await fetch(
-                `/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`,
-                {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': mediaBlob.type || 'video/mp4',
-                  },
-                  body: mediaBlob,
-                  signal: xController.signal,
-                }
-              );
-              const xParsed = await readJsonSafely(xRes);
-              if (xParsed.ok && xParsed.data) {
-                serverTranscribed = true;
-                if (typeof xParsed.data.text === 'string') {
-                  realTranscript = xParsed.data.text.trim();
-                }
-                if (Array.isArray(xParsed.data.silences)) {
-                  detectedSilences = xParsed.data.silences as SilenceRegion[];
-                }
-                if (Array.isArray(xParsed.data.speechRanges)) {
-                  speechRanges = xParsed.data.speechRanges as { start: number; end: number }[];
-                }
-                if (typeof xParsed.data.duration === 'number' && xParsed.data.duration > 0.3) {
-                  analyzedDuration = xParsed.data.duration;
-                }
-              } else if (xParsed.data && typeof xParsed.data.error === 'string') {
-                transcribeWarning = xParsed.data.error;
-              }
-            } finally {
-              window.clearTimeout(xTimeout);
-            }
-          }
+          const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
+          detectedSilences = analysis.silences;
         } catch {
-          serverTranscribed = false;
-        }
-      }
-
-      // Fallback path: browser AudioContext extraction -> /api/ai/transcribe (if blob > 55MB or direct upload failed)
-      if (!serverTranscribed && analyzeSrc) {
-        setStepText(
-          isAr
-            ? '2/4 — محاولة استخراج الصوت من المتصفح وتفريغ الكلام…'
-            : '2/4 — Trying browser audio extraction & transcription…'
-        );
-        const extractedAudio = await extractAudioForTranscription(analyzeSrc, 95);
-        if (extractedAudio) {
-          detectedSilences = extractedAudio.silences;
-          speechRanges = extractedAudio.speechRanges;
-          analyzedDuration = extractedAudio.analyzedDuration || analyzedDuration;
-
-          if (extractedAudio.base64 && (features.autoCaptions || features.wordByWord)) {
-            const tController = new AbortController();
-            const tTimeout = window.setTimeout(() => tController.abort(), 45000);
-            try {
-              const tRes = await fetch('/api/ai/transcribe', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                signal: tController.signal,
-                body: JSON.stringify({
-                  audioBase64: extractedAudio.base64,
-                  mimeType: extractedAudio.mimeType,
-                  locale,
-                }),
-              });
-              const tParsed = await readJsonSafely(tRes);
-              if (tParsed.ok && typeof tParsed.data?.text === 'string') {
-                realTranscript = tParsed.data.text.trim();
-                transcribeWarning = null;
-              } else if (tParsed.data && typeof tParsed.data.error === 'string') {
-                transcribeWarning = tParsed.data.error;
-              }
-            } catch {
-              transcribeWarning = isAr
-                ? 'تعذّر الاتصال بخدمة تفريغ الكلام مؤقتاً.'
-                : 'Could not reach transcription service.';
-            } finally {
-              window.clearTimeout(tTimeout);
-            }
-          }
-        } else if (features.autoCutSilence) {
-          try {
-            const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
-            detectedSilences = analysis.silences;
-          } catch {
-            detectedSilences = [];
-          }
+          detectedSilences = [];
         }
       }
 
@@ -513,8 +427,12 @@ export function AiAutoEditModal({
             speechDetected: realTranscript.length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
+            transcribeError: transcribeWarning,
           }
-        : fallbackPlan;
+        : {
+            ...fallbackPlan,
+            transcribeError: transcribeWarning,
+          };
 
       let voiceoverResult: { audioBase64: string; mimeType: string; script: string } | undefined;
 

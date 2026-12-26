@@ -46,7 +46,9 @@ import {
 import {
   AmbientSynthEngine,
   analyzeAudioBuffer,
+  buildCaptionSegmentsFromTranscript,
   detectBeatMarkersFromPeaks,
+  transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
 import { getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
@@ -1549,9 +1551,11 @@ export default function App() {
             ? ` + تفريغ ${baseCaptions.length} جملة منطوقة`
             : ` + ${baseCaptions.length} real captions`
           : features.autoCaptions || features.wordByWord
-            ? locale === 'ar'
-              ? ' (لم يُرصد كلام واضح للتفريغ)'
-              : ' (no clear speech detected)'
+            ? plan.transcribeError
+              ? ` (${plan.transcribeError})`
+              : locale === 'ar'
+                ? ' (لم يُرصد كلام واضح للتفريغ)'
+                : ' (no clear speech detected)'
             : '';
 
       showToast(
@@ -2581,6 +2585,67 @@ export default function App() {
           onExportVTT={() => {
             exportVTT(project);
             showToast(copy.downloadReady);
+          }}
+          onAutoTranscribeVideo={async (onStatus) => {
+            const firstVideo = project.clips.find((c) => (c.track ?? 1) === 1 && c.kind === 'video');
+            const src =
+              firstVideo?.src ||
+              (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null);
+            if (!src) {
+              return {
+                count: 0,
+                error:
+                  locale === 'ar'
+                    ? 'أضف فيديو أو ملف صوت إلى المخطط الزمني أولاً.'
+                    : 'Add a video or audio clip to the timeline first.',
+              };
+            }
+            const res = await transcribeMediaUrl(src, locale, onStatus);
+            if (!res.text) {
+              return {
+                count: 0,
+                error:
+                  res.error ||
+                  (locale === 'ar'
+                    ? 'لم يتم رصد كلام واضح في الفيديو.'
+                    : 'No clear speech detected.'),
+              };
+            }
+            const totalVideoDur = Math.max(
+              1,
+              project.clips
+                .filter((c) => (c.track ?? 1) === 1)
+                .reduce((m, c) => Math.max(m, c.start + c.duration), 0) || res.duration
+            );
+            const segs = buildCaptionSegmentsFromTranscript(
+              res.text,
+              res.duration > 0.3 ? res.duration : totalVideoDur,
+              res.speechRanges,
+              4
+            );
+            const scale = res.duration > 0.5 ? totalVideoDur / res.duration : 1;
+            const stamp = Date.now();
+            const items: CaptionItem[] = segs.map((seg, i) => {
+              const start = Number(Math.max(0.04, Math.min(totalVideoDur - 0.5, seg.start * scale)).toFixed(2));
+              const end = Number(Math.max(start + 0.45, Math.min(totalVideoDur, seg.end * scale)).toFixed(2));
+              return {
+                id: `auto-cap-${stamp}-${i}`,
+                text: seg.text,
+                start,
+                end,
+                style: 'bold-pop',
+                positionY: 82,
+                fontScale: 1,
+                color: '#FFFFFF',
+              };
+            });
+            commitProject((prev) => ({ ...prev, captions: items }));
+            showToast(
+              locale === 'ar'
+                ? `تم تفريغ ${items.length} جملة منطوقة فوق الفيديو!`
+                : `Transcribed ${items.length} captions onto the video!`
+            );
+            return { count: items.length, error: null };
           }}
         />
       )}

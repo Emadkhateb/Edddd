@@ -188,7 +188,7 @@ export async function extractAudioForTranscription(
     if (!Number.isFinite(fullDur) || fullDur < 0.3) return null;
 
     const analyzedDuration = Math.min(fullDur, maxDurationSec);
-    const sampleRate = analyzedDuration > 55 ? 12000 : 16000;
+    const sampleRate = analyzedDuration > 75 ? 10000 : analyzedDuration > 40 ? 12000 : 16000;
     const srcRate = audioBuf.sampleRate;
     const srcLen = Math.min(audioBuf.length, Math.floor(analyzedDuration * srcRate));
     const channels = audioBuf.numberOfChannels;
@@ -282,6 +282,205 @@ export async function extractAudioForTranscription(
   } finally {
     await ctx.close().catch(() => undefined);
   }
+}
+
+export interface MediaTranscriptionResult {
+  text: string;
+  duration: number;
+  silences: SilenceRegion[];
+  speechRanges: { start: number; end: number }[];
+  error: string | null;
+  noAudio?: boolean;
+}
+
+/**
+ * Rock-solid two-tier speech extractor for any video/audio URL:
+ * 1) Fast browser AudioContext -> tiny 10-16kHz mono WAV (<2MB, never hits proxy limits).
+ * 2) Server ffmpeg extraction fallback (handles Android/TikTok/HEVC/AAC codecs natively).
+ */
+export async function transcribeMediaUrl(
+  url: string,
+  locale: 'ar' | 'en',
+  onStatus?: (msg: string) => void
+): Promise<MediaTranscriptionResult> {
+  const isAr = locale === 'ar';
+  let silences: SilenceRegion[] = [];
+  let speechRanges: { start: number; end: number }[] = [];
+  let duration = 0;
+  let lastError: string | null = null;
+
+  const parseJsonRes = async (res: Response) => {
+    const ct = res.headers.get('content-type') || '';
+    const txt = await res.text();
+    if (!ct.includes('application/json') || txt.trimStart().startsWith('<')) {
+      return { ok: false, data: null as Record<string, unknown> | null, status: res.status };
+    }
+    try {
+      return { ok: res.ok, data: JSON.parse(txt) as Record<string, unknown>, status: res.status };
+    } catch {
+      return { ok: false, data: null as Record<string, unknown> | null, status: res.status };
+    }
+  };
+
+  // Tier 1: compact browser WAV (fastest & smallest upload!)
+  onStatus?.(
+    isAr
+      ? 'جاري استخراج الصوت من الفيديو وتفريغ الكلام…'
+      : 'Extracting audio from video and transcribing…'
+  );
+  const extracted = await extractAudioForTranscription(url, 95);
+  if (extracted) {
+    silences = extracted.silences;
+    speechRanges = extracted.speechRanges;
+    duration = extracted.analyzedDuration || extracted.duration || 0;
+
+    if (extracted.base64) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 45000);
+      try {
+        const res = await fetch('/api/ai/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            audioBase64: extracted.base64,
+            mimeType: extracted.mimeType,
+            locale,
+          }),
+        });
+        const parsed = await parseJsonRes(res);
+        if (parsed.ok && parsed.data && typeof parsed.data.text === 'string' && parsed.data.text.trim()) {
+          return {
+            text: parsed.data.text.trim(),
+            duration,
+            silences,
+            speechRanges,
+            error: null,
+          };
+        }
+        if (parsed.data && typeof parsed.data.error === 'string') {
+          lastError = parsed.data.error;
+        } else if (!parsed.ok) {
+          lastError = isAr
+            ? `تعذّر تفريغ الصوت (${parsed.status}).`
+            : `Transcription failed (${parsed.status}).`;
+        }
+      } catch (e) {
+        lastError =
+          (e as Error).name === 'AbortError'
+            ? isAr
+              ? 'انتهت مهلة تفريغ الكلام.'
+              : 'Transcription timed out.'
+            : isAr
+              ? 'تعذّر الاتصال بخدمة تفريغ الكلام.'
+              : 'Network error during transcription.';
+      } finally {
+        window.clearTimeout(timer);
+      }
+    }
+  }
+
+  // Tier 2: server-side ffmpeg extraction on raw video/audio blob (handles mobile codecs!)
+  onStatus?.(
+    isAr
+      ? 'جاري استخراج الصوت مباشرة عبر الخادم وتفريغ الكلمات…'
+      : 'Extracting audio on server and transcribing words…'
+  );
+  try {
+    const resp = await fetch(url);
+    const blob = await resp.blob();
+    if (blob.size === 0) {
+      return {
+        text: '',
+        duration,
+        silences,
+        speechRanges,
+        error: isAr ? 'تعذّر قراءة ملف الفيديو.' : 'Could not read video file.',
+      };
+    }
+    if (blob.size > 30 * 1024 * 1024) {
+      return {
+        text: '',
+        duration,
+        silences,
+        speechRanges,
+        error:
+          lastError ||
+          (isAr
+            ? 'حجم الفيديو كبير جداً (> 30 ميجابايت). جرّب مقطعاً أصغر أو ارفع الصوت في تبويب تفريغ الصوت.'
+            : 'Video is over 30 MB. Try a smaller clip or upload audio in Transcribe tab.'),
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 55000);
+    try {
+      const res = await fetch(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: blob,
+        signal: controller.signal,
+      });
+      const parsed = await parseJsonRes(res);
+      if (parsed.ok && parsed.data) {
+        const text = typeof parsed.data.text === 'string' ? parsed.data.text.trim() : '';
+        const srvSil = Array.isArray(parsed.data.silences)
+          ? (parsed.data.silences as SilenceRegion[])
+          : silences;
+        const srvRanges = Array.isArray(parsed.data.speechRanges)
+          ? (parsed.data.speechRanges as { start: number; end: number }[])
+          : speechRanges;
+        const srvDur =
+          typeof parsed.data.duration === 'number' && parsed.data.duration > 0.2
+            ? parsed.data.duration
+            : duration;
+        return {
+          text,
+          duration: srvDur,
+          silences: srvSil,
+          speechRanges: srvRanges,
+          noAudio: Boolean(parsed.data.noAudio),
+          error: text
+            ? null
+            : parsed.data.noAudio
+              ? isAr
+                ? 'لا يوجد مسار صوتي واضح في هذا الفيديو.'
+                : 'No audio track found in this video.'
+              : isAr
+                ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+                : 'No clear speech detected in this video.',
+        };
+      }
+      if (parsed.data && typeof parsed.data.error === 'string') {
+        lastError = parsed.data.error;
+      } else {
+        lastError = isAr
+          ? `فشل استخراج الصوت من الخادم (${parsed.status}).`
+          : `Server audio extraction failed (${parsed.status}).`;
+      }
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch (e) {
+    if (!lastError) {
+      lastError =
+        (e as Error).name === 'AbortError'
+          ? isAr
+            ? 'انتهت مهلة معالجة الفيديو.'
+            : 'Video processing timed out.'
+          : isAr
+            ? 'تعذّر إرسال الفيديو للخادم.'
+            : 'Could not upload video to server.';
+    }
+  }
+
+  return {
+    text: '',
+    duration,
+    silences,
+    speechRanges,
+    error: lastError,
+  };
 }
 
 /**
