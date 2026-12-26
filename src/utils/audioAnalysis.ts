@@ -216,12 +216,12 @@ export async function extractAudioForTranscription(
       if (abs > peakAmp) peakAmp = abs;
     }
 
-    // If audio is completely silent, skip transcription
-    if (peakAmp < 0.004) return null;
+    // If audio is truly dead silence, skip transcription
+    if (peakAmp < 0.0008) return null;
 
-    // Mild normalization if the phone video audio is very quiet (helps STT accuracy!)
-    if (peakAmp < 0.45) {
-      const gain = Math.min(4.0, 0.72 / peakAmp);
+    // Normalize quiet phone/social videos so speech is clear for STT
+    if (peakAmp < 0.5) {
+      const gain = Math.min(12.0, 0.72 / peakAmp);
       for (let i = 0; i < mono.length; i++) {
         mono[i] = Math.max(-1, Math.min(1, mono[i] * gain));
       }

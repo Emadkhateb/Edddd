@@ -227,27 +227,42 @@ export function AiStudioView({
   const handleTranscribeFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 12 * 1024 * 1024) {
-      setError(isAr ? 'حجم الملف الصوتي كبير جداً (الحد الأقصى 12 ميجابايت).' : 'Audio file must be under 12 MB.');
+    if (file.size > 55 * 1024 * 1024) {
+      setError(isAr ? 'حجم الملف كبير جداً (الحد الأقصى 55 ميجابايت).' : 'File must be under 55 MB.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      const data = await readJsonWithTimeout(
-        '/api/ai/transcribe',
-        { audioBase64: base64, mimeType: file.type || 'audio/wav', locale },
-        35000
-      );
-      setTranscriptText(data.text || '');
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 55000);
+      try {
+        const res = await fetch(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'video/mp4' },
+          body: file,
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        if (text.trimStart().startsWith('<')) {
+          throw new Error(isAr ? 'تعذّر الاتصال بخدمة التفريغ على الخادم.' : 'Server returned invalid response.');
+        }
+        const data = JSON.parse(text || '{}') as { text?: string; error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || (isAr ? 'فشل تفريغ الصوت.' : 'Transcription failed.'));
+        }
+        setTranscriptText((data.text || '').trim());
+        if (!data.text?.trim()) {
+          setError(isAr ? 'لم يتم رصد كلام واضح في هذا الملف.' : 'No clear speech detected in this file.');
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
     } catch (err) {
-      setError((err as Error).message);
+      const msg = (err as Error).name === 'AbortError'
+        ? isAr ? 'انتهت مهلة تفريغ الصوت. جرّب مقطعاً أقصر.' : 'Transcription timed out.'
+        : (err as Error).message;
+      setError(msg);
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -256,22 +271,44 @@ export function AiStudioView({
 
   const handleConvertTranscriptToCaptions = () => {
     if (!transcriptText.trim()) return;
-    const chunks = transcriptText
-      .split(/[.!؟\n]+/)
+    const clauses = transcriptText
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(/(?<=[.!?؟؛،,;:])\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const chunks: string[] = [];
+    for (const clause of clauses) {
+      const words = clause.split(/\s+/).filter(Boolean);
+      if (words.length <= 5) {
+        chunks.push(words.join(' '));
+      } else {
+        for (let i = 0; i < words.length; i += 4) {
+          const piece = words.slice(i, i + 4).join(' ').trim();
+          if (piece) chunks.push(piece);
+        }
+      }
+    }
     if (!chunks.length) return;
-    const segDur = Math.max(1.8, duration / chunks.length);
-    const items: CaptionItem[] = chunks.map((text, i) => ({
-      id: `cap-tr-${Date.now()}-${i}`,
-      text,
-      start: Number((i * segDur).toFixed(2)),
-      end: Number(((i + 1) * segDur - 0.15).toFixed(2)),
-      style: 'cinema',
-      positionY: 84,
-      fontScale: 1,
-      color: '#FFFFFF',
-    }));
+    const totalW = chunks.reduce((s, p) => s + Math.max(3, p.length), 0);
+    let cursor = 0.08;
+    const usable = Math.max(1.2, duration - 0.16);
+    const items: CaptionItem[] = chunks.map((text, i) => {
+      const span = (Math.max(3, text.length) / totalW) * usable;
+      const start = Number(cursor.toFixed(2));
+      cursor += span;
+      const end = Number(Math.max(start + 0.5, Math.min(duration, cursor - 0.05)).toFixed(2));
+      return {
+        id: `cap-tr-${Date.now()}-${i}`,
+        text,
+        start,
+        end,
+        style: 'bold-pop',
+        positionY: 82,
+        fontScale: 1,
+        color: '#FFFFFF',
+      };
+    });
     onApplyCaptions(items);
   };
 
@@ -619,8 +656,8 @@ export function AiStudioView({
                 </h1>
                 <p className="text-sm text-[#8B949E]">
                   {isAr
-                    ? 'ارفع تسجيلاً صوتياً (حتى 12 ميجابايت) لتحويله إلى نص جاهز للترجمة على المخطط الزمني.'
-                    : 'Upload an audio recording (up to 12 MB) to transcribe it into synced timeline captions.'}
+                    ? 'ارفع ملف فيديو أو صوت (حتى 55 ميجابايت) لاستخراج الكلام الحقيقي وتحويله إلى ترجمة متفاعلة فوق الفيديو.'
+                    : 'Upload any video or audio file (up to 55 MB) to extract real speech into synced word-by-word captions.'}
                 </p>
               </div>
 
@@ -628,7 +665,7 @@ export function AiStudioView({
                 <input
                   ref={audioUploadRef}
                   type="file"
-                  accept="audio/*"
+                  accept="audio/*,video/*"
                   className="hidden"
                   onChange={handleTranscribeFile}
                 />

@@ -2,8 +2,14 @@ import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
+import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+
+const execFileAsync = promisify(execFile);
 
 dotenv.config();
 
@@ -322,7 +328,237 @@ app.post('/api/ai/viral-pack', async (req, res) => {
   }
 });
 
-// 5. AI Audio Transcription -> Timeline Captions
+async function extractCleanWavWithFfmpeg(inputBuffer: Buffer, extHint = '.bin'): Promise<Buffer> {
+  const safeExt = /^[a-z0-9.]{1,10}$/i.test(extHint) ? extHint : '.bin';
+  const id = crypto.randomUUID();
+  const inPath = path.join(os.tmpdir(), `cc-in-${id}${safeExt}`);
+  const outPath = path.join(os.tmpdir(), `cc-out-${id}.wav`);
+  try {
+    await fs.promises.writeFile(inPath, inputBuffer);
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-t',
+        '120',
+        '-af',
+        'highpass=f=80,lowpass=f=8000,dynaudnorm=f=150:g=15',
+        '-c:a',
+        'pcm_s16le',
+        outPath,
+      ],
+      { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    return await fs.promises.readFile(outPath);
+  } finally {
+    await fs.promises.unlink(inPath).catch(() => undefined);
+    await fs.promises.unlink(outPath).catch(() => undefined);
+  }
+}
+
+function analyzePcmWav(wavBuf: Buffer): {
+  duration: number;
+  silences: { start: number; end: number }[];
+  speechRanges: { start: number; end: number }[];
+  peakAmp: number;
+} {
+  // Locate the 'data' subchunk safely (ffmpeg can add INFO/LIST chunks before data)
+  let dataOffset = 44;
+  let dataSize = Math.max(0, wavBuf.length - 44);
+  if (wavBuf.length > 12 && wavBuf.toString('ascii', 0, 4) === 'RIFF') {
+    let off = 12;
+    while (off + 8 <= wavBuf.length) {
+      const chunkId = wavBuf.toString('ascii', off, off + 4);
+      const chunkSize = wavBuf.readUInt32LE(off + 4);
+      if (chunkId === 'data') {
+        dataOffset = off + 8;
+        dataSize = Math.min(chunkSize, wavBuf.length - dataOffset);
+        break;
+      }
+      off += 8 + chunkSize + (chunkSize % 2);
+    }
+  }
+  const sampleRate = wavBuf.length >= 28 ? wavBuf.readUInt32LE(24) || 16000 : 16000;
+  const totalSamples = Math.floor(dataSize / 2);
+  const duration = totalSamples / sampleRate;
+  if (totalSamples < 100 || !Number.isFinite(duration)) {
+    return { duration: 0, silences: [], speechRanges: [], peakAmp: 0 };
+  }
+
+  const win = Math.max(1, Math.floor(sampleRate * 0.1));
+  const energies: number[] = [];
+  let peakAmp = 0;
+  for (let i = 0; i < totalSamples; i += win) {
+    const end = Math.min(totalSamples, i + win);
+    let sumSq = 0;
+    for (let j = i; j < end; j++) {
+      const s = wavBuf.readInt16LE(dataOffset + j * 2) / 32768;
+      sumSq += s * s;
+      const abs = Math.abs(s);
+      if (abs > peakAmp) peakAmp = abs;
+    }
+    energies.push(Math.sqrt(sumSq / Math.max(1, end - i)));
+  }
+
+  const avgE = energies.reduce((a, b) => a + b, 0) / Math.max(1, energies.length);
+  const silThresh = Math.max(0.014, avgE * 0.24);
+  const silences: { start: number; end: number }[] = [];
+  let silStart: number | null = null;
+  for (let i = 0; i < energies.length; i++) {
+    const t = i * 0.1;
+    if (energies[i] < silThresh) {
+      if (silStart === null) silStart = t;
+    } else if (silStart !== null) {
+      if (t - silStart >= 0.48) {
+        silences.push({ start: Number(silStart.toFixed(2)), end: Number(t.toFixed(2)) });
+      }
+      silStart = null;
+    }
+  }
+  if (silStart !== null && duration - silStart >= 0.48) {
+    silences.push({ start: Number(silStart.toFixed(2)), end: Number(duration.toFixed(2)) });
+  }
+
+  const speechRanges: { start: number; end: number }[] = [];
+  let cur = 0;
+  for (const s of silences) {
+    if (s.start - cur >= 0.25) {
+      speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(s.start.toFixed(2)) });
+    }
+    cur = Math.max(cur, s.end);
+  }
+  if (duration - cur >= 0.25) {
+    speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(duration.toFixed(2)) });
+  }
+
+  return { duration: Number(duration.toFixed(2)), silences, speechRanges, peakAmp };
+}
+
+async function transcribeWavWithFallback(wavBuf: Buffer, locale: string): Promise<{ text: string; engine: string }> {
+  const wavBase64 = wavBuf.toString('base64');
+  const primaryPrompt =
+    locale === 'en'
+      ? 'Transcribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.'
+      : 'فرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، حتى لو كانت هناك موسيقى في الخلفية. أعد النص المفرّغ فقط دون أي مقدمات أو شرح.';
+
+  // Primary engine: dedicated speech transcription model
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        { type: 'audio', data: wavBase64, mime_type: 'audio/wav' },
+        { type: 'text', text: primaryPrompt },
+      ],
+      store: false,
+    });
+    const text = interaction.output_text?.trim() || '';
+    if (text.length > 0) {
+      return { text, engine: 'gemini-3.5-transcribe' };
+    }
+  } catch (err) {
+    const e = err as { status?: number; message?: string };
+    // Only fail fast on auth/quota errors; otherwise fall through to multimodal fallback
+    if (e?.status === 403 || e?.status === 429 || (e?.message || '').includes('API_KEY_INVALID')) {
+      throw err;
+    }
+  }
+
+  // Fallback engine: multimodal flash-lite handles heavy music + dialect speech cleanly
+  const fbPrompt =
+    locale === 'en'
+      ? 'Listen carefully and transcribe verbatim every spoken word or lyric in this audio. Output ONLY the exact transcript. If there is truly zero speech or singing, output an empty string.'
+      : 'استمع جيداً لهذا المقطع الصوتي وفرّغ حرفياً كل كلمة منطوقة أو جملة تُقال أو تُغنّى فيه بنفس لغتها. أخرج النص فقط دون أي شرح أو وصف للموسيقى. إذا لم يوجد أي كلام أو غناء نهائياً أخرج نصاً فارغاً.';
+  const fb = await ai.interactions.create({
+    model: 'gemini-3.5-flash-lite',
+    input: [
+      { type: 'audio', data: wavBase64, mime_type: 'audio/wav' },
+      { type: 'text', text: fbPrompt },
+    ],
+    store: false,
+  });
+  return {
+    text: (fb.output_text || '').replace(/^["'«»]+|["'«»]+$/g, '').trim(),
+    engine: 'gemini-3.5-flash-lite',
+  };
+}
+
+// 5a. Direct Raw Video/Audio Upload -> server ffmpeg extraction -> real speech transcription
+app.post(
+  '/api/ai/extract-and-transcribe',
+  express.raw({ type: '*/*', limit: '60mb' }),
+  async (req, res) => {
+    if (!ensureApiKey(res)) return;
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length < 64) {
+      res.status(400).json({ error: 'لم يصل ملف فيديو أو صوت صالح للاستخراج.' });
+      return;
+    }
+    const locale = String(req.query.locale || 'ar');
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    const ext = contentType.includes('webm')
+      ? '.webm'
+      : contentType.includes('quicktime') || contentType.includes('mov')
+        ? '.mov'
+        : contentType.includes('mpeg') || contentType.includes('mp3')
+          ? '.mp3'
+          : contentType.includes('wav')
+            ? '.wav'
+            : contentType.includes('ogg')
+              ? '.ogg'
+              : contentType.includes('m4a')
+                ? '.m4a'
+                : '.mp4';
+
+    try {
+      const wavBuf = await extractCleanWavWithFfmpeg(body, ext);
+      const pcm = analyzePcmWav(wavBuf);
+      if (pcm.duration < 0.25 || pcm.peakAmp < 0.0005) {
+        res.json({
+          text: '',
+          phrases: [],
+          duration: pcm.duration,
+          silences: pcm.silences,
+          speechRanges: pcm.speechRanges,
+          noAudio: true,
+        });
+        return;
+      }
+      const { text, engine } = await transcribeWavWithFallback(wavBuf, locale);
+      res.json({
+        text,
+        phrases: splitTranscriptIntoPhrases(text, 4),
+        duration: pcm.duration,
+        silences: pcm.silences,
+        speechRanges: pcm.speechRanges,
+        engine,
+      });
+    } catch (err) {
+      const msg = (err as { message?: string })?.message || '';
+      if (msg.includes('does not contain any stream') || msg.includes('Output file is empty')) {
+        res.json({
+          text: '',
+          phrases: [],
+          duration: 0,
+          silences: [],
+          speechRanges: [],
+          noAudio: true,
+        });
+        return;
+      }
+      const info = formatApiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  }
+);
+
+// 5b. AI Audio Transcription -> Timeline Captions (accepts WAV/MP3/MP4 base64 & converts via ffmpeg if needed)
 app.post('/api/ai/transcribe', async (req, res) => {
   if (!ensureApiKey(res)) return;
   const { audioBase64, mimeType, locale } = req.body || {};
@@ -332,32 +568,24 @@ app.post('/api/ai/transcribe', async (req, res) => {
   }
 
   const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
-  const prompt =
-    locale === 'en'
-      ? 'Transcribe this audio accurately with natural punctuation.'
-      : 'فرّغ هذا المقطع الصوتي بدقّة تامة وباللغة التي يتحدث بها المتكلم مع علامات الترقيم.';
+  const mime = String(mimeType || 'audio/wav').toLowerCase();
 
   try {
-    const interaction = await audioAi.interactions.create({
-      model: 'gemini-3.5-transcribe',
-      input: [
-        {
-          type: 'audio',
-          data: cleanBase64,
-          mime_type: String(mimeType || 'audio/wav'),
-        },
-        {
-          type: 'text',
-          text: prompt,
-        },
-      ],
-      store: false,
-    });
-
-    const text = interaction.output_text?.trim() || '';
+    let wavBuf: Buffer = Buffer.from(cleanBase64, 'base64');
+    if (wavBuf.length < 100) {
+      res.status(400).json({ error: 'تعذّر تحليل الملف الصوتي أو البيانات المرسلة. يرجى المحاولة بمقطع آخر.' });
+      return;
+    }
+    const isDirectWav = mime === 'audio/wav' || mime === 'audio/wave' || mime === 'audio/x-wav';
+    if (!isDirectWav) {
+      const ext = mime.includes('mp4') ? '.mp4' : mime.includes('webm') ? '.webm' : mime.includes('mp3') || mime.includes('mpeg') ? '.mp3' : '.bin';
+      wavBuf = await extractCleanWavWithFfmpeg(wavBuf, ext);
+    }
+    const { text, engine } = await transcribeWavWithFallback(wavBuf, String(locale || 'ar'));
     res.json({
       text,
       phrases: splitTranscriptIntoPhrases(text, 4),
+      engine,
     });
   } catch (err) {
     const info = formatApiError(err);
