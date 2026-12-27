@@ -4,17 +4,16 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCw } from 'lucide-react';
+import { ChevronRight, Sparkles, Upload } from 'lucide-react';
 import { AiAutoEditModal, AutoEditFeatures, AutoEditPlan } from './components/AiAutoEditModal';
 import { AiStudioView } from './components/AiStudioView';
 import { CaptionsView } from './components/CaptionsView';
+import { EditorWorkspace } from './components/EditorWorkspace';
 import { ExportView } from './components/ExportView';
-import { InspectorPanel } from './components/InspectorPanel';
+import { HomeScreen, QuickToolId } from './components/HomeScreen';
 import { MediaView } from './components/MediaView';
 import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
-import { PreviewMonitor } from './components/PreviewMonitor';
-import { Timeline } from './components/Timeline';
-import { TopBar } from './components/TopBar';
+import { SettingsModal } from './components/SettingsModal';
 import {
   DEFAULT_CHROMA,
   DEFAULT_GRADE,
@@ -48,6 +47,7 @@ import {
   analyzeAudioBuffer,
   detectBeatMarkersFromPeaks,
   getStoredCaptionOffset,
+  getStoredGeminiApiKey,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
@@ -114,7 +114,7 @@ async function lockLandscapeOrientation(): Promise<boolean> {
 
 export default function App() {
   const [locale, setLocale] = useState<Locale>('ar');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
 
   const [project, setProject] = useState<ProjectState>(loadInitialProject);
@@ -127,8 +127,8 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
-  const [dismissedPortraitGate, setDismissedPortraitGate] = useState(false);
+  const [, setIsPortraitMobile] = useState(false);
+  const [, setDismissedPortraitGate] = useState(false);
 
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [zoom, setZoom] = useState(1);
@@ -139,6 +139,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [autoEditOpen, setAutoEditOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
+  const [autoOpenSheetNonce, setAutoOpenSheetNonce] = useState(0);
+  const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [inPoint, setInPoint] = useState<number | null>(null);
   const [outPoint, setOutPoint] = useState<number | null>(null);
@@ -2379,210 +2383,474 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [duration, project.fps, locale, handleSplit, handleAddMarker, handleUndo, handleRedo, handleDeleteClip, showToast]);
 
-  return (
-    <div className="h-dvh w-full overflow-hidden bg-[#1B1F26] text-[#E2E8F0] flex flex-col">
-      <TopBar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onExportClick={() => setActiveTab('export')}
-        locale={locale}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
-        isFullscreen={isFullscreen}
-        currentTime={currentTime}
-        duration={duration}
-        fps={project.fps}
-        aspectRatio={project.aspectRatio}
-        safeZone={project.safeZone}
-        inOutDuration={inPoint !== null && outPoint !== null && outPoint > inPoint ? outPoint - inPoint : null}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onNewProject={() => setNewProjectOpen(true)}
-        onSaveSnapshot={() =>
-          handleSaveSnapshot(
-            `${project.title} ${new Date().toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}`
-          )
+  const openEditorWithSheet = useCallback((tab: InspectorTab) => {
+    setInspectorTab(tab);
+    setActiveTab('editor');
+    setAutoOpenSheetNonce((n) => n + 1);
+  }, []);
+
+  const handleLaunchQuickTool = useCallback(
+    (toolId: QuickToolId) => {
+      const targetClipId = selectedClip?.id;
+      const isArNow = locale === 'ar';
+
+      switch (toolId) {
+        case 'ai-auto':
+          setAiInitialPrompt(undefined);
+          setAutoEditOpen(true);
+          return;
+        case 'edit-captions':
+          setActiveTab('captions');
+          return;
+        case 'map-route':
+          setAiInitialPrompt(
+            isArNow
+              ? 'أضف مساراً متحركاً وتقريباً سينمائياً مع عناوين توضح المراحل'
+              : 'Add animated route motion with clear stage titles'
+          );
+          setAutoEditOpen(true);
+          return;
+        case 'split-screen':
+          handleAddSecondaryVideoTrack();
+          openEditorWithSheet('composite');
+          showToast(
+            isArNow
+              ? 'تم تفعيل المسار الثاني لتقسيم الشاشة'
+              : 'Enabled Video Track 2 for split screen'
+          );
+          return;
+        case 'cinema-looks':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: {
+                ...c.grade,
+                contrast: 16,
+                saturation: 12,
+                temperature: 8,
+                vignette: 26,
+                lutId: 'cinema-amber',
+              },
+            }));
+          }
+          openEditorWithSheet('color');
+          showToast(isArNow ? 'تم تطبيق فلتر سينمائي على اللقطة' : 'Applied cinematic look');
+          return;
+        case 'chroma-key':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              chromaKey: { ...c.chromaKey, enabled: true },
+            }));
+          }
+          openEditorWithSheet('composite');
+          showToast(
+            isArNow ? 'تم تفعيل إزالة الكروما والخلفية الخضراء' : 'Chroma key enabled'
+          );
+          return;
+        case 'wave-motion':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              motion: {
+                ...c.motion,
+                scaleStart: 1.0,
+                scaleEnd: 1.12,
+                panXStart: -4,
+                panXEnd: 4,
+              },
+              transitionIn: 'crossfade',
+            }));
+          }
+          openEditorWithSheet('motion');
+          showToast(isArNow ? 'تم تطبيق حركة الموجة الناعمة' : 'Wave motion applied');
+          return;
+        case 'text-3d':
+        case 'stretch-text':
+        case 'text-path': {
+          const textMap: Record<string, string> = {
+            'text-3d': isArNow ? 'عنوان بارز مميّز' : 'Featured 3D Title',
+            'stretch-text': isArNow ? 'نـــص مـــمـــدود' : 'STRETCHED TITLE',
+            'text-path': isArNow ? 'نص متناغم مع الحركة' : 'Dynamic Path Title',
+          };
+          const newCap: CaptionItem = {
+            id: `tool-cap-${Date.now()}`,
+            text: textMap[toolId],
+            start: Number(Math.max(0, Math.min(duration - 0.5, currentTime)).toFixed(2)),
+            end: Number(Math.min(Math.max(duration, currentTime + 2.5), currentTime + 2.5).toFixed(2)),
+            style: toolId === 'text-3d' ? 'bold-pop' : 'cinema',
+            positionY: toolId === 'text-path' ? 78 : 50,
+            fontScale: toolId === 'stretch-text' ? 1.2 : 1.15,
+            color: toolId === 'stretch-text' ? '#E2C275' : '#FFFFFF',
+          };
+          commitProject((prev) => ({ ...prev, captions: [...prev.captions, newCap] }));
+          setSelectedCaptionId(newCap.id);
+          setActiveTab('editor');
+          showToast(
+            isArNow ? 'تمت إضافة النص فوق الفيديو عند المؤشر' : 'Added title onto preview'
+          );
+          return;
         }
-        onSplit={handleSplit}
-        onDuplicate={handleDuplicate}
-        onDeleteClip={handleDeleteClip}
-        onAutoEdit={() => setAutoEditOpen(true)}
-        onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
-        onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
-        onFpsChange={(fps) => commitProject((prev) => ({ ...prev, fps }))}
-        onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
-        onToggleFullscreen={handleToggleLandscapeFullscreen}
-      />
+        case 'flash':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              transitionIn: 'dip-white',
+              transitionDuration: 0.35,
+              grade: { ...c.grade, exposure: Math.min(40, c.grade.exposure + 14) },
+            }));
+          }
+          setActiveTab('editor');
+          showToast(
+            isArNow ? 'تم تفعيل مؤثر الفلاش الضوئي على اللقطة' : 'Flash effect activated'
+          );
+          return;
+        case 'scenes-3d':
+        case 'shapes-3d':
+          setAiInitialPrompt(
+            toolId === 'scenes-3d'
+              ? isArNow
+                ? 'حوّل المشاهد بحركة كاميرا ديناميكية وانتقالات ثلاثية الأبعاد'
+                : 'Add dynamic 3D-style camera motion and transitions'
+              : isArNow
+                ? 'أضف إيقاعاً بصرياً حديثاً مع عناوين وأشكال جرافيك متناسقة'
+                : 'Add sleek geometric motion titles and pacing'
+          );
+          setAutoEditOpen(true);
+          return;
+        case 'face-retouch':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: {
+                ...c.grade,
+                exposure: 8,
+                highlights: -8,
+                shadows: 12,
+                temperature: 6,
+                sharpen: 14,
+                fade: 4,
+              },
+            }));
+          }
+          openEditorWithSheet('color');
+          showToast(isArNow ? 'تم تطبيق تحسين الإضاءة والبشرة' : 'Portrait enhancement applied');
+          return;
+        case 'long-to-reels':
+          commitProject((prev) => ({
+            ...prev,
+            aspectRatio: '9:16',
+            safeZone: 'reels',
+          }));
+          setAiInitialPrompt(
+            isArNow
+              ? 'حوّل هذا الفيديو إلى مقطع ريلز 30 ثانية مع ترجمة عربية وتكبير سريع'
+              : 'Turn this into a 30s vertical Reel with synced captions and zoom cuts'
+          );
+          setAutoEditOpen(true);
+          return;
+        case 'vfx-fx':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: { ...c.grade, contrast: 20, grain: 16, vignette: 30 },
+              transitionIn: 'zoom-in',
+            }));
+          }
+          openEditorWithSheet('color');
+          showToast(isArNow ? 'تم تفعيل المؤثرات البصرية' : 'Visual FX applied');
+          return;
+        case 'liquid-glass':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: {
+                ...c.grade,
+                temperature: -12,
+                fade: 16,
+                highlights: 14,
+                contrast: 10,
+                saturation: -8,
+              },
+            }));
+          }
+          openEditorWithSheet('color');
+          showToast(isArNow ? 'تم تطبيق تأثير الزجاج السائل' : 'Liquid glass grade applied');
+          return;
+        case 'music':
+        case 'studio-audio':
+        case 'sound-library':
+          if (toolId === 'studio-audio') {
+            handleUpdateAudio((a) => ({
+              ...a,
+              volume: 0.9,
+              fadeIn: 0.25,
+              fadeOut: 0.4,
+              muted: false,
+            }));
+          } else if (toolId === 'music') {
+            handleUpdateAudio((a) => ({ ...a, muted: false }));
+          }
+          openEditorWithSheet('audio');
+          showToast(
+            isArNow ? 'تم فتح لوحة الصوت والموسيقى' : 'Opened Audio & Music controls'
+          );
+          return;
+        case 'stickers': {
+          const sticker: CaptionItem = {
+            id: `sticker-${Date.now()}`,
+            text: isArNow ? '★ مميّز ★' : '★ FEATURED ★',
+            start: Number(Math.max(0, Math.min(duration - 0.5, currentTime)).toFixed(2)),
+            end: Number(Math.min(Math.max(duration, currentTime + 2.5), currentTime + 2.5).toFixed(2)),
+            style: 'bold-pop',
+            positionY: 22,
+            fontScale: 1.0,
+            color: '#E2C275',
+          };
+          commitProject((prev) => ({ ...prev, captions: [...prev.captions, sticker] }));
+          setSelectedCaptionId(sticker.id);
+          setActiveTab('editor');
+          showToast(isArNow ? 'تمت إضافة الملصق على الشاشة' : 'Sticker added to canvas');
+          return;
+        }
+        case 'templates':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: {
+                ...c.grade,
+                contrast: 14,
+                saturation: 10,
+                vignette: 22,
+                lutId: 'kodak-matte',
+              },
+              transitionIn: 'crossfade',
+            }));
+          }
+          handleAddCaption();
+          setActiveTab('editor');
+          showToast(
+            isArNow ? 'تم تطبيق قالب الألوان والعنوان الجاهز' : 'Applied ready template'
+          );
+          return;
+        case 'pixel':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              grade: { ...c.grade, contrast: 28, sharpen: 40, grain: 28, fade: 8 },
+            }));
+          }
+          openEditorWithSheet('color');
+          showToast(isArNow ? 'تم تطبيق طابع البكسل الكلاسيكي' : 'Retro pixel look applied');
+          return;
+        case 'carousel-3d':
+          if (targetClipId) {
+            handleUpdateClip(targetClipId, (c) => ({
+              ...c,
+              motion: {
+                ...c.motion,
+                scaleStart: 1.05,
+                scaleEnd: 1.15,
+                panXStart: 5,
+                panXEnd: -5,
+                rotation: 1.5,
+              },
+            }));
+          }
+          openEditorWithSheet('motion');
+          showToast(isArNow ? 'تم تفعيل حركة العرض الدائري' : '3D carousel motion enabled');
+          return;
+      }
+    },
+    [
+      selectedClip,
+      locale,
+      duration,
+      currentTime,
+      handleAddSecondaryVideoTrack,
+      openEditorWithSheet,
+      handleUpdateClip,
+      handleUpdateAudio,
+      handleAddCaption,
+      commitProject,
+      showToast,
+    ]
+  );
 
-      {activeTab === 'editor' && (
-        <main className="flex-1 min-h-0 flex flex-col relative">
-          {/* Portrait mobile gate encouraging / forcing horizontal landscape editing */}
-          {isPortraitMobile && !dismissedPortraitGate && (
-            <div className="fixed inset-0 z-50 bg-[#1B1F26]/96 flex flex-col items-center justify-center p-6 text-center gap-5">
-              <div className="w-16 h-16 rounded-full bg-[#252A34] border border-[#E88224]/50 flex items-center justify-center text-[#E88224]">
-                <RotateCw className="w-8 h-8" />
-              </div>
-              <div className="space-y-2 max-w-xs">
-                <h2 className="text-lg font-semibold text-[#E2E8F0]">
-                  {locale === 'ar' ? 'شاشة المونتاج تعمل بالوضع الأفقي' : 'Rotate to Landscape'}
-                </h2>
-                <p className="text-sm text-[#98A3B3] leading-relaxed">
-                  {locale === 'ar'
-                    ? 'لأفضل مساحة معاينة وتحكّم كامل في المخطط الزمني، اضغط لتفعيل الوضع الأفقي أو أدِر جهازك.'
-                    : 'For full monitor visibility and timeline control, lock landscape orientation or rotate your device.'}
-                </p>
-              </div>
-              <div className="flex flex-col gap-2.5 w-full max-w-xs">
-                <button
-                  type="button"
-                  onClick={handleToggleLandscapeFullscreen}
-                  className="w-full py-3 px-4 rounded-sm bg-[#E88224] text-[#111419] text-sm font-semibold hover:bg-[#F29238]"
-                >
-                  {locale === 'ar' ? 'تفعيل الوضع الأفقي الآن' : 'Enter Landscape Mode'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDismissedPortraitGate(true)}
-                  className="w-full py-2.5 px-4 rounded-sm text-xs text-[#98A3B3] hover:text-[#E2E8F0]"
-                >
-                  {locale === 'ar' ? 'متابعة بدون تدوير' : 'Continue anyway'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Classic Desktop NLE upper split: Inspector alongside prominent Preview Monitor */}
-          <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row bg-[#14171D] p-1 gap-1 overflow-hidden">
-            <InspectorPanel
-              activeTab={inspectorTab}
-              onTabChange={setInspectorTab}
-              clip={selectedClip}
-              captions={project.captions}
-              assets={assets}
-              audio={project.audio}
-              audio2={project.audio2 ?? null}
-              sourceCanvasRef={canvasRef}
-              renderTick={renderTick}
-              locale={locale}
-              onUpdateClip={handleUpdateClip}
-              onApplyTransitionToAll={handleApplyTransitionToAll}
-              onUpdateAudio={handleUpdateAudio}
-              onUpdateAudio2={handleUpdateAudio2}
-              onAddAudioTrack2={handleAddAudioTrack2}
-              onAddAssetToTimeline={handleAddAssetToTimeline}
-              onAddCaption={handleAddCaption}
-              onUpdateCaption={handleUpdateCaption}
-              onAutoColor={handleAutoColor}
-              onOpenAiStudio={() => setActiveTab('ai')}
-              onDetectBeats={handleDetectBeats}
-              onDetectSilence={handleDetectSilence}
-            />
-
-            <PreviewMonitor
-              canvasRef={canvasRef}
-              currentTime={currentTime}
-              duration={duration}
-              fps={project.fps}
-              isPlaying={isPlaying}
-              isLooping={isLooping}
-              isMuted={project.audio.muted}
-              aspectRatio={project.aspectRatio}
-              safeZone={project.safeZone}
-              compareSplit={compareSplit}
-              playbackSpeed={playbackSpeed}
-              inPoint={inPoint}
-              outPoint={outPoint}
-              isEmpty={project.clips.length === 0}
-              locale={locale}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
-              onSeek={(t) => {
-                pendingSeekRef.current = true;
-                setCurrentTime(Math.max(0, Math.min(duration, t)));
-              }}
-              onStepFrame={(delta) => {
-                pendingSeekRef.current = true;
-                setCurrentTime((t) => Math.max(0, Math.min(duration, Number((t + delta / project.fps).toFixed(3)))));
-              }}
-              onToggleLoop={() => setIsLooping((l) => !l)}
-              onToggleMute={() => handleUpdateAudio((a) => ({ ...a, muted: !a.muted }))}
-              onPlaybackSpeedChange={setPlaybackSpeed}
-              onSetInPoint={() => setInPoint(Number(timeRef.current.toFixed(2)))}
-              onSetOutPoint={() => setOutPoint(Number(timeRef.current.toFixed(2)))}
-              onClearInOut={() => {
-                setInPoint(null);
-                setOutPoint(null);
-              }}
-              onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
-              onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
-              onCompareSplitChange={setCompareSplit}
-              onGrabFrame={handleGrabFrame}
-              onOpenAiColor={() => setActiveTab('ai')}
-              onImportClick={() => setActiveTab('media')}
-            />
+  return (
+    <div className="h-dvh w-full overflow-hidden bg-[#090A0F] text-[#F4F5F7] flex flex-col">
+      {/* Compact Header for Secondary Views */}
+      {activeTab !== 'home' && activeTab !== 'editor' && (
+        <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#090A0F] border-b border-white/[0.06] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('editor')}
+              className="w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-[#F4F5F7] shrink-0 transition-colors"
+              aria-label={locale === 'ar' ? 'العودة للمحرر' : 'Back to Editor'}
+            >
+              <ChevronRight className={`w-5 h-5 ${locale === 'ar' ? '' : 'rotate-180'}`} />
+            </button>
+            <h1 className="text-sm font-bold text-white truncate">
+              {activeTab === 'media' && (locale === 'ar' ? 'الوسائط والمشاريع' : 'Media & Projects')}
+              {activeTab === 'captions' && (locale === 'ar' ? 'استوديو النصوص والترجمة' : 'Captions Studio')}
+              {activeTab === 'ai' && (locale === 'ar' ? 'المحادثات ومساعد الذكاء الاصطناعي' : 'AI Studio')}
+              {activeTab === 'export' && (locale === 'ar' ? 'تصدير الفيديو النهائي' : 'Export Video')}
+            </h1>
           </div>
 
-          <Timeline
-            clips={project.clips}
-            captions={project.captions}
-            audio={project.audio}
-            audio2={project.audio2 ?? null}
-            primaryAudioVisible={project.primaryAudioVisible !== false}
-            secondaryVideoEnabled={Boolean(project.secondaryVideoEnabled)}
-            secondaryVideoVisible={project.secondaryVideoVisible !== false}
-            markers={project.markers}
-            currentTime={currentTime}
-            duration={duration}
-            fps={project.fps}
-            isPlaying={isPlaying}
-            selectedClipId={selectedClip?.id ?? null}
-            selectedCaptionId={selectedCaptionId}
-            snapEnabled={snapEnabled}
-            zoom={zoom}
-            locale={locale}
-            onSeek={(t) => {
-              pendingSeekRef.current = true;
-              setCurrentTime(Math.max(0, Math.min(duration, t)));
-            }}
-            onSelectClip={(id) => {
-              setSelectedClipId(id);
-              setSelectedCaptionId(null);
-            }}
-            onSelectCaption={(id) => setSelectedCaptionId(id)}
-            onSplit={handleSplit}
-            onDuplicate={handleDuplicate}
-            onDeleteClip={handleDeleteClip}
-            onGrabFrame={handleGrabFrame}
-            onAddCaption={handleAddCaption}
-            onOpenAiVoice={() => setActiveTab('ai')}
-            onToggleSnap={() => setSnapEnabled((s) => !s)}
-            onZoomChange={setZoom}
-            onAddMarker={handleAddMarker}
-            onRemoveMarker={handleRemoveMarker}
-            onDetectBeats={handleDetectBeats}
-            onDetectSilence={handleDetectSilence}
-            onSmartCutSilence={handleSmartCutSilence}
-            onAddSecondaryVideoTrack={handleAddSecondaryVideoTrack}
-            onCloseSecondaryVideoTrack={handleCloseSecondaryVideoTrack}
-            onToggleSecondaryVideoVisible={handleToggleSecondaryVideoVisible}
-            onImportMediaToTrack2={handleImportMediaToTrack2}
-            onAddAudioTrack2={handleAddAudioTrack2}
-            onReopenAudioTrack1={handleReopenAudioTrack1}
-            onCloseAudioTrack={handleCloseAudioTrack}
-            onToggleAudioMuteSlot={handleToggleAudioMuteSlot}
-            soloAudioSlot={soloAudioSlot}
-            onToggleSoloAudioSlot={handleToggleSoloAudioSlot}
-            isRecordingVoice={isRecordingVoice}
-            recordingSeconds={recordingSeconds}
-            onToggleRecordVoice={handleToggleRecordVoice}
-            onImportAudioFileToSlot={handleImportAudioFileToSlot}
-            onClearAudioSlot={handleClearAudioSlot}
-            onResizeClip={handleResizeClip}
-            onDragClipStart={handleDragClipStart}
-          />
-        </main>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('home')}
+              className="h-9 px-3 rounded-full bg-[#13151D] border border-white/10 text-xs font-semibold text-[#C5CBD9] hover:text-white transition-colors"
+            >
+              {locale === 'ar' ? 'الرئيسية' : 'Home'}
+            </button>
+            {activeTab !== 'export' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('export')}
+                className="h-9 px-4 rounded-2xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-xs font-extrabold flex items-center gap-1.5 transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5 stroke-[2.4]" />
+                <span>{locale === 'ar' ? 'تصدير' : 'Export'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setAiInitialPrompt(undefined);
+                setAutoEditOpen(true);
+              }}
+              className="w-9 h-9 rounded-full p-[2px] ai-orb-ring flex items-center justify-center"
+              aria-label={locale === 'ar' ? 'المساعد الذكي AI' : 'AI Assistant'}
+            >
+              <span className="w-full h-full rounded-full bg-[#13151D] flex items-center justify-center text-white">
+                <Sparkles className="w-4 h-4" />
+              </span>
+            </button>
+          </div>
+        </header>
+      )}
+
+      {activeTab === 'home' && (
+        <HomeScreen
+          locale={locale}
+          hasApiKey={hasApiKey}
+          currentProject={project}
+          assets={assets}
+          recentSnapshots={snapshots}
+          onStartManual={() => setActiveTab('editor')}
+          onOpenAiWithPrompt={(prompt) => {
+            setAiInitialPrompt(prompt);
+            setAutoEditOpen(true);
+          }}
+          onOpenProjects={() => setActiveTab('media')}
+          onOpenChat={() => setActiveTab('ai')}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFeature={(target) => {
+            if (target === 'captions') setActiveTab('captions');
+            else if (target === 'silence') {
+              setActiveTab('editor');
+              handleSmartCutSilence();
+            } else if (target === 'flash') {
+              handleLaunchQuickTool('flash');
+            } else {
+              handleLaunchQuickTool('templates');
+            }
+          }}
+          onLaunchQuickTool={handleLaunchQuickTool}
+          onRestoreSnapshot={(id) => {
+            handleRestoreSnapshot(id);
+            setActiveTab('editor');
+          }}
+        />
+      )}
+
+      {activeTab === 'editor' && (
+        <EditorWorkspace
+          project={project}
+          duration={duration}
+          currentTime={currentTime}
+          isPlaying={isPlaying}
+          isLooping={isLooping}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          hasApiKey={hasApiKey}
+          locale={locale}
+          canvasRef={canvasRef}
+          selectedClip={selectedClip}
+          selectedClipId={selectedClip?.id ?? null}
+          selectedCaptionId={selectedCaptionId}
+          assets={assets}
+          inspectorTab={inspectorTab}
+          autoOpenSheetNonce={autoOpenSheetNonce}
+          renderTick={renderTick}
+          snapEnabled={snapEnabled}
+          zoom={zoom}
+          soloAudioSlot={soloAudioSlot}
+          isRecordingVoice={isRecordingVoice}
+          recordingSeconds={recordingSeconds}
+          onBackHome={() => setActiveTab('home')}
+          onExportClick={() => setActiveTab('export')}
+          onOpenAiModal={() => {
+            setAiInitialPrompt(undefined);
+            setAutoEditOpen(true);
+          }}
+          onOpenCaptions={() => setActiveTab('captions')}
+          onOpenMedia={() => setActiveTab('media')}
+          onOpenAiStudio={() => setActiveTab('ai')}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onSeek={(t) => {
+            pendingSeekRef.current = true;
+            setCurrentTime(Math.max(0, Math.min(duration, t)));
+          }}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onAddMarker={handleAddMarker}
+          onRemoveMarker={handleRemoveMarker}
+          onSplit={handleSplit}
+          onDuplicate={handleDuplicate}
+          onDeleteClip={handleDeleteClip}
+          onGrabFrame={handleGrabFrame}
+          onSmartCutSilence={handleSmartCutSilence}
+          onDetectBeats={handleDetectBeats}
+          onDetectSilence={handleDetectSilence}
+          onAddCaption={handleAddCaption}
+          onUpdateCaption={handleUpdateCaption}
+          onSelectClip={(id) => {
+            setSelectedClipId(id);
+            setSelectedCaptionId(null);
+          }}
+          onSelectCaption={setSelectedCaptionId}
+          onUpdateClip={handleUpdateClip}
+          onApplyTransitionToAll={handleApplyTransitionToAll}
+          onUpdateAudio={handleUpdateAudio}
+          onUpdateAudio2={handleUpdateAudio2}
+          onAddAudioTrack2={handleAddAudioTrack2}
+          onAddAssetToTimeline={handleAddAssetToTimeline}
+          onAutoColor={handleAutoColor}
+          onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
+          onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
+          onToggleFullscreen={handleToggleLandscapeFullscreen}
+          onInspectorTabChange={setInspectorTab}
+          onToggleSnap={() => setSnapEnabled((s) => !s)}
+          onZoomChange={setZoom}
+          onToggleRecordVoice={handleToggleRecordVoice}
+          onImportAudioFileToSlot={handleImportAudioFileToSlot}
+          onImportMediaToTrack2={handleImportMediaToTrack2}
+          onAddSecondaryVideoTrack={handleAddSecondaryVideoTrack}
+          onCloseSecondaryVideoTrack={handleCloseSecondaryVideoTrack}
+          onToggleSecondaryVideoVisible={handleToggleSecondaryVideoVisible}
+          onReopenAudioTrack1={handleReopenAudioTrack1}
+          onCloseAudioTrack={handleCloseAudioTrack}
+          onToggleAudioMuteSlot={handleToggleAudioMuteSlot}
+          onToggleSoloAudioSlot={handleToggleSoloAudioSlot}
+          onClearAudioSlot={handleClearAudioSlot}
+          onResizeClip={handleResizeClip}
+          onDragClipStart={handleDragClipStart}
+        />
       )}
 
       {activeTab === 'media' && (
@@ -2789,7 +3057,15 @@ export default function App() {
         open={autoEditOpen}
         project={project}
         locale={locale}
-        onClose={() => setAutoEditOpen(false)}
+        initialPrompt={aiInitialPrompt}
+        onClose={() => {
+          setAutoEditOpen(false);
+          setHasApiKey(Boolean(getStoredGeminiApiKey()));
+        }}
+        onGoManual={() => {
+          setAutoEditOpen(false);
+          setActiveTab('editor');
+        }}
         onImportClick={() => setActiveTab('media')}
         onImportVideoDirect={async (file) => {
           const url = URL.createObjectURL(file);
@@ -2818,12 +3094,26 @@ export default function App() {
         onApplyAutoEdit={handleApplyAutoEdit}
       />
 
+      <SettingsModal
+        open={settingsOpen}
+        locale={locale}
+        onClose={() => {
+          setSettingsOpen(false);
+          setHasApiKey(Boolean(getStoredGeminiApiKey()));
+        }}
+        onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
+        onSaved={(msg) => {
+          setHasApiKey(Boolean(getStoredGeminiApiKey()));
+          showToast(msg);
+        }}
+      />
+
       {/* Subtle transient feedback toast */}
       {toast && (
-        <div className="fixed inset-x-0 bottom-5 z-50 flex justify-center px-4 pointer-events-none">
+        <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-4 pointer-events-none">
           <div
             role="status"
-            className="px-4 py-2 rounded-sm bg-[#282E38] border border-[#E88224]/60 text-xs font-medium text-[#E2E8F0] shadow-lg"
+            className="px-4 py-2.5 rounded-2xl bg-[#13151D]/95 backdrop-blur border border-[#E2C275]/55 text-xs font-semibold text-[#F4F5F7] shadow-2xl"
           >
             {toast}
           </div>

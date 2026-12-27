@@ -39,7 +39,7 @@ export function MediaView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto studio-scroll bg-[#0D1117]">
+    <div className="flex-1 overflow-y-auto studio-scroll bg-[#090A0F]">
       <div className="max-w-6xl mx-auto p-6 lg:p-8 space-y-10">
         {/* Media Library Header & Upload */}
         <section className="space-y-5">
@@ -60,7 +60,7 @@ export function MediaView({
                 onClick={onNewProject}
                 className="flex items-center gap-2 px-3.5 py-2.5 text-sm font-semibold rounded-sm bg-[#2D333F] text-[#E2E8F0] hover:bg-[#3A4252] border border-[rgba(180,194,214,0.18)] transition-colors whitespace-nowrap shrink-0"
               >
-                <FilePlus2 className="w-4 h-4 text-[#E88224]" />
+                <FilePlus2 className="w-4 h-4 text-[#E2C275]" />
                 <span>{locale === 'ar' ? 'مشروع جديد' : 'New Project'}</span>
               </button>
               <input
@@ -79,7 +79,7 @@ export function MediaView({
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-sm bg-[#E2C275] text-[#111419] hover:bg-[#ECD08B] transition-colors whitespace-nowrap shrink-0"
               >
                 <Upload className="w-4 h-4" />
                 <span>{copy.uploadMedia}</span>
@@ -91,7 +91,7 @@ export function MediaView({
             {assets.map((asset) => (
               <div
                 key={asset.id}
-                className="flex flex-col rounded-md overflow-hidden bg-[#141921] border border-[rgba(148,163,184,0.14)]"
+                className="flex flex-col rounded-md overflow-hidden bg-[#13151D] border border-[rgba(148,163,184,0.14)]"
               >
                 <div className="aspect-video bg-[#0A0E13] relative overflow-hidden flex items-center justify-center">
                   {asset.kind === 'image' ? (
@@ -103,7 +103,7 @@ export function MediaView({
                     />
                   ) : asset.kind === 'video' ? (
                     <div className="flex flex-col items-center gap-1.5 text-[#8B949E]">
-                      <Film className="w-7 h-7 text-[#E59838]" />
+                      <Film className="w-7 h-7 text-[#E2C275]" />
                       <span className="text-xs font-mono">{formatShortTime(asset.duration)}</span>
                     </div>
                   ) : (
@@ -140,7 +140,7 @@ export function MediaView({
                       onClick={() => onAddAssetToTimeline(asset)}
                       className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-sm text-xs font-medium bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)] transition-colors"
                     >
-                      <Plus className="w-3.5 h-3.5 text-[#E88224]" />
+                      <Plus className="w-3.5 h-3.5 text-[#E2C275]" />
                       <span>{copy.addToTimeline}</span>
                     </button>
                     {asset.kind === 'video' && onExtractAudioFromAsset && (
@@ -177,14 +177,14 @@ export function MediaView({
                 value={snapName}
                 onChange={(e) => setSnapName(e.target.value)}
                 placeholder={locale === 'ar' ? 'اسم النسخة (اختياري)...' : 'Snapshot label...'}
-                className="bg-[#141921] text-xs text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)] w-48"
+                className="bg-[#13151D] text-xs text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)] w-48"
               />
               <button
                 type="button"
                 onClick={handleSave}
                 className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.18)] whitespace-nowrap shrink-0"
               >
-                <Save className="w-3.5 h-3.5 text-[#E59838]" />
+                <Save className="w-3.5 h-3.5 text-[#E2C275]" />
                 <span>{copy.saveSnapshot}</span>
               </button>
             </div>
@@ -214,7 +214,7 @@ export function MediaView({
                       onClick={() => onRestoreSnapshot(snap.id)}
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.16)]"
                     >
-                      <RotateCcw className="w-3.5 h-3.5 text-[#E59838]" />
+                      <RotateCcw className="w-3.5 h-3.5 text-[#E2C275]" />
                       <span>{copy.restore}</span>
                     </button>
                     <button

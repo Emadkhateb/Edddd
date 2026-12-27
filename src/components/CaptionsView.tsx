@@ -99,7 +99,7 @@ export function CaptionsView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto studio-scroll bg-[#0D1117]">
+    <div className="flex-1 overflow-y-auto studio-scroll bg-[#090A0F]">
       <div className="max-w-5xl mx-auto p-6 lg:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[rgba(148,163,184,0.14)]">
           <div className="space-y-1">
@@ -119,7 +119,7 @@ export function CaptionsView({
                 type="button"
                 disabled={transcribing}
                 onClick={handleAutoTranscribe}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#0D1117] hover:bg-[#97C96D] disabled:opacity-60 whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#090A0F] hover:bg-[#97C96D] disabled:opacity-60 whitespace-nowrap"
               >
                 {transcribing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -151,7 +151,7 @@ export function CaptionsView({
               onClick={onExportSRT}
               className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.18)] whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5 text-[#E59838]" />
+              <Download className="w-3.5 h-3.5 text-[#E2C275]" />
               <span>{copy.exportSrt}</span>
             </button>
             <button
@@ -159,13 +159,13 @@ export function CaptionsView({
               onClick={onExportVTT}
               className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.18)] whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5 text-[#E59838]" />
+              <Download className="w-3.5 h-3.5 text-[#E2C275]" />
               <span>{copy.exportVtt}</span>
             </button>
             <button
               type="button"
               onClick={onAddCaption}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{copy.addCaption}</span>
@@ -174,7 +174,7 @@ export function CaptionsView({
         </div>
 
         {transcribing && statusMsg && (
-          <div className="p-3 rounded-md bg-[#E59838]/12 border border-[#E59838]/40 text-xs text-[#F5D08A] flex items-center gap-2">
+          <div className="p-3 rounded-md bg-[#E2C275]/12 border border-[#E2C275]/40 text-xs text-[#F5D08A] flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>{statusMsg}</span>
           </div>
@@ -187,14 +187,14 @@ export function CaptionsView({
         )}
 
         {sorted.length > 0 && onShiftAllCaptions && (
-          <div className="p-4 rounded-md bg-[#141921] border border-[#E59838]/35 space-y-2.5">
+          <div className="p-4 rounded-md bg-[#13151D] border border-[#E2C275]/35 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <label htmlFor="captions-global-offset" className="font-semibold text-[#E6EDF3]">
                 {locale === 'ar'
                   ? 'إزاحة توقيت الترجمة (Caption Offset) لجميع الجمل'
                   : 'Global Caption Offset (all lines)'}
               </label>
-              <span dir="ltr" className="font-mono tabular-nums font-bold text-[#E59838]">
+              <span dir="ltr" className="font-mono tabular-nums font-bold text-[#E2C275]">
                 {offsetSec > 0 ? `+${offsetSec.toFixed(2)}s` : `${offsetSec.toFixed(2)}s`}
               </span>
             </div>
@@ -241,7 +241,7 @@ export function CaptionsView({
                 type="button"
                 disabled={offsetSec === 0}
                 onClick={() => applyCaptionOffset(0)}
-                className="h-8 px-3 rounded bg-[#0D1117] hover:bg-[#1A212C] border border-[rgba(148,163,184,0.18)] text-[#C5CDD9] text-xs disabled:opacity-40"
+                className="h-8 px-3 rounded bg-[#090A0F] hover:bg-[#1A212C] border border-[rgba(148,163,184,0.18)] text-[#C5CDD9] text-xs disabled:opacity-40"
               >
                 {locale === 'ar' ? 'تصفير' : 'Reset'}
               </button>
@@ -255,7 +255,7 @@ export function CaptionsView({
         )}
 
         {sorted.length === 0 ? (
-          <div className="py-12 text-center space-y-3 border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">
+          <div className="py-12 text-center space-y-3 border border-[rgba(148,163,184,0.14)] rounded-md bg-[#13151D]">
             <p className="text-sm text-[#8B949E]">{copy.noCaptionsYet}</p>
             <div className="flex items-center justify-center gap-2 flex-wrap">
               {onAutoTranscribeVideo && (
@@ -263,7 +263,7 @@ export function CaptionsView({
                   type="button"
                   disabled={transcribing}
                   onClick={handleAutoTranscribe}
-                  className="px-4 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#0D1117] hover:bg-[#97C96D] disabled:opacity-60"
+                  className="px-4 py-2 text-xs font-semibold rounded bg-[#87B95D] text-[#090A0F] hover:bg-[#97C96D] disabled:opacity-60"
                 >
                   {locale === 'ar' ? 'تفريغ كلام الفيديو تلقائياً' : 'Auto-Transcribe Video'}
                 </button>
@@ -271,14 +271,14 @@ export function CaptionsView({
               <button
                 type="button"
                 onClick={onAddCaption}
-                className="px-4 py-2 text-xs font-semibold rounded bg-[#E59838] text-[#0D1117]"
+                className="px-4 py-2 text-xs font-semibold rounded bg-[#E2C275] text-[#090A0F]"
               >
                 {copy.addCaption}
               </button>
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">
+          <div className="divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#13151D]">
             {sorted.map((cap, idx) => {
               const active = cap.id === selectedCaptionId || (currentTime >= cap.start && currentTime <= cap.end);
               return (
@@ -298,7 +298,7 @@ export function CaptionsView({
                           e.stopPropagation();
                           onJumpTo(cap.start + 0.05);
                         }}
-                        className="flex items-center gap-1 px-2 py-1 rounded bg-[#0D1117] text-[#E59838] hover:bg-[#212936] font-mono tabular-nums"
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-[#090A0F] text-[#E2C275] hover:bg-[#212936] font-mono tabular-nums"
                         title={formatShortTime(cap.start)}
                       >
                         <Play className="w-3 h-3 fill-current" />
@@ -315,7 +315,7 @@ export function CaptionsView({
                             start: Math.max(0, Number(e.target.value)),
                           })
                         }
-                        className="w-20 bg-[#0D1117] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"
+                        className="w-20 bg-[#090A0F] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"
                       />
                       <span className="text-[#8B949E]">{locale === 'ar' ? 'إلى' : 'to'}</span>
                       <input
@@ -328,7 +328,7 @@ export function CaptionsView({
                             end: Math.max(cap.start + 0.2, Number(e.target.value)),
                           })
                         }
-                        className="w-20 bg-[#0D1117] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"
+                        className="w-20 bg-[#090A0F] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"
                       />
                     </div>
 
@@ -338,7 +338,7 @@ export function CaptionsView({
                         onChange={(e) =>
                           onUpdateCaption(cap.id, { style: e.target.value as CaptionStyleId })
                         }
-                        className="bg-[#0D1117] text-[#E6EDF3] text-xs px-2.5 py-1 rounded border border-[rgba(148,163,184,0.16)]"
+                        className="bg-[#090A0F] text-[#E6EDF3] text-xs px-2.5 py-1 rounded border border-[rgba(148,163,184,0.16)]"
                       >
                         {CAPTION_STYLES.map((st) => (
                           <option key={st.id} value={st.id}>
@@ -351,7 +351,7 @@ export function CaptionsView({
                         type="color"
                         value={cap.color}
                         onChange={(e) => onUpdateCaption(cap.id, { color: e.target.value })}
-                        className="w-8 h-7 rounded bg-[#0D1117] border border-[rgba(148,163,184,0.16)] p-0.5"
+                        className="w-8 h-7 rounded bg-[#090A0F] border border-[rgba(148,163,184,0.16)] p-0.5"
                       />
 
                       <button
@@ -373,7 +373,7 @@ export function CaptionsView({
                     dir="auto"
                     value={cap.text}
                     onChange={(e) => onUpdateCaption(cap.id, { text: e.target.value })}
-                    className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.16)] focus:border-[#E59838]"
+                    className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.16)] focus:border-[#E2C275]"
                   />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 text-xs">

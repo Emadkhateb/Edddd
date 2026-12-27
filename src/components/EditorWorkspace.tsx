@@ -1,0 +1,986 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AudioLines,
+  ChevronRight,
+  CopyMinus,
+  Flag,
+  Layers,
+  Maximize2,
+  Mic,
+  Music2,
+  Palette,
+  Pause,
+  Play,
+  Plus,
+  Redo2,
+  Scissors,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  Square,
+  Subtitles,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { ASPECT_RATIOS } from '../data/presets';
+import {
+  AspectRatio,
+  AudioTrackState,
+  CaptionItem,
+  InspectorTab,
+  Locale,
+  MediaAsset,
+  ProjectState,
+  SafeZoneMode,
+  TransitionType,
+  VideoClip,
+} from '../types/editor';
+import { InspectorPanel } from './InspectorPanel';
+import { Timeline } from './Timeline';
+
+interface EditorWorkspaceProps {
+  project: ProjectState;
+  duration: number;
+  currentTime: number;
+  isPlaying: boolean;
+  isLooping: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  hasApiKey: boolean;
+  locale: Locale;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  selectedClip: VideoClip | null;
+  selectedClipId: string | null;
+  selectedCaptionId: string | null;
+  assets: MediaAsset[];
+  inspectorTab: InspectorTab;
+  autoOpenSheetNonce?: number;
+  renderTick: number;
+  snapEnabled: boolean;
+  zoom: number;
+  soloAudioSlot: 1 | 2 | null;
+  isRecordingVoice: boolean;
+  recordingSeconds: number;
+  onBackHome: () => void;
+  onExportClick: () => void;
+  onOpenAiModal: () => void;
+  onOpenCaptions: () => void;
+  onOpenMedia: () => void;
+  onOpenAiStudio: () => void;
+  onTogglePlay: () => void;
+  onSeek: (time: number) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onAddMarker: () => void;
+  onRemoveMarker: (id: string) => void;
+  onSplit: () => void;
+  onDuplicate: () => void;
+  onDeleteClip: () => void;
+  onGrabFrame: () => void;
+  onSmartCutSilence: () => void;
+  onDetectBeats: () => void;
+  onDetectSilence: () => void;
+  onAddCaption: () => void;
+  onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
+  onSelectClip: (id: string) => void;
+  onSelectCaption: (id: string | null) => void;
+  onUpdateClip: (id: string, updater: (clip: VideoClip) => VideoClip) => void;
+  onApplyTransitionToAll: (type: TransitionType, transitionDuration: number) => void;
+  onUpdateAudio: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onUpdateAudio2: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onAddAudioTrack2: () => void;
+  onAddAssetToTimeline: (asset: MediaAsset) => void;
+  onAutoColor: () => void;
+  onAspectChange: (r: AspectRatio) => void;
+  onSafeZoneChange: (z: SafeZoneMode) => void;
+  onToggleFullscreen: () => void;
+  onInspectorTabChange: (tab: InspectorTab) => void;
+  onToggleSnap: () => void;
+  onZoomChange: (zoom: number) => void;
+  onToggleRecordVoice: () => void;
+  onImportAudioFileToSlot: (file: File, slot: 1 | 2) => void;
+  onImportMediaToTrack2: (file: File) => void;
+  onAddSecondaryVideoTrack: () => void;
+  onCloseSecondaryVideoTrack: () => void;
+  onToggleSecondaryVideoVisible: () => void;
+  onReopenAudioTrack1: () => void;
+  onCloseAudioTrack: (slot: 1 | 2) => void;
+  onToggleAudioMuteSlot: (slot: 1 | 2) => void;
+  onToggleSoloAudioSlot: (slot: 1 | 2) => void;
+  onClearAudioSlot: (slot: 1 | 2) => void;
+  onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
+  onDragClipStart?: () => void;
+}
+
+function formatShortTime(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const whole = Math.floor(rem);
+  const tenth = Math.floor((rem - whole) * 10);
+  return `${mins}:${String(whole).padStart(2, '0')}.${tenth}`;
+}
+
+function formatRulerTick(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+const ASPECT_CLASS_MAP: Record<AspectRatio, string> = {
+  '9:16': 'aspect-[9/16] h-full max-w-full',
+  '16:9': 'aspect-video w-full max-h-full',
+  '1:1': 'aspect-square h-full max-h-full max-w-full',
+  '4:5': 'aspect-[4/5] h-full max-w-full',
+};
+
+export function EditorWorkspace({
+  project,
+  duration,
+  currentTime,
+  isPlaying,
+  canUndo,
+  canRedo,
+  hasApiKey,
+  locale,
+  canvasRef,
+  selectedClip,
+  selectedClipId,
+  selectedCaptionId,
+  assets,
+  inspectorTab,
+  autoOpenSheetNonce = 0,
+  renderTick,
+  snapEnabled,
+  zoom,
+  soloAudioSlot,
+  isRecordingVoice,
+  recordingSeconds,
+  onBackHome,
+  onExportClick,
+  onOpenAiModal,
+  onOpenCaptions,
+  onOpenMedia,
+  onOpenAiStudio,
+  onTogglePlay,
+  onSeek,
+  onUndo,
+  onRedo,
+  onAddMarker,
+  onRemoveMarker,
+  onSplit,
+  onDuplicate,
+  onDeleteClip,
+  onGrabFrame,
+  onSmartCutSilence,
+  onDetectBeats,
+  onDetectSilence,
+  onAddCaption,
+  onUpdateCaption,
+  onSelectClip,
+  onSelectCaption,
+  onUpdateClip,
+  onApplyTransitionToAll,
+  onUpdateAudio,
+  onUpdateAudio2,
+  onAddAudioTrack2,
+  onAddAssetToTimeline,
+  onAutoColor,
+  onAspectChange,
+  onSafeZoneChange,
+  onToggleFullscreen,
+  onInspectorTabChange,
+  onToggleSnap,
+  onZoomChange,
+  onToggleRecordVoice,
+  onImportAudioFileToSlot,
+  onImportMediaToTrack2,
+  onAddSecondaryVideoTrack,
+  onCloseSecondaryVideoTrack,
+  onToggleSecondaryVideoVisible,
+  onReopenAudioTrack1,
+  onCloseAudioTrack,
+  onToggleAudioMuteSlot,
+  onToggleSoloAudioSlot,
+  onClearAudioSlot,
+  onResizeClip,
+  onDragClipStart,
+}: EditorWorkspaceProps) {
+  const isAr = locale === 'ar';
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [proTimelineOpen, setProTimelineOpen] = useState(false);
+
+  useEffect(() => {
+    if (autoOpenSheetNonce > 0) {
+      setSheetOpen(true);
+    }
+  }, [autoOpenSheetNonce]);
+
+  const ratioObj = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
+  const displayWidth = project.aspectRatio === '9:16' ? 1080 : ratioObj.width;
+  const displayHeight = project.aspectRatio === '9:16' ? 1920 : ratioObj.height;
+
+  const track1Clips = useMemo(
+    () =>
+      project.clips
+        .filter((c) => (c.track ?? 1) === 1)
+        .sort((a, b) => a.start - b.start),
+    [project.clips]
+  );
+
+  const safeDuration = Math.max(duration, 4);
+  const pxPerSec = 58;
+  const stripTotalWidth = Math.max(640, Math.ceil(safeDuration * pxPerSec));
+
+  const rulerMarks = useMemo(() => {
+    const step = safeDuration > 90 ? 5 : 2;
+    const arr: number[] = [];
+    for (let t = 0; t <= Math.ceil(safeDuration); t += step) {
+      arr.push(t);
+    }
+    return arr;
+  }, [safeDuration]);
+
+  const waveformBars = useMemo(() => {
+    const sourcePeaks = project.audio.peaks?.length
+      ? project.audio.peaks
+      : project.audio2?.peaks?.length
+        ? project.audio2.peaks
+        : [];
+    const targetCount = Math.min(180, Math.max(64, Math.floor(stripTotalWidth / 7)));
+    if (sourcePeaks.length > 0) {
+      return Array.from({ length: targetCount }, (_, i) => {
+        const idx = Math.floor((i / targetCount) * sourcePeaks.length);
+        return Math.max(0.14, Math.min(1, sourcePeaks[idx] || 0.25));
+      });
+    }
+    return Array.from({ length: targetCount }, (_, i) => {
+      const wave =
+        Math.abs(Math.sin(i * 0.42)) * 0.55 +
+        Math.abs(Math.cos(i * 0.17)) * 0.3 +
+        0.12;
+      return Math.min(0.95, wave);
+    });
+  }, [project.audio.peaks, project.audio2?.peaks, stripTotalWidth]);
+
+  const seekFromClientX = (clientX: number) => {
+    const el = stripRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const offset = clientX - rect.left;
+    const ratio = Math.max(0, Math.min(1, offset / Math.max(1, rect.width)));
+    onSeek(Number((ratio * safeDuration).toFixed(3)));
+  };
+
+  const handleStripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    scrubbingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    seekFromClientX(e.clientX);
+  };
+
+  const handleStripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!scrubbingRef.current) return;
+    seekFromClientX(e.clientX);
+  };
+
+  const handleStripPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  const openInspectorSheet = (tab: InspectorTab) => {
+    onInspectorTabChange(tab);
+    setSheetOpen(true);
+  };
+
+  const handleAudioPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImportAudioFileToSlot(file, 2);
+    }
+    e.target.value = '';
+  };
+
+  const playheadPercent = Math.max(0, Math.min(100, (currentTime / safeDuration) * 100));
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col bg-[#090A0F] text-[#F4F5F7] relative overflow-hidden">
+      {/* Hidden audio file picker for quick "أضف صوتاً" */}
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*"
+        onChange={handleAudioPick}
+        className="hidden"
+      />
+
+      {/* Clean Minimal Top Bar (matches Screenshot 1) */}
+      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#090A0F] border-b border-white/[0.06] flex items-center justify-between gap-3">
+        {/* Right side (RTL start): Back arrow + Project title + Meta */}
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-[#F4F5F7] shrink-0 transition-colors"
+            aria-label={isAr ? 'العودة للرئيسية' : 'Back to Home'}
+          >
+            <ChevronRight className={`w-5 h-5 ${isAr ? '' : 'rotate-180'}`} />
+          </button>
+          <div className="min-w-0 leading-tight">
+            <h1 className="text-sm font-bold text-white truncate max-w-[180px] sm:max-w-xs">
+              {project.title || (isAr ? 'مشروع جديد' : 'Untitled Project')}
+            </h1>
+            <p
+              dir="ltr"
+              className="text-[11px] font-mono tabular-nums text-[#98A0B3] truncate text-start"
+            >
+              {formatShortTime(duration)} · {displayWidth}×{displayHeight}
+            </p>
+          </div>
+        </div>
+
+        {/* Left side (RTL end): Multi-track toggle + Warm Gold Export button */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setProTimelineOpen((v) => !v)}
+            className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors ${
+              proTimelineOpen
+                ? 'bg-[#E2C275]/15 border-[#E2C275]/60 text-[#E2C275]'
+                : 'bg-[#13151D] border-white/10 text-[#C5CBD9] hover:text-white'
+            }`}
+            title={isAr ? 'المخطط الزمني المتعدد' : 'Multi-track Timeline'}
+            aria-label={isAr ? 'المخطط الزمني المتعدد' : 'Multi-track Timeline'}
+          >
+            <Layers className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onExportClick}
+            className="h-9 px-4 rounded-2xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-sm flex items-center gap-1.5 shadow-lg shadow-[#E2C275]/15 transition-colors whitespace-nowrap"
+          >
+            <Upload className="w-4 h-4 stroke-[2.4]" />
+            <span>{isAr ? 'تصدير' : 'Export'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Rounded Video Preview Stage */}
+      <div className="flex-1 min-h-0 relative flex items-center justify-center px-3 py-2.5 overflow-hidden bg-[#090A0F]">
+        {/* Soft ambient dark aura behind canvas */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none opacity-60"
+          style={{
+            background:
+              'radial-gradient(50% 65% at 50% 50%, rgba(79,209,197,0.08), rgba(168,85,247,0.07) 45%, transparent 78%)',
+          }}
+        />
+
+        <div
+          onClick={onTogglePlay}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onTogglePlay();
+            }
+          }}
+          aria-label={isPlaying ? (isAr ? 'إيقاف مؤقت' : 'Pause') : isAr ? 'تشغيل' : 'Play'}
+          className={`relative z-10 flex items-center justify-center rounded-2xl overflow-hidden bg-black shadow-2xl shadow-black/70 border border-white/10 ${ASPECT_CLASS_MAP[project.aspectRatio]}`}
+        >
+          <canvas
+            ref={canvasRef}
+            className="w-full h-full object-contain block"
+          />
+
+          {project.clips.length === 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMedia();
+              }}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090A0F]/85 text-center p-4"
+            >
+              <span className="w-12 h-12 rounded-2xl bg-[#E2C275]/15 border border-[#E2C275]/40 text-[#E2C275] flex items-center justify-center">
+                <Plus className="w-6 h-6" />
+              </span>
+              <span className="text-sm font-bold text-white">
+                {isAr ? 'اختر فيديو للبدء' : 'Pick a video to begin'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Floating Fullscreen Toggle (bottom-left of preview like Screenshot 1) */}
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          className="absolute left-3 bottom-3 z-20 w-9 h-9 rounded-xl bg-[#13151D]/85 backdrop-blur border border-white/10 flex items-center justify-center text-[#F4F5F7] hover:border-[#E2C275]/50 transition-colors"
+          aria-label={isAr ? 'ملء الشاشة' : 'Fullscreen'}
+          title={isAr ? 'ملء الشاشة' : 'Fullscreen'}
+        >
+          <Maximize2 className="w-4 h-4" />
+        </button>
+
+        {/* Compact Recording Live Pill */}
+        {isRecordingVoice && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-red-600/90 text-white text-xs font-bold flex items-center gap-2 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span className="font-mono tabular-nums">
+              {isAr ? 'تسجيل' : 'REC'} 0:{String(recordingSeconds).padStart(2, '0')}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Transport Row: Marker Flag | Redo / White Circular Play / Undo | Live Time Counter */}
+      <div className="shrink-0 h-16 px-4 bg-[#090A0F] flex items-center justify-between gap-2">
+        {/* Time readout (RTL start / right) */}
+        <div
+          dir="ltr"
+          className="min-w-[92px] text-xs font-mono tabular-nums text-[#98A0B3] flex items-center gap-1"
+        >
+          <span>{formatShortTime(duration)}</span>
+          <span className="text-white/30">/</span>
+          <span className="text-white font-bold">{formatShortTime(currentTime)}</span>
+        </div>
+
+        {/* Center Transport: Undo | Big White Play/Pause | Redo */}
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#C5CBD9] hover:text-white hover:bg-white/[0.06] disabled:opacity-30 transition-colors"
+            aria-label={isAr ? 'تراجع' : 'Undo'}
+          >
+            <Undo2 className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="w-13 h-13 rounded-full bg-white hover:bg-[#F4F5F7] text-[#090A0F] flex items-center justify-center shadow-xl shadow-white/10 active:scale-95 transition-transform"
+            aria-label={isPlaying ? (isAr ? 'إيقاف مؤقت' : 'Pause') : isAr ? 'تشغيل' : 'Play'}
+          >
+            {isPlaying ? (
+              <Pause className="w-6 h-6 fill-[#090A0F]" />
+            ) : (
+              <Play className="w-6 h-6 fill-[#090A0F] translate-x-[1px]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onRedo}
+            disabled={!canRedo}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#C5CBD9] hover:text-white hover:bg-white/[0.06] disabled:opacity-30 transition-colors"
+            aria-label={isAr ? 'إعادة' : 'Redo'}
+          >
+            <Redo2 className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Marker Flag + Quick Split on left (RTL end) */}
+        <div className="min-w-[92px] flex items-center justify-end gap-1">
+          <button
+            type="button"
+            onClick={onSplit}
+            disabled={!selectedClip}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#C5CBD9] hover:text-[#E2C275] hover:bg-white/[0.06] disabled:opacity-30 transition-colors"
+            aria-label={isAr ? 'تقسيم عند المؤشر' : 'Split at playhead'}
+            title={isAr ? 'تقسيم اللقطة' : 'Split clip'}
+          >
+            <Scissors className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onAddMarker}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#C5CBD9] hover:text-[#E2C275] hover:bg-white/[0.06] transition-colors"
+            aria-label={isAr ? 'إضافة علامة' : 'Add marker'}
+            title={isAr ? 'إضافة علامة مرجعية' : 'Add marker'}
+          >
+            <Flag className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Visual Strip Timeline (matches Screenshot 1) */}
+      <div className="shrink-0 bg-[#0D0F16] border-t border-white/[0.06] relative pt-1.5 pb-2.5">
+        <div className="overflow-x-auto no-scrollbar px-3" dir="ltr">
+          <div
+            ref={stripRef}
+            onPointerDown={handleStripPointerDown}
+            onPointerMove={handleStripPointerMove}
+            onPointerUp={handleStripPointerUp}
+            onPointerCancel={handleStripPointerUp}
+            className="relative select-none touch-none"
+            style={{ width: `${stripTotalWidth}px` }}
+          >
+            {/* Ruler */}
+            <div className="h-5 relative text-[10px] font-mono tabular-nums text-[#6E768A]">
+              {rulerMarks.map((tick) => {
+                const leftPct = (tick / safeDuration) * 100;
+                return (
+                  <div
+                    key={tick}
+                    className="absolute top-0 bottom-0 flex flex-col items-start"
+                    style={{ left: `${leftPct}%` }}
+                  >
+                    <span className="leading-none">{formatRulerTick(tick)}</span>
+                    <span className="w-px h-1.5 bg-white/15 mt-0.5" />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Video Strip + Waveform Overlay */}
+            <div className="h-14 rounded-lg bg-[#161923] border border-white/10 relative overflow-hidden">
+              {/* Clips */}
+              {track1Clips.map((clip) => {
+                const leftPct = (clip.start / safeDuration) * 100;
+                const widthPct = Math.max(2, (clip.duration / safeDuration) * 100);
+                const isSelected = clip.id === selectedClipId;
+                const matchedAsset = assets.find((a) => a.src === clip.src);
+                const thumbSrc =
+                  clip.kind === 'image' ? clip.src : matchedAsset?.thumbnail || '';
+
+                return (
+                  <div
+                    key={clip.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectClip(clip.id);
+                    }}
+                    className={`absolute top-0 bottom-0 overflow-hidden transition-all ${
+                      isSelected
+                        ? 'ring-2 ring-inset ring-[#E2C275] z-10'
+                        : 'border-r border-[#090A0F]'
+                    }`}
+                    style={{
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                    }}
+                  >
+                    {thumbSrc ? (
+                      <div
+                        className="absolute inset-0 bg-repeat-x bg-center"
+                        style={{
+                          backgroundImage: `url(${thumbSrc})`,
+                          backgroundSize: 'auto 100%',
+                          filter: 'brightness(0.82)',
+                        }}
+                      />
+                    ) : (
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#1E2438] via-[#27314A] to-[#1D2335]" />
+                    )}
+                    <div className="relative z-10 px-1.5 pt-1 flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold text-white/95 truncate drop-shadow">
+                        {clip.name}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Real/Fallback Audio Waveform along bottom edge */}
+              <div className="absolute inset-x-0 bottom-0 h-5 flex items-end gap-[2px] px-0.5 pointer-events-none opacity-85 bg-gradient-to-t from-black/65 to-transparent">
+                {waveformBars.map((h, idx) => (
+                  <span
+                    key={idx}
+                    className="flex-1 rounded-t-sm bg-white/80"
+                    style={{ height: `${Math.round(h * 100)}%` }}
+                  />
+                ))}
+              </div>
+
+              {/* Caption Segment Indicators along top edge */}
+              {project.captions.map((cap) => {
+                const leftPct = (cap.start / safeDuration) * 100;
+                const widthPct = Math.max(1.2, ((cap.end - cap.start) / safeDuration) * 100);
+                return (
+                  <div
+                    key={cap.id}
+                    className="absolute top-0 h-1.5 bg-[#4FD1C5] rounded-b-sm opacity-90 pointer-events-none"
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                  />
+                );
+              })}
+
+              {/* Markers */}
+              {project.markers.map((m) => {
+                const leftPct = (m.time / safeDuration) * 100;
+                return (
+                  <span
+                    key={m.id}
+                    className="absolute top-0 bottom-0 w-[2px] bg-[#EC4899] pointer-events-none"
+                    style={{ left: `${leftPct}%` }}
+                    title={m.label}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Warm Gold Playhead Line */}
+            <div
+              className="absolute top-0 bottom-[-6px] w-[2px] bg-[#E2C275] pointer-events-none z-20"
+              style={{
+                left: `${playheadPercent}%`,
+                boxShadow: '0 0 12px rgba(226, 194, 117, 0.75)',
+              }}
+            >
+              <span className="absolute -top-0.5 -left-[4px] w-[10px] h-[10px] rounded-full bg-[#E2C275] shadow" />
+            </div>
+          </div>
+        </div>
+
+        {/* Centered "+ أضف نصاً" & "أضف صوتاً" quick pills (matches Screenshot 1) */}
+        <div className="mt-2.5 flex flex-col items-center gap-1.5 px-4">
+          <button
+            type="button"
+            onClick={onOpenCaptions}
+            className="h-8 px-4 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-xs font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isAr ? 'أضف نصاً' : 'Add Text'}</span>
+            {project.captions.length > 0 && (
+              <span className="text-[10px] font-mono px-1.5 rounded-full bg-[#4FD1C5]/20 text-[#4FD1C5]">
+                {project.captions.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => audioInputRef.current?.click()}
+            className="h-8 px-4 rounded-xl bg-[#24131A] hover:bg-[#311923] border border-[#EC4899]/35 text-xs font-semibold text-[#F9A8D4] flex items-center gap-1.5 transition-colors"
+          >
+            <Music2 className="w-3.5 h-3.5" />
+            <span>{isAr ? 'أضف صوتاً' : 'Add Audio'}</span>
+          </button>
+        </div>
+
+        {/* Selected Clip Micro-Action Pill (only if user wants quick delete/duplicate) */}
+        {selectedClip && (
+          <button
+            type="button"
+            onClick={onDeleteClip}
+            className="absolute right-3 bottom-3 w-8 h-8 rounded-full bg-[#161923] border border-white/10 text-[#98A0B3] hover:text-red-400 hover:border-red-400/40 flex items-center justify-center transition-colors"
+            title={isAr ? 'حذف اللقطة المحددة' : 'Delete selected clip'}
+            aria-label={isAr ? 'حذف اللقطة المحددة' : 'Delete selected clip'}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Floating Glowing Circular AI Orb Button on left (matches Screenshot 1) */}
+        <button
+          type="button"
+          onClick={onOpenAiModal}
+          className="absolute left-3 bottom-3 z-30 w-13 h-13 rounded-full p-[3px] ai-orb-ring ai-orb-glow flex items-center justify-center active:scale-95 transition-transform"
+          aria-label={isAr ? 'المساعد الذكي AI' : 'AI Assistant'}
+          title={isAr ? 'مونتاج بالذكاء الاصطناعي' : 'AI Auto-Edit'}
+        >
+          <span className="w-full h-full rounded-full bg-[#171224] flex items-center justify-center text-white">
+            <Sparkles className="w-5 h-5" />
+          </span>
+          {!hasApiKey && (
+            <span
+              className="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#EF4444] border-2 border-[#090A0F]"
+              title={isAr ? 'أضف مفتاح Gemini API' : 'Add Gemini API Key'}
+            />
+          )}
+        </button>
+      </div>
+
+      {/* Bottom Colored-Frame Tool Dock (matches Screenshot 1 faithfully) */}
+      <nav
+        aria-label={isAr ? 'أدوات المونتاج' : 'Editing tools'}
+        className="shrink-0 bg-[#090A0F] border-t border-white/[0.06] pt-2.5 pb-safe px-2 overflow-x-auto no-scrollbar"
+      >
+        <div className="flex items-start justify-start sm:justify-center gap-2.5 min-w-max mx-auto px-1">
+          {/* 1. AI Auto-Edit Glowing Circle */}
+          <button
+            type="button"
+            onClick={onOpenAiModal}
+            className="flex flex-col items-center gap-1.5 w-[64px] shrink-0 group"
+          >
+            <span className="w-12 h-12 rounded-full p-[2.5px] ai-orb-ring ai-orb-glow flex items-center justify-center group-active:scale-95 transition-transform">
+              <span className="w-full h-full rounded-full bg-[#141020] flex items-center justify-center text-white">
+                <Sparkles className="w-5 h-5" />
+              </span>
+            </span>
+            <span className="text-[11px] font-bold text-[#F472B6] leading-none whitespace-nowrap">
+              {isAr ? 'مونتاج AI' : 'AI Edit'}
+            </span>
+          </button>
+
+          {/* 2. Add Audio */}
+          <DockToolButton
+            label={isAr ? 'أضف صوتاً' : 'Add Audio'}
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#EC4899]/45 bg-[#1E1018] text-[#F472B6]"
+            icon={<Music2 className="w-5 h-5" />}
+            onClick={() => audioInputRef.current?.click()}
+          />
+
+          {/* 3. Remove Silence / Repetition */}
+          <DockToolButton
+            label={isAr ? 'حذف التكرار' : 'Cut Silence'}
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#22D3EE]/45 bg-[#0E1D23] text-[#22D3EE]"
+            icon={<CopyMinus className="w-5 h-5" />}
+            onClick={onSmartCutSilence}
+          />
+
+          {/* 4. Subtitles & Captions */}
+          <DockToolButton
+            label={isAr ? 'ترجمة ونص' : 'Captions'}
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#60A5FA]/45 bg-[#101829] text-[#60A5FA]"
+            icon={<Subtitles className="w-5 h-5" />}
+            onClick={onOpenCaptions}
+          />
+
+          {/* 5. Voiceover Recording */}
+          <DockToolButton
+            label={
+              isRecordingVoice
+                ? isAr
+                  ? 'إيقاف'
+                  : 'Stop'
+                : isAr
+                  ? 'تعليق صوتي'
+                  : 'Voiceover'
+            }
+            badge={isRecordingVoice ? undefined : isAr ? 'جديد' : 'New'}
+            frameClass={
+              isRecordingVoice
+                ? 'border-red-500 bg-red-500/20 text-red-400 animate-pulse'
+                : 'border-[#F43F5E]/45 bg-[#201017] text-[#FB7185]'
+            }
+            icon={isRecordingVoice ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-5 h-5" />}
+            onClick={onToggleRecordVoice}
+          />
+
+          {/* 6. Audio Isolation / Mixer */}
+          <DockToolButton
+            label={isAr ? 'عزل الصوت' : 'Audio'}
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#A855F7]/45 bg-[#1A1124] text-[#C084FC]"
+            icon={<AudioLines className="w-5 h-5" />}
+            onClick={() => openInspectorSheet('audio')}
+          />
+
+          {/* 7. Color Filters / Grading */}
+          <DockToolButton
+            label={isAr ? 'فلاتر لونية' : 'Looks'}
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#E2C275]/50 bg-[#1F1A10] text-[#E2C275]"
+            icon={<Palette className="w-5 h-5" />}
+            onClick={() => openInspectorSheet('color')}
+          />
+
+          {/* 8. Reels Preset */}
+          <DockToolButton
+            label="Reels"
+            badge={isAr ? 'جديد' : 'New'}
+            frameClass="border-[#F59E0B]/45 bg-[#20170C] text-[#FBBF24]"
+            icon={<Smartphone className="w-5 h-5" />}
+            onClick={() => {
+              onAspectChange('9:16');
+              onSafeZoneChange('reels');
+            }}
+          />
+
+          {/* 9. More Pro Tools */}
+          <DockToolButton
+            label={isAr ? 'المزيد' : 'More'}
+            frameClass="border-white/15 bg-[#13151D] text-[#C5CBD9]"
+            icon={<SlidersHorizontal className="w-5 h-5" />}
+            onClick={() => openInspectorSheet('motion')}
+          />
+        </div>
+      </nav>
+
+      {/* Slide-Up Bottom Sheet for Inspector Tools (Color / Audio / Motion / Composite / Scopes) */}
+      {sheetOpen && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 h-[56dvh] bg-[#13151D] border-t border-white/12 rounded-t-3xl shadow-2xl flex flex-col overflow-hidden"
+          role="dialog"
+          aria-modal="false"
+        >
+          <div className="shrink-0 h-11 px-4 border-b border-white/8 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#E2C275]">
+              {isAr ? 'أدوات التعديل المتقدمة' : 'Pro Editing Controls'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSheetOpen(false)}
+              className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-[#98A0B3] hover:text-white"
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <InspectorPanel
+              activeTab={inspectorTab}
+              onTabChange={onInspectorTabChange}
+              clip={selectedClip}
+              captions={project.captions}
+              assets={assets}
+              audio={project.audio}
+              audio2={project.audio2 ?? null}
+              sourceCanvasRef={canvasRef}
+              renderTick={renderTick}
+              locale={locale}
+              onUpdateClip={onUpdateClip}
+              onApplyTransitionToAll={onApplyTransitionToAll}
+              onUpdateAudio={onUpdateAudio}
+              onUpdateAudio2={onUpdateAudio2}
+              onAddAudioTrack2={onAddAudioTrack2}
+              onAddAssetToTimeline={onAddAssetToTimeline}
+              onAddCaption={onAddCaption}
+              onUpdateCaption={onUpdateCaption}
+              onAutoColor={onAutoColor}
+              onOpenAiStudio={() => {
+                setSheetOpen(false);
+                onOpenAiStudio();
+              }}
+              onDetectBeats={onDetectBeats}
+              onDetectSilence={onDetectSilence}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Full Multi-Track Pro Timeline Drawer */}
+      {proTimelineOpen && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 h-[52dvh] bg-[#0F1118] border-t border-white/15 rounded-t-3xl shadow-2xl flex flex-col overflow-hidden"
+          role="dialog"
+          aria-modal="false"
+        >
+          <div className="shrink-0 h-10 px-4 border-b border-white/8 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#E2C275]">
+              {isAr ? 'المخطط الزمني المتعدد المسارات' : 'Multi-Track Timeline'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setProTimelineOpen(false)}
+              className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-[#98A0B3] hover:text-white"
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <Timeline
+              clips={project.clips}
+              captions={project.captions}
+              audio={project.audio}
+              audio2={project.audio2 ?? null}
+              primaryAudioVisible={project.primaryAudioVisible !== false}
+              secondaryVideoEnabled={Boolean(project.secondaryVideoEnabled)}
+              secondaryVideoVisible={project.secondaryVideoVisible !== false}
+              markers={project.markers}
+              currentTime={currentTime}
+              duration={duration}
+              fps={project.fps}
+              isPlaying={isPlaying}
+              selectedClipId={selectedClip?.id ?? null}
+              selectedCaptionId={selectedCaptionId}
+              snapEnabled={snapEnabled}
+              zoom={zoom}
+              locale={locale}
+              onSeek={onSeek}
+              onSelectClip={(id) => {
+                onSelectClip(id);
+                onSelectCaption(null);
+              }}
+              onSelectCaption={(id) => onSelectCaption(id)}
+              onSplit={onSplit}
+              onDuplicate={onDuplicate}
+              onDeleteClip={onDeleteClip}
+              onGrabFrame={onGrabFrame}
+              onAddCaption={onAddCaption}
+              onOpenAiVoice={onOpenAiStudio}
+              onToggleSnap={onToggleSnap}
+              onZoomChange={onZoomChange}
+              onAddMarker={onAddMarker}
+              onRemoveMarker={onRemoveMarker}
+              onDetectBeats={onDetectBeats}
+              onDetectSilence={onDetectSilence}
+              onSmartCutSilence={onSmartCutSilence}
+              onAddSecondaryVideoTrack={onAddSecondaryVideoTrack}
+              onCloseSecondaryVideoTrack={onCloseSecondaryVideoTrack}
+              onToggleSecondaryVideoVisible={onToggleSecondaryVideoVisible}
+              onImportMediaToTrack2={onImportMediaToTrack2}
+              onAddAudioTrack2={onAddAudioTrack2}
+              onReopenAudioTrack1={onReopenAudioTrack1}
+              onCloseAudioTrack={onCloseAudioTrack}
+              onToggleAudioMuteSlot={onToggleAudioMuteSlot}
+              soloAudioSlot={soloAudioSlot}
+              onToggleSoloAudioSlot={onToggleSoloAudioSlot}
+              isRecordingVoice={isRecordingVoice}
+              recordingSeconds={recordingSeconds}
+              onToggleRecordVoice={onToggleRecordVoice}
+              onImportAudioFileToSlot={onImportAudioFileToSlot}
+              onClearAudioSlot={onClearAudioSlot}
+              onResizeClip={onResizeClip}
+              onDragClipStart={onDragClipStart}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DockToolButton({
+  label,
+  badge,
+  frameClass,
+  icon,
+  onClick,
+}: {
+  label: string;
+  badge?: string;
+  frameClass: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-center gap-1.5 w-[64px] shrink-0 group relative"
+    >
+      <span
+        className={`relative w-12 h-12 rounded-2xl border flex items-center justify-center group-active:scale-95 transition-transform ${frameClass}`}
+      >
+        {icon}
+        {badge && (
+          <span className="absolute -top-1.5 -right-1.5 px-1.5 py-[1px] rounded-full bg-[#E2C275] text-[#090A0F] text-[9px] font-extrabold leading-tight shadow">
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className="text-[11px] font-medium text-[#D0D5E2] leading-none whitespace-nowrap">
+        {label}
+      </span>
+    </button>
+  );
+}

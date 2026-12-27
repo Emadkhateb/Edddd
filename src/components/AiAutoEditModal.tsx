@@ -1,18 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
   Clapperboard,
   Flag,
+  KeyRound,
+  LayoutGrid,
+  Lightbulb,
+  ListChecks,
   Loader2,
+  Lock,
   Mic,
   MicOff,
   Music2,
   Palette,
+  Plus,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Subtitles,
   Type,
-  Upload,
   Wand2,
   X,
   Zap,
@@ -94,9 +101,11 @@ interface AiAutoEditModalProps {
   open: boolean;
   project: ProjectState;
   locale: Locale;
+  initialPrompt?: string;
   onClose: () => void;
   onImportClick: () => void;
   onImportVideoDirect?: (file: File) => Promise<void>;
+  onGoManual?: () => void;
   onApplyAutoEdit: (
     plan: AutoEditPlan,
     features: AutoEditFeatures,
@@ -122,16 +131,14 @@ const MOODS_EN = [
 ];
 
 const QUICK_COMMANDS_AR = [
-  'قص الصمت واجعله ريلز سريع',
-  'ترجمة كلمة بكلمة مع ألوان سينمائية',
-  'أضف انتقالات ناعمة ومزيكا وتعليق صوتي',
-  'أسلوب وثائقي هادئ مع بطاقة متابعة',
+  'اجعله ريلز جاهزاً للنشر',
+  'احذف الصمت والتكرار',
+  'أضف ترجمة عربية',
 ];
 const QUICK_COMMANDS_EN = [
-  'Cut pauses and make it fast for Reels',
-  'Word-by-word captions with cinema color',
-  'Add smooth transitions, music & voiceover',
-  'Calm documentary style with follow card',
+  'Make it publish-ready Reels',
+  'Remove silence & pauses',
+  'Add Arabic captions',
 ];
 
 type SpeechRecognitionLike = {
@@ -149,9 +156,11 @@ export function AiAutoEditModal({
   open,
   project,
   locale,
+  initialPrompt,
   onClose,
   onImportClick,
   onImportVideoDirect,
+  onGoManual,
   onApplyAutoEdit,
 }: AiAutoEditModalProps) {
   const isAr = locale === 'ar';
@@ -164,6 +173,9 @@ export function AiAutoEditModal({
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
   const [voice, setVoice] = useState(AI_VOICES[0].id);
+  const [showStylePanel, setShowStylePanel] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showKeyPanel, setShowKeyPanel] = useState(false);
   const [features, setFeatures] = useState<AutoEditFeatures>({
     autoPacing: true,
     autoCutSilence: true,
@@ -187,14 +199,23 @@ export function AiAutoEditModal({
 
   useEffect(() => {
     if (open) {
+      const storedKey = getStoredGeminiApiKey();
+      setApiKey(storedKey);
+      setCaptionOffset(getStoredCaptionOffset());
       setError(null);
       setStepText('');
       setMood(isAr ? MOODS_AR[1] : MOODS_EN[1]);
+      setShowKeyPanel(!storedKey);
+      if (initialPrompt && initialPrompt.trim()) {
+        setPrompt(initialPrompt.trim());
+      }
     } else {
       recRef.current?.stop();
       setListening(false);
+      setShowStylePanel(false);
+      setShowAdvanced(false);
     }
-  }, [open, isAr]);
+  }, [open, isAr, initialPrompt]);
 
   useEffect(() => {
     if (!open || busy) return;
@@ -211,6 +232,16 @@ export function AiAutoEditModal({
 
   const toggleFeature = (key: keyof AutoEditFeatures) => {
     setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const updateCaptionOffset = (next: number) => {
+    const clamped = Math.max(-2, Math.min(2, Number(next.toFixed(2))));
+    setCaptionOffset(clamped);
+    try {
+      localStorage.setItem(CAPTION_OFFSET_STORAGE, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const handleVoiceCommand = () => {
@@ -254,18 +285,7 @@ export function AiAutoEditModal({
     }
   };
 
-
-  const updateCaptionOffset = (next: number) => {
-    const clamped = Math.max(-2, Math.min(2, Number(next.toFixed(2))));
-    setCaptionOffset(clamped);
-    try {
-      localStorage.setItem(CAPTION_OFFSET_STORAGE, String(clamped));
-    } catch {
-      // ignore storage errors
-    }
-  };
-
-  // Use Gemini's real timestamped captions DIRECTLY — never pass them through buildCaptionSegmentsFromTranscript!
+  // Use Gemini's real timestamped captions DIRECTLY — never pass them through linear redistribution!
   const applyOffsetToGeminiCaptions = (
     geminiCaptions: TimedCaptionSegment[],
     analyzedDur: number
@@ -274,7 +294,14 @@ export function AiAutoEditModal({
     if (!geminiCaptions.length) return [];
     const maxDur = analyzedDur > 0.5 ? analyzedDur : Math.max(...geminiCaptions.map((c) => c.end)) + 2;
     return geminiCaptions
-      .filter((c) => c && typeof c.text === 'string' && c.text.trim().length > 0 && Number.isFinite(c.start) && Number.isFinite(c.end))
+      .filter(
+        (c) =>
+          c &&
+          typeof c.text === 'string' &&
+          c.text.trim().length > 0 &&
+          Number.isFinite(c.start) &&
+          Number.isFinite(c.end)
+      )
       .map((seg) => {
         const start = Math.max(0, Number((seg.start + captionOffset).toFixed(3)));
         const rawEnd = Number((seg.end + captionOffset).toFixed(3));
@@ -324,7 +351,6 @@ export function AiAutoEditModal({
       vignette: 24,
     }));
 
-    // ONLY use REAL timestamped captions returned by Gemini — never redistribute linearly!
     const realCaptions = applyOffsetToGeminiCaptions(geminiCaptions, analyzedDur);
 
     return {
@@ -332,11 +358,11 @@ export function AiAutoEditModal({
       summary:
         realCaptions.length > 0
           ? isAr
-            ? 'تم تفريغ كلام الفيديو وتنفيذ المونتاج والحركات والألوان والترجمة التفاعلية.'
-            : 'Video speech transcribed and full montage applied with motion, color, and captions.'
+            ? 'تم تفريغ كلام الفيديو وتنفيذ المونتاج والحركات والألوان والترجمة المتزامنة.'
+            : 'Video speech transcribed and full montage applied with synced captions.'
           : isAr
-            ? 'تم تنفيذ المونتاج والحركات والألوان والانتقالات (لم يُرصد كلام واضح في الفيديو للكتابة).'
-            : 'Montage applied with cuts, motion, and color (no clear speech detected for captions).',
+            ? 'تم تنفيذ المونتاج والحركات والألوان والانتقالات (لم يُرصد كلام واضح في الفيديو).'
+            : 'Montage applied with cuts, motion, and color (no clear speech detected).',
       clipEdits,
       captions: realCaptions,
       voiceoverScript: '',
@@ -350,10 +376,19 @@ export function AiAutoEditModal({
 
   const handleRunAutoEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (track1Clips.length === 0) return;
+    if (track1Clips.length === 0) {
+      if (onImportVideoDirect) {
+        fileInputRef.current?.click();
+      } else {
+        onClose();
+        onImportClick();
+      }
+      return;
+    }
 
     const cleanKey = apiKey.trim();
     if (!cleanKey) {
+      setShowKeyPanel(true);
       setError(
         isAr
           ? 'يرجى إدخال مفتاح Google Gemini API أولاً (يُحفظ تلقائياً على جهازك).'
@@ -415,7 +450,6 @@ export function AiAutoEditModal({
         setError(transcribeWarning);
       }
 
-      // Step 3: Build edit plan directly via Gemini Interactions REST API (zero backend needed!)
       setStepText(
         isAr
           ? '3/4 — جاري تصميم التقطيع والحركات والألوان والانتقالات…'
@@ -537,7 +571,6 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
-            // Pass Gemini's exact timestamped captions directly (no linear redistribution!)
             captions: syncedCaptions,
             transcript: realTranscript,
             speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
@@ -552,7 +585,6 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
 
       let voiceoverResult: { audioBase64: string; mimeType: string; script: string } | undefined;
 
-      // Optional direct TTS only when video has NO real speaker audio
       const hasRealSpeech = realTranscript.length > 2;
       if (
         !hasRealSpeech &&
@@ -612,7 +644,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
 
       setStepText(
         isAr
-          ? '4/4 — جاري تطبيق المونتاج والترجمات والمزيكا على الخط الزمني…'
+          ? '4/4 — جاري تطبيق المونتاج والترجمات والموسيقى على الخط الزمني…'
           : '4/4 — Applying cuts, captions, color and music onto timeline…'
       );
       await onApplyAutoEdit(finalPlan, features, voiceoverResult, pacing, detectedSilences);
@@ -627,74 +659,23 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
   const featureItems: {
     key: keyof AutoEditFeatures;
     label: string;
-    desc: string;
     icon: React.ReactNode;
   }[] = [
-    {
-      key: 'autoCutSilence',
-      label: isAr ? 'قص الصمت والفراغات تلقائياً' : 'Auto Cut Silence & Pauses',
-      desc: isAr ? 'حذف الفترات الصامتة وضغط الإيقاع' : 'Strip dead air & tighten gaps',
-      icon: <Zap className="w-4 h-4 text-[#FACC15]" />,
-    },
-    {
-      key: 'wordByWord',
-      label: isAr ? 'ترجمة كلمة بكلمة (ريلز)' : 'Word-by-Word Captions',
-      desc: isAr ? 'إبراز الكلمة المنطوقة بلون متفاعل' : 'Dynamic active-word highlight',
-      icon: <Subtitles className="w-4 h-4 text-[#87B95D]" />,
-    },
-    {
-      key: 'autoPacing',
-      label: isAr ? 'تقطيع وضبط مدد اللقطات' : 'Smart Pacing & Split',
-      desc: isAr ? 'تقسيم الفيديو لمشاهد حسب الإيقاع' : 'Split & re-time scenes by pace',
-      icon: <Scissors className="w-4 h-4 text-[#E88224]" />,
-    },
-    {
-      key: 'autoTransitions',
-      label: isAr ? 'انتقالات سينمائية تلقائية' : 'Auto Transitions',
-      desc: isAr ? 'دمج ناعم وحركات بين اللقطات' : 'Smooth cuts and wipes',
-      icon: <Clapperboard className="w-4 h-4 text-[#60A5FA]" />,
-    },
-    {
-      key: 'autoMotion',
-      label: isAr ? 'حركة ديناميكية وتكبير' : 'Dynamic Motion & Zoom',
-      desc: isAr ? 'Ken Burns ومنحنيات سرعة' : 'Pans, zooms & speed ramps',
-      icon: <Sparkles className="w-4 h-4 text-[#F6AD67]" />,
-    },
-    {
-      key: 'autoColor',
-      label: isAr ? 'تلوين وتنسيق لوني متكامل' : 'Cohesive Color Grade',
-      desc: isAr ? 'توحيد الإضاءة والمزاج اللوني' : 'Unified exposure & tone',
-      icon: <Palette className="w-4 h-4 text-[#F472B6]" />,
-    },
-    {
-      key: 'autoCaptions',
-      label: isAr ? 'كتابة وإدراج النصوص تلقائياً' : 'Auto Script Captions',
-      desc: isAr ? 'جمل قصيرة متزامنة على المسار' : 'Synced captions lane',
-      icon: <Type className="w-4 h-4 text-[#87B95D]" />,
-    },
-    {
-      key: 'autoMusic',
-      label: isAr ? 'مزيكا خلفية وصوت نقي' : 'Background Music & Clean Audio',
-      desc: isAr ? 'إضافة موسيقى متناسقة مع الإيقاع' : 'Pace-matched clean music bed',
-      icon: <Music2 className="w-4 h-4 text-[#22D3EE]" />,
-    },
-    {
-      key: 'autoVoiceover',
-      label: isAr ? 'تعليق صوتي ذكي وإضافته' : 'AI Voiceover Track',
-      desc: isAr ? 'توليد صوت حقيقي وإدراجه بالتايملاين' : 'Generate WAV narration',
-      icon: <Mic className="w-4 h-4 text-[#E88224]" />,
-    },
-    {
-      key: 'addCtaCard',
-      label: isAr ? 'كرت متابعة / اشتراك بالآخر' : 'Add Follow / Subscribe Card',
-      desc: isAr ? 'بطاقة دعوة تفاعل في نهاية الفيديو' : 'Clean closing CTA badge',
-      icon: <Flag className="w-4 h-4 text-[#34D399]" />,
-    },
+    { key: 'autoCutSilence', label: isAr ? 'حذف الصمت والتكرار' : 'Cut Silence', icon: <Zap className="w-3.5 h-3.5 text-[#E2C275]" /> },
+    { key: 'wordByWord', label: isAr ? 'ترجمة كلمة بكلمة' : 'Word Highlight', icon: <Subtitles className="w-3.5 h-3.5 text-[#4FD1C5]" /> },
+    { key: 'autoPacing', label: isAr ? 'تقطيع حسب الإيقاع' : 'Smart Pacing', icon: <Scissors className="w-3.5 h-3.5 text-[#EC4899]" /> },
+    { key: 'autoTransitions', label: isAr ? 'انتقالات سينمائية' : 'Transitions', icon: <Clapperboard className="w-3.5 h-3.5 text-[#60A5FA]" /> },
+    { key: 'autoMotion', label: isAr ? 'حركة وتكبير' : 'Motion & Zoom', icon: <Sparkles className="w-3.5 h-3.5 text-[#A855F7]" /> },
+    { key: 'autoColor', label: isAr ? 'تنسيق الألوان' : 'Color Grade', icon: <Palette className="w-3.5 h-3.5 text-[#F472B6]" /> },
+    { key: 'autoCaptions', label: isAr ? 'إدراج النصوص تلقائياً' : 'Auto Captions', icon: <Type className="w-3.5 h-3.5 text-[#4FD1C5]" /> },
+    { key: 'autoMusic', label: isAr ? 'موسيقى خلفية' : 'Music Bed', icon: <Music2 className="w-3.5 h-3.5 text-[#38BDF8]" /> },
+    { key: 'autoVoiceover', label: isAr ? 'تعليق صوتي ذكي' : 'AI Voiceover', icon: <Mic className="w-3.5 h-3.5 text-[#E2C275]" /> },
+    { key: 'addCtaCard', label: isAr ? 'بطاقة متابعة بالنهاية' : 'CTA Card', icon: <Flag className="w-3.5 h-3.5 text-[#34D399]" /> },
   ];
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
       onClick={() => !busy && onClose()}
       role="dialog"
       aria-modal="true"
@@ -717,276 +698,310 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
       <form
         onSubmit={handleRunAutoEdit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] overflow-hidden bg-[#232730] border border-[#E88224]/50 rounded-sm shadow-2xl flex flex-col"
+        className="w-full sm:max-w-xl h-[96dvh] sm:h-auto sm:max-h-[92dvh] rounded-t-3xl sm:rounded-3xl modal-aura-bg border border-white/10 shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Pinned Header */}
-        <div className="px-4 py-3 bg-[#2A2F3A] border-b border-[#111419] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-sm bg-[#E88224] text-[#111419] flex items-center justify-center">
-              <Wand2 className="w-4 h-4" />
+        {/* Top Row: Close & API Key Trigger */}
+        <div className="px-4 pt-3.5 pb-1 flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setShowKeyPanel((v) => !v)}
+            className={`h-9 px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+              apiKey.trim()
+                ? 'bg-[#13151D]/80 border-white/10 text-[#B8BFCE] hover:text-white'
+                : 'bg-[#E2C275]/15 border-[#E2C275]/50 text-[#E2C275]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>
+              {apiKey.trim()
+                ? isAr
+                  ? 'مفتاح API محفوظ'
+                  : 'API Key Ready'
+                : isAr
+                  ? 'أضف مفتاح API'
+                  : 'Add API Key'}
             </span>
-            <div>
-              <h2 id="ai-auto-edit-title" className="text-sm font-bold text-[#E2E8F0]">
-                {isAr ? 'المونتاج الذكي (أسلوب EditFast)' : 'AI Auto-Montage (EditFast Mode)'}
-              </h2>
-              <p className="text-[11px] text-[#98A3B3]">
-                {isAr
-                  ? 'اكتب أو تحدّث بصوتك واختر الميزات وسينفّذ الذكاء الاصطناعي المونتاج كاملاً'
-                  : 'Type or speak commands, toggle features, and AI edits everything automatically'}
-              </p>
-            </div>
-          </div>
+          </button>
+
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
             aria-label={isAr ? 'إغلاق' : 'Close'}
-            className="p-1.5 rounded-sm text-[#98A3B3] hover:text-[#E2E8F0] hover:bg-[#363D4B] disabled:opacity-40"
+            className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 flex items-center justify-center text-[#D4D8E1] disabled:opacity-40 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-4 space-y-3.5 text-xs">
-          {/* Standalone Gemini API key input saved locally for APK / offline-server usage */}
-          <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[#E88224]/40 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="gemini-api-key-input" className="text-[#E88224] font-bold text-[11px]">
-                {isAr
-                  ? 'مفتاح Google Gemini API (يُحفظ تلقائياً على جهازك):'
-                  : 'Google Gemini API Key (saved locally on device):'}
-              </label>
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[10px] text-[#60A5FA] underline shrink-0"
-              >
-                {isAr ? 'احصل على مفتاح' : 'Get API Key'}
-              </a>
-            </div>
-            <input
-              id="gemini-api-key-input"
-              type="password"
-              dir="ltr"
-              autoComplete="off"
-              value={apiKey}
-              disabled={busy}
-              onChange={(e) => {
-                const v = e.target.value;
-                setApiKey(v);
-                try {
-                  localStorage.setItem(GEMINI_API_KEY_STORAGE, v.trim());
-                } catch {
-                  // ignore storage errors
-                }
-              }}
-              placeholder="AIzaSy..."
-              className="w-full h-8 px-2.5 rounded-sm bg-[#111419] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] text-xs focus:outline-none focus:border-[#E88224]"
-            />
-          </div>
-
-          {track1Clips.length === 0 ? (
-            <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
-              <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />
-              <p className="text-sm text-[#E2E8F0] font-semibold">
-                {isAr ? 'المخطط الزمني فارغ حالياً' : 'Your timeline is empty'}
-              </p>
-              <p className="text-xs text-[#98A3B3]">
-                {isAr
-                  ? 'استورد فيديو أو صورة واحدة على الأقل ليبدأ الذكاء الاصطناعي المونتاج عليها.'
-                  : 'Import at least one video or image so AI can edit it automatically.'}
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                {onImportVideoDirect && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-sm bg-[#E88224] text-[#111419] font-bold hover:bg-[#F29238]"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>{isAr ? 'اختر فيديو مباشرة' : 'Choose Video'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onImportClick();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-sm bg-[#2D333F] text-[#E2E8F0] font-semibold hover:bg-[#3A4252]"
-                >
-                  <span>{isAr ? 'مكتبة الوسائط' : 'Media Library'}</span>
-                </button>
+        <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-5 pb-4 space-y-4">
+          {/* Glowing Circular AI Orb + Headline (matching screenshot 2) */}
+          <div className="flex flex-col items-center text-center pt-1 pb-1 space-y-2.5">
+            <div className="w-20 h-20 rounded-full p-[3px] ai-orb-ring ai-orb-glow flex items-center justify-center">
+              <div className="w-full h-full rounded-full bg-[#191426] flex items-center justify-center">
+                <Sparkles className="w-8 h-8 text-white" strokeWidth={2.1} />
               </div>
             </div>
-          ) : (
-            <>
-              {/* Quick 1-Tap Command Chips */}
-              <div className="space-y-1.5">
-                <span className="text-[#C5CDD9] font-semibold block">
-                  {isAr ? 'أوامر سريعة جاهزة:' : 'Quick commands:'}
+            <div className="space-y-1">
+              <h2
+                id="ai-auto-edit-title"
+                className="text-xl font-extrabold bg-gradient-to-l from-[#4FD1C5] via-[#C084FC] to-[#F472B6] bg-clip-text text-transparent"
+              >
+                {isAr ? 'المساعد الذكي AI' : 'ClearCut AI'}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#B8BFCE] max-w-sm leading-relaxed">
+                {isAr
+                  ? 'أخبرني بما تريد، وسأنفذه على الخط الزمني أمامك — مع إمكانية التراجع في أي خطوة'
+                  : 'Tell me what you want and I will edit it on your timeline — undoable at any step'}
+              </p>
+            </div>
+          </div>
+
+          {/* Gemini API Key Drawer (auto-opens when key is missing) */}
+          {showKeyPanel && (
+            <div className="p-3 rounded-2xl bg-[#13151D] border border-[#E2C275]/40 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="gemini-api-key-input" className="font-bold text-[#E2C275]">
+                  {isAr ? 'مفتاح Google Gemini API (يُحفظ تلقائياً):' : 'Google Gemini API Key (auto-saved):'}
+                </label>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] text-[#4FD1C5] hover:underline shrink-0"
+                >
+                  {isAr ? 'احصل على مفتاح' : 'Get Key'}
+                </a>
+              </div>
+              <input
+                id="gemini-api-key-input"
+                type="password"
+                dir="ltr"
+                autoComplete="off"
+                value={apiKey}
+                disabled={busy}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setApiKey(v);
+                  try {
+                    localStorage.setItem(GEMINI_API_KEY_STORAGE, v.trim());
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+                placeholder="AIzaSy..."
+                className="w-full h-10 px-3 rounded-xl bg-[#090A0F] border border-white/10 text-white text-xs font-mono focus:outline-none focus:border-[#E2C275]"
+              />
+            </div>
+          )}
+
+          {/* Large "اختر مقاطع الفيديو" Import Card (matching screenshot 2) */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (onImportVideoDirect) {
+                fileInputRef.current?.click();
+              } else {
+                onClose();
+                onImportClick();
+              }
+            }}
+            className="w-full p-4 rounded-2xl bg-[#1B1321]/85 hover:bg-[#23192B] border border-[#EC4899]/35 flex items-center justify-between gap-3 text-start transition-colors"
+          >
+            <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#4FD1C5]/25 to-[#EC4899]/25 border border-white/15 flex items-center justify-center text-white shrink-0">
+              <Plus className="w-6 h-6" />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-extrabold text-white">
+                {isAr ? 'اختر مقاطع الفيديو' : 'Choose video clips'}
+              </div>
+              <div className="text-xs text-[#98A0B3] flex items-center gap-1.5 mt-0.5 truncate">
+                <Lock className="w-3 h-3 shrink-0" />
+                <span>
+                  {track1Clips.length > 0
+                    ? isAr
+                      ? `${track1Clips.length} لقطة جاهزة على الخط الزمني — اضغط لإضافة المزيد`
+                      : `${track1Clips.length} clip(s) loaded — tap to add more`
+                    : isAr
+                      ? 'فيديو واحد أو أكثر من جهازك'
+                      : 'One or more videos from your device'}
                 </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {quickCommands.map((cmd) => (
+              </div>
+            </div>
+          </button>
+
+          {/* Command Prompt Box with bottom action chips: مرجع، النمط، اسألني */}
+          <div className="rounded-2xl bg-[#0D0F16]/95 border border-white/10 focus-within:border-[#A855F7]/60 p-3.5 space-y-3 transition-colors">
+            <textarea
+              id="ai-auto-prompt"
+              rows={3}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              disabled={busy}
+              placeholder={
+                isAr
+                  ? 'مثال: اجعله مقطع ريلز 30 ثانية مع ترجمة وتكبير وموسيقى هادئة'
+                  : 'Example: Make it a 30s Reel with captions, zoom, and calm music'
+              }
+              className="w-full bg-transparent text-sm text-white placeholder-[#7C8497] focus:outline-none resize-none leading-relaxed"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  onClose();
+                  onImportClick();
+                }}
+                className="h-8 px-3 rounded-xl bg-[#181B25] hover:bg-[#222634] border border-white/10 text-xs font-semibold text-[#D4D8E1] inline-flex items-center gap-1.5"
+              >
+                <Palette className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                <span>{isAr ? 'مرجع' : 'Reference'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowStylePanel((v) => !v)}
+                className={`h-8 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  showStylePanel
+                    ? 'bg-[#E2C275]/15 border-[#E2C275]/50 text-[#E2C275]'
+                    : 'bg-[#181B25] hover:bg-[#222634] border-white/10 text-[#D4D8E1]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{isAr ? 'النمط' : 'Style'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleVoiceCommand}
+                className={`h-8 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  listening
+                    ? 'bg-rose-500/20 border-rose-500 text-rose-200'
+                    : 'bg-[#181B25] hover:bg-[#222634] border-white/10 text-[#D4D8E1]'
+                }`}
+              >
+                {listening ? (
+                  <MicOff className="w-3.5 h-3.5" />
+                ) : (
+                  <ListChecks className="w-3.5 h-3.5 text-[#C084FC]" />
+                )}
+                <span>{listening ? (isAr ? 'جاري الاستماع…' : 'Listening…') : isAr ? 'اسألني' : 'Ask / Voice'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="h-8 px-3 rounded-xl bg-[#181B25] hover:bg-[#222634] border border-white/10 text-xs font-semibold text-[#98A0B3] hover:text-white inline-flex items-center gap-1.5 ms-auto"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{isAr ? 'الميزات والتوقيت' : 'Options'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Style / Mood / Pace Panel */}
+          {showStylePanel && (
+            <div className="p-3.5 rounded-2xl bg-[#13151D] border border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <label className="space-y-1.5">
+                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'المزاج اللوني' : 'Mood'}</span>
+                <select
+                  value={mood}
+                  disabled={busy}
+                  onChange={(e) => setMood(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white"
+                >
+                  {moods.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="space-y-1.5">
+                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'سرعة الإيقاع' : 'Pace'}</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'fast', label: isAr ? 'سريع' : 'Fast' },
+                      { id: 'medium', label: isAr ? 'وسط' : 'Mid' },
+                      { id: 'cinematic', label: isAr ? 'هادئ' : 'Slow' },
+                    ] as const
+                  ).map((p) => (
                     <button
-                      key={cmd}
+                      key={p.id}
                       type="button"
                       disabled={busy}
-                      onClick={() => setPrompt(cmd)}
-                      className="px-2.5 py-1 rounded-sm bg-[#1B1F26] hover:bg-[#2F3644] text-[#C5CDD9] hover:text-[#E88224] border border-[rgba(180,194,214,0.16)] text-[11px] transition-colors"
+                      onClick={() => setPacing(p.id)}
+                      className={`h-9 rounded-xl border font-bold ${
+                        pacing === p.id
+                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                          : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
+                      }`}
                     >
-                      {cmd}
+                      {p.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Plain-language Prompt + Voice Command Microphone */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="ai-auto-prompt" className="text-[#E2E8F0] font-semibold">
-                    {isAr ? 'اكتب أو تحدّث بما تريد:' : 'Type or speak your edit command:'}
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleVoiceCommand}
-                    className={`flex items-center gap-1 px-2 py-0.5 rounded-sm text-[11px] font-semibold border transition-colors ${
-                      listening
-                        ? 'bg-rose-500/20 border-rose-500 text-rose-200'
-                        : 'bg-[#2D333F] border-[rgba(180,194,214,0.18)] text-[#E2E8F0] hover:text-[#E88224]'
-                    }`}
-                  >
-                    {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3 text-[#E88224]" />}
-                    <span>{listening ? (isAr ? 'جاري الاستماع…' : 'Listening…') : isAr ? 'أمر صوتي' : 'Speak'}</span>
-                  </button>
-                </div>
-                <textarea
-                  id="ai-auto-prompt"
-                  rows={2}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  disabled={busy}
-                  placeholder={
-                    isAr
-                      ? 'مثال: اقطع الصمت وأضف ترجمة كلمة بكلمة مع انتقالات سريعة ومزيكا وتعليق صوتي…'
-                      : 'e.g. Cut silence, add word-by-word captions, fast transitions, music and voiceover…'
-                  }
-                  className="w-full p-2.5 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] focus:outline-none focus:border-[#E88224] resize-none"
-                />
+              <label className="space-y-1.5">
+                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'صوت المعلّق' : 'Voice'}</span>
+                <select
+                  value={voice}
+                  disabled={busy || !features.autoVoiceover}
+                  onChange={(e) => setVoice(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white disabled:opacity-40"
+                >
+                  {AI_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {isAr ? v.labelAr : v.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          {/* Advanced Features + Caption Offset Slider */}
+          {showAdvanced && (
+            <div className="p-3.5 rounded-2xl bg-[#13151D] border border-white/10 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {featureItems.map((item) => {
+                  const checked = features[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => toggleFeature(item.key)}
+                      className={`h-8 px-2.5 rounded-xl border inline-flex items-center gap-1.5 font-semibold transition-colors ${
+                        checked
+                          ? 'bg-[#E2C275]/15 border-[#E2C275]/55 text-white'
+                          : 'bg-[#090A0F] border-white/10 text-[#8890A4]'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {checked && <CheckCircle2 className="w-3 h-3 text-[#E2C275]" />}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Features Checklist Grid */}
-              <div className="space-y-1.5">
-                <span className="text-[#E2E8F0] font-semibold block">
-                  {isAr ? 'ميزات الذكاء الاصطناعي التي تريد تنفيذها تلقائياً:' : 'Features to apply automatically:'}
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {featureItems.map((item) => {
-                    const checked = features[item.key];
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => toggleFeature(item.key)}
-                        className={`p-2 rounded-sm border text-start flex items-start gap-2 transition-colors ${
-                          checked
-                            ? 'bg-[#E88224]/14 border-[#E88224] text-[#E2E8F0]'
-                            : 'bg-[#1B1F26] border-[rgba(180,194,214,0.14)] text-[#98A3B3] hover:text-[#E2E8F0]'
-                        }`}
-                      >
-                        <span className="mt-0.5 shrink-0">{item.icon}</span>
-                        <div className="flex-1 min-w-0">
-                          <div className="font-semibold flex items-center justify-between gap-1">
-                            <span className="truncate">{item.label}</span>
-                            {checked && <CheckCircle2 className="w-3.5 h-3.5 text-[#E88224] shrink-0" />}
-                          </div>
-                          <div className="text-[10px] text-[#98A3B3] truncate">{item.desc}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Mood, Pacing & Voice */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="space-y-1">
-                  <span className="text-[#C5CDD9] font-semibold block">
-                    {isAr ? 'المزاج اللوني' : 'Mood & Look'}
-                  </span>
-                  <select
-                    value={mood}
-                    disabled={busy}
-                    onChange={(e) => setMood(e.target.value)}
-                    className="w-full h-8 px-2 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0]"
-                  >
-                    {moods.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="space-y-1">
-                  <span className="text-[#C5CDD9] font-semibold block">
-                    {isAr ? 'سرعة الإيقاع' : 'Editing Pace'}
-                  </span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'fast', label: isAr ? 'سريع' : 'Fast' },
-                        { id: 'medium', label: isAr ? 'وسط' : 'Mid' },
-                        { id: 'cinematic', label: isAr ? 'هادئ' : 'Slow' },
-                      ] as const
-                    ).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setPacing(p.id)}
-                        className={`h-8 rounded-sm border font-semibold ${
-                          pacing === p.id
-                            ? 'bg-[#E88224] border-[#F29238] text-[#111419]'
-                            : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#C5CDD9]'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <label className="space-y-1">
-                  <span className="text-[#C5CDD9] font-semibold block">
-                    {isAr ? 'صوت المعلّق' : 'Narrator Voice'}
-                  </span>
-                  <select
-                    value={voice}
-                    disabled={busy || !features.autoVoiceover}
-                    onChange={(e) => setVoice(e.target.value)}
-                    className="w-full h-8 px-2 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] disabled:opacity-40"
-                  >
-                    {AI_VOICES.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {isAr ? v.labelAr : v.labelEn}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {/* Caption Offset fine-tuning (-2.0s to +2.0s) */}
-              <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.18)] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="modal-caption-offset" className="text-[#E2E8F0] font-semibold">
+              <div className="pt-2.5 border-t border-white/8 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="modal-caption-offset" className="text-[#E6E8EE] font-semibold">
                     {isAr ? 'إزاحة توقيت الترجمة (Caption Offset)' : 'Caption Offset'}
                   </label>
-                  <span dir="ltr" className="font-mono tabular-nums text-[#E88224] font-bold">
+                  <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold">
                     {captionOffset > 0 ? `+${captionOffset.toFixed(2)}s` : `${captionOffset.toFixed(2)}s`}
                   </span>
                 </div>
@@ -995,9 +1010,9 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                     type="button"
                     disabled={busy}
                     onClick={() => updateCaptionOffset(captionOffset - 0.2)}
-                    className="h-7 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[#E2E8F0] font-mono text-[11px] disabled:opacity-40"
+                    className="h-8 px-2 rounded-xl bg-[#1B1E29] text-white font-mono text-[11px]"
                   >
-                    -0.2s
+                    -0.2
                   </button>
                   <input
                     id="modal-caption-offset"
@@ -1014,70 +1029,127 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                     type="button"
                     disabled={busy}
                     onClick={() => updateCaptionOffset(captionOffset + 0.2)}
-                    className="h-7 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[#E2E8F0] font-mono text-[11px] disabled:opacity-40"
+                    className="h-8 px-2 rounded-xl bg-[#1B1E29] text-white font-mono text-[11px]"
                   >
-                    +0.2s
+                    +0.2
                   </button>
                   <button
                     type="button"
                     disabled={busy || captionOffset === 0}
                     onClick={() => updateCaptionOffset(0)}
-                    className="h-7 px-2 rounded-sm bg-[#232730] hover:bg-[#363D4B] text-[#C5CDD9] text-[10px] border border-[rgba(180,194,214,0.16)] disabled:opacity-40"
+                    className="h-8 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-[#98A0B3] text-[11px] disabled:opacity-40"
                   >
                     {isAr ? 'تصفير' : 'Reset'}
                   </button>
                 </div>
-                <p className="text-[10px] text-[#98A3B3]">
-                  {isAr
-                    ? 'قيمة موجبة (+): تأخير الترجمة لتظهر بعد. قيمة سالبة (-): تقديم الترجمة لتظهر أبكر.'
-                    : 'Positive (+) delays captions later. Negative (-) pulls captions earlier.'}
-                </p>
               </div>
-
-              {/* Live step status */}
-              {busy && (
-                <div className="p-2.5 rounded-sm bg-[#E88224]/15 border border-[#E88224]/50 text-[#F6AD67] flex items-center gap-2 font-medium">
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>{stepText}</span>
-                </div>
-              )}
-
-              {error && (
-                <div className="p-2.5 rounded-sm bg-rose-500/15 border border-rose-500/40 text-rose-200">
-                  {error}
-                </div>
-              )}
-            </>
+            </div>
           )}
-        </div>
 
-        {/* Pinned Footer */}
-        <div className="px-4 py-3 bg-[#1F232B] border-t border-[#111419] flex items-center justify-between gap-2 shrink-0">
-          <span className="text-[11px] text-[#98A3B3]">
-            {isAr
-              ? `${track1Clips.length} لقطة — قابل للتراجع في أي وقت`
-              : `${track1Clips.length} clips — undoable anytime`}
-          </span>
-          <div className="flex items-center gap-2">
+          {/* Subtle Hint + Manual Mode Switch Banner (matching screenshot 2) */}
+          <div className="space-y-2.5">
+            <p className="text-[11px] text-[#98A0B3] flex items-center gap-1.5 justify-center text-center">
+              <Lightbulb className="w-3.5 h-3.5 text-[#E2C275] shrink-0" />
+              <span>
+                {isAr
+                  ? 'لا تملك فيديو جاهزاً؟ يمكنك استيراد مقطع من جهازك وتنفيذ المونتاج كاملاً تلقائياً.'
+                  : 'Import a clip from your device to apply automated editing with undo support.'}
+              </span>
+            </p>
             <button
               type="button"
               disabled={busy}
-              onClick={onClose}
-              className="h-8 px-3 rounded-sm bg-[#2D333F] text-[#C5CDD9] hover:bg-[#3A4252] text-xs font-semibold disabled:opacity-40"
+              onClick={() => {
+                onClose();
+                onGoManual?.();
+              }}
+              className="w-full h-11 px-4 rounded-2xl bg-[#1B170E] hover:bg-[#241E12] border border-[#E2C275]/35 text-[#E2C275] text-xs font-bold flex items-center justify-between gap-2 transition-colors"
             >
-              {isAr ? 'إلغاء' : 'Cancel'}
+              <span className="inline-flex items-center gap-2">
+                <Scissors className="w-4 h-4" />
+                <span>
+                  {isAr
+                    ? 'لا ترغب في الذكاء الاصطناعي؟ نفّذ المونتاج يدوياً مجاناً'
+                    : 'Prefer manual editing? Open the free editor'}
+                </span>
+              </span>
+              <ChevronLeft className={`w-4 h-4 ${isAr ? '' : 'rotate-180'}`} />
             </button>
-            {track1Clips.length > 0 && (
-              <button
-                type="submit"
-                disabled={busy}
-                className="h-8 px-4 rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-                <span>{busy ? (isAr ? 'جاري المونتاج…' : 'Editing…') : isAr ? 'ابدأ المونتاج الآن' : 'Auto-Edit Now'}</span>
-              </button>
-            )}
           </div>
+
+          {/* Quick Command Chips ("جرّب") */}
+          <div className="space-y-2">
+            <span className="text-xs font-semibold text-[#98A0B3] block">
+              {isAr ? 'جرّب:' : 'Try:'}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {quickCommands.map((cmd, idx) => (
+                <button
+                  key={cmd}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setPrompt(cmd)}
+                  className="h-9 px-3 rounded-xl bg-[#13151D] hover:bg-[#1C202D] border border-white/10 text-xs font-semibold text-[#E6E8EE] inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {idx === 0 ? (
+                    <Sparkles className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                  ) : idx === 1 ? (
+                    <Scissors className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                  ) : (
+                    <Subtitles className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                  )}
+                  <span>{cmd}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {busy && (
+            <div className="p-3 rounded-2xl bg-[#4FD1C5]/12 border border-[#4FD1C5]/35 text-[#A6F2E8] flex items-center gap-2.5 text-xs font-semibold">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span>{stepText}</span>
+            </div>
+          )}
+
+          {error && (
+            <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs leading-relaxed">
+              {error}
+            </div>
+          )}
+        </div>
+
+        {/* Wide Bottom Gradient CTA Button (matching screenshot 2) */}
+        <div className="p-4 pt-3 bg-[#090A0F]/95 border-t border-white/8 pb-safe shrink-0">
+          <button
+            type="submit"
+            disabled={busy}
+            className={`w-full h-13 rounded-2xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-60 ${
+              track1Clips.length > 0
+                ? 'ai-cta-gradient text-white shadow-lg shadow-[#8B5CF6]/25'
+                : 'bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F]'
+            }`}
+          >
+            {busy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : track1Clips.length > 0 ? (
+              <Wand2 className="w-4 h-4" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            <span>
+              {busy
+                ? isAr
+                  ? 'جاري تنفيذ المونتاج…'
+                  : 'Editing…'
+                : track1Clips.length > 0
+                  ? isAr
+                    ? 'ابدأ المونتاج'
+                    : 'Start Montage'
+                  : isAr
+                    ? 'اختر فيديو للبدء'
+                    : 'Choose Video to Start'}
+            </span>
+          </button>
         </div>
       </form>
     </div>

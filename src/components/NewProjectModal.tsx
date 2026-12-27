@@ -81,7 +81,7 @@ export function NewProjectModal({
         {/* Header */}
         <div className="px-4 py-3 bg-[#2A2F3A] border-b border-[#111419] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <FilePlus2 className="w-4 h-4 text-[#E88224]" />
+            <FilePlus2 className="w-4 h-4 text-[#E2C275]" />
             <h2 id="new-project-title" className="text-sm font-bold text-[#E2E8F0]">
               {isAr ? 'بدء مشروع جديد' : 'New Project'}
             </h2>
@@ -108,7 +108,7 @@ export function NewProjectModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={isAr ? 'مثال: فيديو القناة الأول' : 'e.g. First Reel Cut'}
-              className="w-full h-9 px-3 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] focus:outline-none focus:border-[#E88224]"
+              className="w-full h-9 px-3 rounded-sm bg-[#191C22] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] focus:outline-none focus:border-[#E2C275]"
             />
           </label>
 
@@ -123,12 +123,12 @@ export function NewProjectModal({
                 onClick={() => setMode('empty')}
                 className={`p-2.5 rounded-sm border text-start transition-colors space-y-1 ${
                   mode === 'empty'
-                    ? 'bg-[#E88224]/15 border-[#E88224] text-[#E2E8F0]'
-                    : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#98A3B3] hover:text-[#E2E8F0]'
+                    ? 'bg-[#E2C275]/15 border-[#E2C275] text-[#E2E8F0]'
+                    : 'bg-[#090A0F] border-[rgba(180,194,214,0.16)] text-[#98A3B3] hover:text-[#E2E8F0]'
                 }`}
               >
                 <div className="flex items-center gap-1.5 font-semibold">
-                  <FilePlus2 className={`w-3.5 h-3.5 ${mode === 'empty' ? 'text-[#E88224]' : ''}`} />
+                  <FilePlus2 className={`w-3.5 h-3.5 ${mode === 'empty' ? 'text-[#E2C275]' : ''}`} />
                   <span>{isAr ? 'مشروع فارغ' : 'Blank Project'}</span>
                 </div>
                 <p className="text-[11px] text-[#98A3B3] leading-snug">
@@ -141,12 +141,12 @@ export function NewProjectModal({
                 onClick={() => setMode('demo')}
                 className={`p-2.5 rounded-sm border text-start transition-colors space-y-1 ${
                   mode === 'demo'
-                    ? 'bg-[#E88224]/15 border-[#E88224] text-[#E2E8F0]'
-                    : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#98A3B3] hover:text-[#E2E8F0]'
+                    ? 'bg-[#E2C275]/15 border-[#E2C275] text-[#E2E8F0]'
+                    : 'bg-[#090A0F] border-[rgba(180,194,214,0.16)] text-[#98A3B3] hover:text-[#E2E8F0]'
                 }`}
               >
                 <div className="flex items-center gap-1.5 font-semibold">
-                  <Sparkles className={`w-3.5 h-3.5 ${mode === 'demo' ? 'text-[#E88224]' : ''}`} />
+                  <Sparkles className={`w-3.5 h-3.5 ${mode === 'demo' ? 'text-[#E2C275]' : ''}`} />
                   <span>{isAr ? 'مشروع تجريبي' : 'Sample Project'}</span>
                 </div>
                 <p className="text-[11px] text-[#98A3B3] leading-snug">
@@ -171,8 +171,8 @@ export function NewProjectModal({
                     onClick={() => setAspectRatio(r.id)}
                     className={`py-2 px-1 rounded-sm border flex flex-col items-center gap-1 transition-colors ${
                       active
-                        ? 'bg-[#E88224] border-[#F29238] text-[#111419] font-bold'
-                        : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#C5CDD9] hover:border-[#E88224]/50'
+                        ? 'bg-[#E2C275] border-[#ECD08B] text-[#111419] font-bold'
+                        : 'bg-[#090A0F] border-[rgba(180,194,214,0.16)] text-[#C5CDD9] hover:border-[#E2C275]/50'
                     }`}
                   >
                     <Film className="w-3.5 h-3.5" />
@@ -198,8 +198,8 @@ export function NewProjectModal({
                     onClick={() => setFps(rate)}
                     className={`h-8 rounded-sm border font-mono font-semibold transition-colors ${
                       active
-                        ? 'bg-[#E88224] border-[#F29238] text-[#111419]'
-                        : 'bg-[#1B1F26] border-[rgba(180,194,214,0.16)] text-[#C5CDD9] hover:border-[#E88224]/50'
+                        ? 'bg-[#E2C275] border-[#ECD08B] text-[#111419]'
+                        : 'bg-[#090A0F] border-[rgba(180,194,214,0.16)] text-[#C5CDD9] hover:border-[#E2C275]/50'
                     }`}
                   >
                     {rate} FPS
@@ -216,7 +216,7 @@ export function NewProjectModal({
                 type="checkbox"
                 checked={saveBackup}
                 onChange={(e) => setSaveBackup(e.target.checked)}
-                className="accent-[#E88224] w-3.5 h-3.5"
+                className="accent-[#E2C275] w-3.5 h-3.5"
               />
               <span>
                 {isAr
@@ -238,7 +238,7 @@ export function NewProjectModal({
           </button>
           <button
             type="submit"
-            className="h-8 px-4 rounded-sm bg-[#E88224] text-[#111419] hover:bg-[#F29238] text-xs font-bold"
+            className="h-8 px-4 rounded-sm bg-[#E2C275] text-[#111419] hover:bg-[#ECD08B] text-xs font-bold"
           >
             {isAr ? 'إنشاء المشروع' : 'Create Project'}
           </button>

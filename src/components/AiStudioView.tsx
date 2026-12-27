@@ -331,7 +331,7 @@ export function AiStudioView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto studio-scroll bg-[#0D1117]">
+    <div className="flex-1 overflow-y-auto studio-scroll bg-[#090A0F]">
       <div className="max-w-6xl mx-auto p-6 lg:p-8 flex flex-col lg:flex-row gap-6 items-start">
         {/* Clean Side Menu */}
         <nav className="w-full lg:w-56 shrink-0 flex lg:flex-col gap-1 overflow-x-auto no-scrollbar pb-2 lg:pb-0 border-b lg:border-b-0 lg:border-e border-[rgba(148,163,184,0.14)] lg:pe-4">
@@ -347,8 +347,8 @@ export function AiStudioView({
                 }}
                 className={`flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-start ${
                   active
-                    ? 'bg-[#E59838]/15 text-[#E59838]'
-                    : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#141921]'
+                    ? 'bg-[#E2C275]/15 text-[#E2C275]'
+                    : 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#13151D]'
                 }`}
               >
                 {item.icon}
@@ -379,14 +379,14 @@ export function AiStudioView({
                 </p>
               </div>
 
-              <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-4">
+              <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-4">
                 <label className="block space-y-1.5 text-xs">
                   <span className="text-[#8B949E]">{isAr ? 'موضوع أو فكرة الفيديو' : 'Video Topic'}</span>
                   <textarea
                     rows={3}
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] resize-none"
+                    className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] resize-none"
                   />
                 </label>
 
@@ -396,7 +396,7 @@ export function AiStudioView({
                     <select
                       value={platform}
                       onChange={(e) => setPlatform(e.target.value)}
-                      className="w-full bg-[#0D1117] text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
+                      className="w-full bg-[#090A0F] text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
                     >
                       <option>{isAr ? 'ريلز / تيك توك' : 'Reels / TikTok'}</option>
                       <option>{isAr ? 'يوتيوب قصير (شورتس)' : 'YouTube Shorts'}</option>
@@ -410,7 +410,7 @@ export function AiStudioView({
                     <select
                       value={tone}
                       onChange={(e) => setTone(e.target.value)}
-                      className="w-full bg-[#0D1117] text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
+                      className="w-full bg-[#090A0F] text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
                     >
                       <option>{isAr ? 'سينمائي دافئ' : 'Warm Cinematic'}</option>
                       <option>{isAr ? 'حماسي وسريع' : 'Energetic Fast'}</option>
@@ -427,7 +427,7 @@ export function AiStudioView({
                       max={180}
                       value={targetSec}
                       onChange={(e) => setTargetSec(Number(e.target.value) || 18)}
-                      className="w-full bg-[#0D1117] text-[#E6EDF3] font-mono tabular-nums px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
+                      className="w-full bg-[#090A0F] text-[#E6EDF3] font-mono tabular-nums px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
                     />
                   </label>
                 </div>
@@ -436,7 +436,7 @@ export function AiStudioView({
                   type="button"
                   disabled={busy}
                   onClick={handleGenerateScript}
-                  className="px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60 transition-colors"
+                  className="px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60 transition-colors"
                 >
                   {busy
                     ? isAr
@@ -449,11 +449,11 @@ export function AiStudioView({
               </div>
 
               {scriptResult && (
-                <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-4">
+                <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[rgba(148,163,184,0.12)]">
                     <div className="space-y-1">
                       <h2 className="text-base font-semibold text-[#E6EDF3]">{scriptResult.title}</h2>
-                      <p className="text-xs text-[#E59838]">{scriptResult.hook}</p>
+                      <p className="text-xs text-[#E2C275]">{scriptResult.hook}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -461,13 +461,13 @@ export function AiStudioView({
                         onClick={handleApplyScriptToTimeline}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.18)]"
                       >
-                        <Subtitles className="w-3.5 h-3.5 text-[#E59838]" />
+                        <Subtitles className="w-3.5 h-3.5 text-[#E2C275]" />
                         <span>{isAr ? 'إدراج كترجمات' : 'Apply Captions'}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setSection('voiceover')}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D]"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B]"
                       >
                         <Mic className="w-3.5 h-3.5" />
                         <span>{isAr ? 'تحويل إلى تعليق صوتي' : 'Send to Voiceover'}</span>
@@ -475,7 +475,7 @@ export function AiStudioView({
                     </div>
                   </div>
 
-                  <p className="text-sm text-[#E6EDF3] leading-relaxed bg-[#0D1117] p-3.5 rounded border border-[rgba(148,163,184,0.12)]">
+                  <p className="text-sm text-[#E6EDF3] leading-relaxed bg-[#090A0F] p-3.5 rounded border border-[rgba(148,163,184,0.12)]">
                     {scriptResult.voiceoverText}
                   </p>
 
@@ -483,7 +483,7 @@ export function AiStudioView({
                     {scriptResult.scenes.map((sc, i) => (
                       <div key={i} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="font-mono tabular-nums text-[#E59838] shrink-0" dir="ltr">
+                          <span className="font-mono tabular-nums text-[#E2C275] shrink-0" dir="ltr">
                             {sc.start}s – {sc.end}s
                           </span>
                           <span className="font-medium text-[#E6EDF3]">{sc.caption}</span>
@@ -510,14 +510,14 @@ export function AiStudioView({
                 </p>
               </div>
 
-              <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-4">
+              <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-4">
                 <label className="block space-y-1.5 text-xs">
                   <span className="text-[#8B949E]">{isAr ? 'نص التعليق الصوتي' : 'Narration Text'}</span>
                   <textarea
                     rows={4}
                     value={voText}
                     onChange={(e) => setVoText(e.target.value)}
-                    className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] resize-none leading-relaxed"
+                    className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] resize-none leading-relaxed"
                   />
                 </label>
 
@@ -531,8 +531,8 @@ export function AiStudioView({
                         onClick={() => setVoiceId(v.id)}
                         className={`p-3 rounded border text-start transition-colors ${
                           active
-                            ? 'border-[#E59838] bg-[#E59838]/12 text-[#E6EDF3]'
-                            : 'border-[rgba(148,163,184,0.14)] bg-[#0D1117] text-[#8B949E] hover:text-[#E6EDF3]'
+                            ? 'border-[#E2C275] bg-[#E2C275]/12 text-[#E6EDF3]'
+                            : 'border-[rgba(148,163,184,0.14)] bg-[#090A0F] text-[#8B949E] hover:text-[#E6EDF3]'
                         }`}
                       >
                         <div className="text-xs font-semibold">{isAr ? v.labelAr : v.labelEn}</div>
@@ -548,7 +548,7 @@ export function AiStudioView({
                     type="text"
                     value={voiceStyle}
                     onChange={(e) => setVoiceStyle(e.target.value)}
-                    className="w-full bg-[#0D1117] text-xs text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
+                    className="w-full bg-[#090A0F] text-xs text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.18)]"
                   />
                 </label>
 
@@ -556,7 +556,7 @@ export function AiStudioView({
                   type="button"
                   disabled={busy}
                   onClick={handleGenerateVoiceover}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60 transition-colors"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60 transition-colors"
                 >
                   <Volume2 className="w-4 h-4" />
                   <span>
@@ -572,7 +572,7 @@ export function AiStudioView({
               </div>
 
               {generatedAudioUrl && (
-                <div className="p-5 rounded-md bg-[#141921] border border-[#E59838]/40 space-y-4">
+                <div className="p-5 rounded-md bg-[#13151D] border border-[#E2C275]/40 space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-sm font-semibold text-[#E6EDF3]">
                       {isAr ? 'التعليق الصوتي جاهز للمعاينة والإدراج' : 'Voiceover Ready'}
@@ -580,7 +580,7 @@ export function AiStudioView({
                     <button
                       type="button"
                       onClick={handleAddVoiceoverToTimeline}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D]"
+                      className="flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B]"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{isAr ? 'إدراج في المخطط الزمني' : 'Add to Audio Track'}</span>
@@ -605,13 +605,13 @@ export function AiStudioView({
                 </p>
               </div>
 
-              <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-4">
+              <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-4">
                 <label className="block space-y-1.5 text-xs">
                   <span className="text-[#8B949E]">{isAr ? 'الطابع اللوني المطلوب' : 'Target Mood'}</span>
                   <select
                     value={colorMood}
                     onChange={(e) => setColorMood(e.target.value)}
-                    className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] px-3 py-2.5 rounded border border-[rgba(148,163,184,0.18)]"
+                    className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] px-3 py-2.5 rounded border border-[rgba(148,163,184,0.18)]"
                   >
                     <option>{isAr ? 'سينمائي دافئ ومتوازن' : 'Warm balanced cinema'}</option>
                     <option>{isAr ? 'فيلم بارد بظلال عميقة' : 'Cool slate moody film'}</option>
@@ -625,7 +625,7 @@ export function AiStudioView({
                   type="button"
                   disabled={busy}
                   onClick={handleAiColor}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60"
                 >
                   <Palette className="w-4 h-4" />
                   <span>
@@ -661,7 +661,7 @@ export function AiStudioView({
                 </p>
               </div>
 
-              <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-4">
+              <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-4">
                 <input
                   ref={audioUploadRef}
                   type="file"
@@ -673,7 +673,7 @@ export function AiStudioView({
                   type="button"
                   disabled={busy}
                   onClick={() => audioUploadRef.current?.click()}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60"
                 >
                   <Upload className="w-4 h-4" />
                   <span>
@@ -693,14 +693,14 @@ export function AiStudioView({
                       rows={5}
                       value={transcriptText}
                       onChange={(e) => setTranscriptText(e.target.value)}
-                      className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] leading-relaxed"
+                      className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] p-3 rounded border border-[rgba(148,163,184,0.18)] leading-relaxed"
                     />
                     <button
                       type="button"
                       onClick={handleConvertTranscriptToCaptions}
                       className="flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[#1A212C] hover:bg-[#212936] text-[#E6EDF3] border border-[rgba(148,163,184,0.18)]"
                     >
-                      <Subtitles className="w-3.5 h-3.5 text-[#E59838]" />
+                      <Subtitles className="w-3.5 h-3.5 text-[#E2C275]" />
                       <span>{isAr ? 'تحويل النص إلى ترجمات زمنية' : 'Insert as Timeline Captions'}</span>
                     </button>
                   </div>
@@ -722,7 +722,7 @@ export function AiStudioView({
                 </p>
               </div>
 
-              <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] flex flex-wrap items-center justify-between gap-4">
+              <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] flex flex-wrap items-center justify-between gap-4">
                 <div className="text-xs text-[#8B949E]">
                   {isAr
                     ? `سيتم تحليل المشروع "${project.title}" (${project.captions.length} جملة ترجمة)`
@@ -732,7 +732,7 @@ export function AiStudioView({
                   type="button"
                   disabled={busy}
                   onClick={handleGenerateViralPack}
-                  className="px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60"
+                  className="px-5 py-2.5 rounded-md text-xs font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60"
                 >
                   {busy
                     ? isAr
@@ -745,9 +745,9 @@ export function AiStudioView({
               </div>
 
               {viralResult && (
-                <div className="p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-5 text-sm">
+                <div className="p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-5 text-sm">
                   <div className="space-y-2">
-                    <h3 className="text-xs font-semibold text-[#E59838]">
+                    <h3 className="text-xs font-semibold text-[#E2C275]">
                       {isAr ? 'عناوين مقترحة' : 'Suggested Titles'}
                     </h3>
                     <div className="divide-y divide-[rgba(148,163,184,0.12)]">
@@ -757,7 +757,7 @@ export function AiStudioView({
                           <button
                             type="button"
                             onClick={() => onUpdateProjectTitle(t)}
-                            className="text-xs text-[#E59838] hover:underline shrink-0"
+                            className="text-xs text-[#E2C275] hover:underline shrink-0"
                           >
                             {isAr ? 'اعتماد' : 'Use'}
                           </button>
@@ -767,7 +767,7 @@ export function AiStudioView({
                   </div>
 
                   <div className="space-y-1.5 pt-3 border-t border-[rgba(148,163,184,0.12)]">
-                    <h3 className="text-xs font-semibold text-[#E59838]">
+                    <h3 className="text-xs font-semibold text-[#E2C275]">
                       {isAr ? 'الوصف والوسوم' : 'Description & Tags'}
                     </h3>
                     <p className="text-xs text-[#E6EDF3] leading-relaxed">{viralResult.description}</p>
@@ -775,14 +775,14 @@ export function AiStudioView({
                   </div>
 
                   <div className="space-y-1.5 pt-3 border-t border-[rgba(148,163,184,0.12)]">
-                    <h3 className="text-xs font-semibold text-[#E59838]">
+                    <h3 className="text-xs font-semibold text-[#E2C275]">
                       {isAr ? 'تعليق مثبّت مقترح' : 'Pinned Comment'}
                     </h3>
                     <p className="text-xs text-[#E6EDF3]">{viralResult.pinnedComment}</p>
                   </div>
 
                   <div className="space-y-1.5 pt-3 border-t border-[rgba(148,163,184,0.12)]">
-                    <h3 className="text-xs font-semibold text-[#E59838]">
+                    <h3 className="text-xs font-semibold text-[#E2C275]">
                       {isAr ? 'ملاحظات المونتاج والإيقاع' : 'Editing & Pacing Notes'}
                     </h3>
                     <ul className="space-y-1 text-xs text-[#8B949E] list-disc list-inside">

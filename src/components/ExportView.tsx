@@ -93,7 +93,7 @@ export function ExportView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto studio-scroll bg-[#0D1117]">
+    <div className="flex-1 overflow-y-auto studio-scroll bg-[#090A0F]">
       <div className="max-w-5xl mx-auto p-6 lg:p-8 space-y-8">
         <div className="space-y-1 pb-4 border-b border-[rgba(148,163,184,0.14)]">
           <h1 className="text-xl font-semibold text-[#E6EDF3]">
@@ -136,7 +136,7 @@ export function ExportView({
 
         {/* Settings + Video Export */}
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-          <div className="lg:col-span-3 p-5 rounded-md bg-[#141921] border border-[rgba(148,163,184,0.14)] space-y-5">
+          <div className="lg:col-span-3 p-5 rounded-md bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-5">
             <div className="space-y-2">
               <label className="block text-xs font-medium text-[#8B949E]">{copy.projectTitle}</label>
               <input
@@ -144,7 +144,7 @@ export function ExportView({
                 dir="auto"
                 value={project.title}
                 onChange={(e) => onUpdateTitle(e.target.value)}
-                className="w-full bg-[#0D1117] text-sm text-[#E6EDF3] px-3.5 py-2.5 rounded border border-[rgba(148,163,184,0.18)]"
+                className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] px-3.5 py-2.5 rounded border border-[rgba(148,163,184,0.18)]"
               />
             </div>
 
@@ -160,8 +160,8 @@ export function ExportView({
                       onClick={() => onAspectChange(r.id)}
                       className={`p-2.5 rounded border text-start transition-colors ${
                         active
-                          ? 'border-[#E59838] bg-[#E59838]/12 text-[#E6EDF3]'
-                          : 'border-[rgba(148,163,184,0.14)] bg-[#0D1117] text-[#8B949E] hover:text-[#E6EDF3]'
+                          ? 'border-[#E2C275] bg-[#E2C275]/12 text-[#E6EDF3]'
+                          : 'border-[rgba(148,163,184,0.14)] bg-[#090A0F] text-[#8B949E] hover:text-[#E6EDF3]'
                       }`}
                     >
                       <div className="text-xs font-mono font-semibold">{r.label}</div>
@@ -179,16 +179,16 @@ export function ExportView({
                 type="button"
                 disabled={rendering}
                 onClick={handleWebM}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-md text-sm font-semibold bg-[#E59838] text-[#0D1117] hover:bg-[#F0A84D] disabled:opacity-60 transition-colors"
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-md text-sm font-semibold bg-[#E2C275] text-[#090A0F] hover:bg-[#ECD08B] disabled:opacity-60 transition-colors"
               >
                 <Film className="w-4 h-4" />
                 <span>{rendering ? `${copy.rendering} ${progress}%` : copy.exportWebm}</span>
               </button>
 
               {rendering && (
-                <div className="w-full h-2 rounded-full bg-[#0D1117] overflow-hidden border border-[rgba(148,163,184,0.14)]">
+                <div className="w-full h-2 rounded-full bg-[#090A0F] overflow-hidden border border-[rgba(148,163,184,0.14)]">
                   <div
-                    className="h-full bg-[#E59838] transition-[width] duration-150"
+                    className="h-full bg-[#E2C275] transition-[width] duration-150"
                     style={{ width: `${progress}%` }}
                   />
                 </div>
@@ -212,7 +212,7 @@ export function ExportView({
                       type="button"
                       disabled={sharing}
                       onClick={handleShare}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-[#E59838] hover:bg-[#F0A84D] text-[#0D1117] text-xs font-bold disabled:opacity-60 transition-colors"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-xs font-bold disabled:opacity-60 transition-colors"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       <span>
@@ -234,7 +234,7 @@ export function ExportView({
           </div>
 
           {/* Interchange & Still Exports */}
-          <div className="lg:col-span-2 divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">
+          <div className="lg:col-span-2 divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#13151D]">
             <button
               type="button"
               onClick={onExportPNG}
@@ -246,7 +246,7 @@ export function ExportView({
                   {locale === 'ar' ? 'الإطار المعدّل عند المؤشر الحالي' : 'Current graded frame snapshot'}
                 </div>
               </div>
-              <Camera className="w-4 h-4 text-[#E59838] shrink-0" />
+              <Camera className="w-4 h-4 text-[#E2C275] shrink-0" />
             </button>
 
             <button
@@ -260,7 +260,7 @@ export function ExportView({
                   {locale === 'ar' ? 'ملف ترجمات قياسي ليوتيوب والبرامج' : 'Standard SubRip captions'}
                 </div>
               </div>
-              <Subtitles className="w-4 h-4 text-[#E59838] shrink-0" />
+              <Subtitles className="w-4 h-4 text-[#E2C275] shrink-0" />
             </button>
 
             <button
@@ -288,7 +288,7 @@ export function ExportView({
                   {locale === 'ar' ? 'مناسب لفتحه في برامج المونتاج المكتبية' : 'CMX 3600 timeline list'}
                 </div>
               </div>
-              <FileCode2 className="w-4 h-4 text-[#E59838] shrink-0" />
+              <FileCode2 className="w-4 h-4 text-[#E2C275] shrink-0" />
             </button>
 
             <button
