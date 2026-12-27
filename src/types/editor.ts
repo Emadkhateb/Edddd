@@ -139,6 +139,8 @@ export interface MediaAsset {
   kind: MediaKind;
   src: string;
   duration: number;
+  width?: number;
+  height?: number;
   thumbnail?: string;
   isSample?: boolean;
   isBlob?: boolean;

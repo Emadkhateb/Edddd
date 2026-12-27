@@ -270,7 +270,7 @@ function renderClipToOffscreen(
 
   oCtx.save();
   oCtx.filter = 'none';
-  oCtx.fillStyle = '#0D1117';
+  oCtx.fillStyle = '#090A0F';
   oCtx.fillRect(0, 0, w, h);
 
   const progress = getClipProgress(clip, timelineTime);
@@ -481,7 +481,7 @@ function drawFramePass(
   applyGrade: boolean,
   fastPlayback = false
 ) {
-  ctx.fillStyle = '#0D1117';
+  ctx.fillStyle = '#090A0F';
   ctx.fillRect(0, 0, w, h);
 
   const sorted = [...project.clips]
@@ -705,3 +705,58 @@ export function getProjectDuration(project: ProjectState): number {
   const maxCap = project.captions.reduce((m, c) => Math.max(m, c.end), 0);
   return Math.max(1, Number(Math.max(maxClip, maxCap).toFixed(2)));
 }
+
+export function getMediaNaturalSize(
+  project: ProjectState,
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  time?: number
+): { width: number; height: number } | null {
+  const track1 = project.clips
+    .filter((c) => (c.track ?? 1) === 1)
+    .sort((a, b) => a.start - b.start);
+  if (track1.length === 0) return null;
+
+  const active =
+    typeof time === 'number'
+      ? track1.find((c) => time >= c.start && time < c.start + c.duration) || track1[0]
+      : track1.find((c) => c.kind === 'video') || track1[0];
+
+  const el = mediaMap.get(active.id) || mediaMap.get(active.src);
+  if (el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0) {
+    return { width: el.videoWidth, height: el.videoHeight };
+  }
+  if (el instanceof HTMLImageElement && el.naturalWidth > 0 && el.naturalHeight > 0) {
+    return { width: el.naturalWidth, height: el.naturalHeight };
+  }
+  return null;
+}
+
+function toEven(n: number): number {
+  return Math.max(2, Math.round(n / 2) * 2);
+}
+
+/**
+ * Computes crisp, even-pixel canvas dimensions that preserve the exact true aspect ratio
+ * of the primary video clip when loaded, or fall back to the selected project aspectRatio.
+ */
+export function computeCanvasDimensions(
+  project: ProjectState,
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  fallbackSize: { width: number; height: number },
+  maxEdge = 1280,
+  time?: number
+): { width: number; height: number } {
+  const natural = getMediaNaturalSize(project, mediaMap, time);
+  const srcW = natural?.width || fallbackSize.width;
+  const srcH = natural?.height || fallbackSize.height;
+  if (srcW <= 0 || srcH <= 0) {
+    return { width: fallbackSize.width, height: fallbackSize.height };
+  }
+  const longest = Math.max(srcW, srcH);
+  const scale = longest > maxEdge ? maxEdge / longest : 1;
+  return {
+    width: toEven(srcW * scale),
+    height: toEven(srcH * scale),
+  };
+}
+

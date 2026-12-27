@@ -3,7 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { ASPECT_RATIOS, formatTimecode } from '../data/presets';
 import { CaptionItem, ProjectState } from '../types/editor';
-import { getProjectDuration, renderProjectFrame } from './canvasRenderer';
+import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 
 export interface VideoExportResult {
   ok: boolean;
@@ -296,10 +296,16 @@ export async function exportTimelineWebM(
   mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
   onProgress: (pct: number) => void
 ): Promise<VideoExportResult> {
-  const ratio = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[0];
+  const ratio = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
   const offCanvas = document.createElement('canvas');
-  offCanvas.width = Math.min(1280, ratio.width);
-  offCanvas.height = Math.round((offCanvas.width * ratio.height) / ratio.width);
+  const dims = computeCanvasDimensions(
+    project,
+    mediaMap,
+    { width: ratio.width, height: ratio.height },
+    1280
+  );
+  offCanvas.width = dims.width;
+  offCanvas.height = dims.height;
   const ctx = offCanvas.getContext('2d');
   if (!ctx || typeof MediaRecorder === 'undefined') {
     return { ok: false, error: 'MEDIA_RECORDER_UNAVAILABLE' };

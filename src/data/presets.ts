@@ -78,13 +78,13 @@ export const DEFAULT_CHROMA: ChromaKeySettings = {
 
 export const DEFAULT_MOTION: MotionSettings = {
   scaleStart: 1.0,
-  scaleEnd: 1.08,
+  scaleEnd: 1.0,
   panXStart: 0,
   panYStart: 0,
   panXEnd: 0,
   panYEnd: 0,
   rotation: 0,
-  fitMode: 'cover',
+  fitMode: 'contain',
   speed: 1,
   speedRamp: 'normal',
 };

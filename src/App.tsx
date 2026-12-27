@@ -15,6 +15,7 @@ import { MediaView } from './components/MediaView';
 import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import {
+  ASPECT_RATIOS,
   DEFAULT_CHROMA,
   DEFAULT_GRADE,
   DEFAULT_MOTION,
@@ -51,7 +52,7 @@ import {
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
-import { getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
+import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
 import {
   exportCMX3600EDL,
   exportCurrentFramePNG,
@@ -93,6 +94,15 @@ function loadSnapshots(): ProjectSnapshot[] {
     // ignore corrupted storage
   }
   return [];
+}
+
+function detectClosestAspectRatio(width: number, height: number): AspectRatio {
+  if (!width || !height) return '9:16';
+  const r = width / height;
+  if (r <= 0.68) return '9:16';
+  if (r <= 0.9) return '4:5';
+  if (r <= 1.2) return '1:1';
+  return '16:9';
 }
 
 async function lockLandscapeOrientation(): Promise<boolean> {
@@ -171,6 +181,20 @@ export default function App() {
     () => project.clips.find((c) => c.id === selectedClipId) || project.clips[0] || null,
     [project.clips, selectedClipId]
   );
+
+  const previewCanvasSize = useMemo(() => {
+    const ratioObj =
+      ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
+    return computeCanvasDimensions(
+      project,
+      mediaMapRef.current,
+      { width: ratioObj.width, height: ratioObj.height },
+      1080,
+      currentTime
+    );
+    // renderTick intentionally included so canvasSize updates immediately when video metadata loads
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, currentTime, renderTick]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -285,6 +309,7 @@ export default function App() {
         vid.muted = true;
         vid.playsInline = true;
         vid.preload = 'auto';
+        vid.onloadedmetadata = triggerDraw;
         vid.onloadeddata = triggerDraw;
         vid.src = clip.src;
         map.set(clip.src, vid);
@@ -352,6 +377,17 @@ export default function App() {
     (time: number, playingOverride?: boolean) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const ratioObj =
+        ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
+      const dims = computeCanvasDimensions(
+        project,
+        mediaMapRef.current,
+        { width: ratioObj.width, height: ratioObj.height },
+        1080,
+        time
+      );
+      if (canvas.width !== dims.width) canvas.width = dims.width;
+      if (canvas.height !== dims.height) canvas.height = dims.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
@@ -1624,14 +1660,26 @@ export default function App() {
             ? 'audio'
             : 'image';
         let dur = 4.5;
+        let mediaW: number | undefined;
+        let mediaH: number | undefined;
         if (kind === 'video' || kind === 'audio') {
-          dur = await new Promise<number>((resolve) => {
+          const meta = await new Promise<{ dur: number; w?: number; h?: number }>((resolve) => {
             const el = document.createElement(kind);
             el.preload = 'metadata';
-            el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
-            el.onerror = () => resolve(5);
+            el.onloadedmetadata = () => {
+              const v = el as HTMLVideoElement;
+              resolve({
+                dur: Number((el.duration || 5).toFixed(2)),
+                w: kind === 'video' && v.videoWidth > 0 ? v.videoWidth : undefined,
+                h: kind === 'video' && v.videoHeight > 0 ? v.videoHeight : undefined,
+              });
+            };
+            el.onerror = () => resolve({ dur: 5 });
             el.src = url;
           });
+          dur = meta.dur;
+          mediaW = meta.w;
+          mediaH = meta.h;
         }
         addedAssets.push({
           id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1639,6 +1687,8 @@ export default function App() {
           kind,
           src: url,
           duration: dur,
+          width: mediaW,
+          height: mediaH,
           isBlob: true,
         });
       }
@@ -1984,8 +2034,15 @@ export default function App() {
         }
       }
 
+      const isFirstClip = project.clips.filter((c) => (c.track ?? 1) === 1).length === 0;
+      const autoAspect =
+        isFirstClip && asset.width && asset.height
+          ? detectClosestAspectRatio(asset.width, asset.height)
+          : null;
+
       commitProject((prev) => ({
         ...prev,
+        aspectRatio: autoAspect || prev.aspectRatio,
         clips: [...prev.clips, newClip],
         audio:
           shouldAutoAttachAudio && videoAudioPeaks
@@ -2780,6 +2837,7 @@ export default function App() {
           hasApiKey={hasApiKey}
           locale={locale}
           canvasRef={canvasRef}
+          canvasSize={previewCanvasSize}
           selectedClip={selectedClip}
           selectedClipId={selectedClip?.id ?? null}
           selectedCaptionId={selectedCaptionId}
@@ -2850,6 +2908,82 @@ export default function App() {
           onClearAudioSlot={handleClearAudioSlot}
           onResizeClip={handleResizeClip}
           onDragClipStart={handleDragClipStart}
+          onToolbarAction={(action) => {
+            switch (action) {
+              case 'bg-lines':
+                handleLaunchQuickTool('text-3d');
+                return;
+              case 'chroma-key':
+                handleLaunchQuickTool('chroma-key');
+                return;
+              case 'wave':
+                handleLaunchQuickTool('wave-motion');
+                return;
+              case 'edit-captions':
+              case 'caption-styles':
+              case 'auto-captions':
+                setActiveTab('captions');
+                return;
+              case 'map-route':
+                handleLaunchQuickTool('map-route');
+                return;
+              case 'popout-3d':
+                handleLaunchQuickTool('text-3d');
+                return;
+              case 'split-screen':
+                handleLaunchQuickTool('split-screen');
+                return;
+              case 'stretch-text':
+                handleLaunchQuickTool('stretch-text');
+                return;
+              case 'flash':
+                handleLaunchQuickTool('flash');
+                return;
+              case 'face-retouch':
+                handleLaunchQuickTool('face-retouch');
+                return;
+              case 'scenes-3d':
+                handleLaunchQuickTool('scenes-3d');
+                return;
+              case 'add-text':
+                handleAddCaption();
+                return;
+              case 'liquid-glass':
+                handleLaunchQuickTool('liquid-glass');
+                return;
+              case 'stickers':
+                handleLaunchQuickTool('stickers');
+                return;
+              case 'visual-fx':
+                handleLaunchQuickTool('vfx-fx');
+                return;
+              case 'templates':
+                handleLaunchQuickTool('templates');
+                return;
+              case 'pixel':
+                handleLaunchQuickTool('pixel');
+                return;
+              case 'text-path':
+                handleLaunchQuickTool('text-path');
+                return;
+              case 'shapes-3d':
+                handleLaunchQuickTool('shapes-3d');
+                return;
+              case 'carousel-3d':
+                handleLaunchQuickTool('carousel-3d');
+                return;
+              case 'cut-by-speech':
+                setAiInitialPrompt(
+                  locale === 'ar'
+                    ? 'احذف الصمت والتكرار واقطع اللقطات بناءً على الكلام المنطوق'
+                    : 'Trim pauses and cut clips based on spoken transcript'
+                );
+                setAutoEditOpen(true);
+                return;
+              default:
+                openEditorWithSheet('color');
+            }
+          }}
         />
       )}
 
@@ -3071,14 +3205,24 @@ export default function App() {
           const url = URL.createObjectURL(file);
           const isVideo = file.type.startsWith('video/');
           let dur = 4.5;
+          let mediaW: number | undefined;
+          let mediaH: number | undefined;
           if (isVideo) {
-            dur = await new Promise<number>((resolve) => {
+            const meta = await new Promise<{ dur: number; w?: number; h?: number }>((resolve) => {
               const el = document.createElement('video');
               el.preload = 'metadata';
-              el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
-              el.onerror = () => resolve(5);
+              el.onloadedmetadata = () =>
+                resolve({
+                  dur: Number((el.duration || 5).toFixed(2)),
+                  w: el.videoWidth > 0 ? el.videoWidth : undefined,
+                  h: el.videoHeight > 0 ? el.videoHeight : undefined,
+                });
+              el.onerror = () => resolve({ dur: 5 });
               el.src = url;
             });
+            dur = meta.dur;
+            mediaW = meta.w;
+            mediaH = meta.h;
           }
           const newAsset: MediaAsset = {
             id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3086,6 +3230,8 @@ export default function App() {
             kind: isVideo ? 'video' : 'image',
             src: url,
             duration: dur,
+            width: mediaW,
+            height: mediaH,
             isBlob: true,
           };
           setAssets((prev) => [newAsset, ...prev]);

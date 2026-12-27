@@ -1,24 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AudioLines,
   ChevronRight,
-  CopyMinus,
   Flag,
   Layers,
   Maximize2,
-  Mic,
   Music2,
-  Palette,
   Pause,
   Play,
   Plus,
   Redo2,
   Scissors,
-  SlidersHorizontal,
-  Smartphone,
   Sparkles,
-  Square,
-  Subtitles,
   Trash2,
   Undo2,
   Upload,
@@ -37,8 +29,10 @@ import {
   TransitionType,
   VideoClip,
 } from '../types/editor';
+import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
 import { Timeline } from './Timeline';
+import { extractVideoFilmstrip, getCachedFilmstrip } from '../utils/filmstrip';
 
 interface EditorWorkspaceProps {
   project: ProjectState;
@@ -51,6 +45,7 @@ interface EditorWorkspaceProps {
   hasApiKey: boolean;
   locale: Locale;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  canvasSize: { width: number; height: number };
   selectedClip: VideoClip | null;
   selectedClipId: string | null;
   selectedCaptionId: string | null;
@@ -112,6 +107,7 @@ interface EditorWorkspaceProps {
   onClearAudioSlot: (slot: 1 | 2) => void;
   onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
   onDragClipStart?: () => void;
+  onToolbarAction?: (action: EditorToolbarAction) => void;
 }
 
 function formatShortTime(sec: number): string {
@@ -147,6 +143,7 @@ export function EditorWorkspace({
   hasApiKey,
   locale,
   canvasRef,
+  canvasSize,
   selectedClip,
   selectedClipId,
   selectedCaptionId,
@@ -208,6 +205,7 @@ export function EditorWorkspace({
   onClearAudioSlot,
   onResizeClip,
   onDragClipStart,
+  onToolbarAction,
 }: EditorWorkspaceProps) {
   const isAr = locale === 'ar';
   const audioInputRef = useRef<HTMLInputElement | null>(null);
@@ -216,6 +214,11 @@ export function EditorWorkspace({
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [proTimelineOpen, setProTimelineOpen] = useState(false);
+  const [quickPopover, setQuickPopover] = useState<'none' | 'aspect' | 'bg'>('none');
+  const [stageBg, setStageBg] = useState<string>('#090A0F');
+  const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
     if (autoOpenSheetNonce > 0) {
@@ -223,9 +226,46 @@ export function EditorWorkspace({
     }
   }, [autoOpenSheetNonce]);
 
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      // Keep minimal hairline breathing room so the video fills virtually the entire stage height
+      setStageSize({
+        w: Math.max(80, Math.floor(rect.width - 4)),
+        h: Math.max(80, Math.floor(rect.height - 2)),
+      });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
   const ratioObj = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
-  const displayWidth = project.aspectRatio === '9:16' ? 1080 : ratioObj.width;
-  const displayHeight = project.aspectRatio === '9:16' ? 1920 : ratioObj.height;
+  const displayWidth = canvasSize.width || ratioObj.width;
+  const displayHeight = canvasSize.height || ratioObj.height;
+
+  const fittedFrameSize = useMemo(() => {
+    const mediaRatio = Math.max(0.1, displayWidth / Math.max(1, displayHeight));
+    if (stageSize.w <= 0 || stageSize.h <= 0) return null;
+    const stageRatio = stageSize.w / Math.max(1, stageSize.h);
+    if (mediaRatio > stageRatio) {
+      return {
+        width: Math.floor(stageSize.w),
+        height: Math.floor(stageSize.w / mediaRatio),
+      };
+    }
+    return {
+      width: Math.floor(stageSize.h * mediaRatio),
+      height: Math.floor(stageSize.h),
+    };
+  }, [displayWidth, displayHeight, stageSize.w, stageSize.h]);
 
   const track1Clips = useMemo(
     () =>
@@ -235,12 +275,36 @@ export function EditorWorkspace({
     [project.clips]
   );
 
+  // Extract real sequential filmstrip thumbnails for video clips on Track 1
+  useEffect(() => {
+    let active = true;
+    const videoSrcs = Array.from(
+      new Set(track1Clips.filter((c) => c.kind === 'video' && c.src).map((c) => c.src))
+    );
+    videoSrcs.forEach((src) => {
+      const cached = getCachedFilmstrip(src);
+      if (cached && cached.length > 0) {
+        setFilmstripMap((prev) => (prev[src] ? prev : { ...prev, [src]: cached }));
+        return;
+      }
+      extractVideoFilmstrip(src, 1.5).then((frames) => {
+        if (!active || frames.length === 0) return;
+        setFilmstripMap((prev) => ({ ...prev, [src]: frames }));
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [track1Clips]);
+
   const safeDuration = Math.max(duration, 4);
-  const pxPerSec = 58;
-  const stripTotalWidth = Math.max(640, Math.ceil(safeDuration * pxPerSec));
+  // Balanced timeline zoom: wider overview of the video with crisp 36px sequential frames
+  const pxPerSec = safeDuration > 60 ? 22 : safeDuration > 25 ? 30 : 38;
+  const TILE_WIDTH_PX = 36;
+  const stripTotalWidth = Math.max(420, Math.ceil(safeDuration * pxPerSec));
 
   const rulerMarks = useMemo(() => {
-    const step = safeDuration > 90 ? 5 : 2;
+    const step = safeDuration > 90 ? 10 : safeDuration > 35 ? 5 : safeDuration > 15 ? 4 : 2;
     const arr: number[] = [];
     for (let t = 0; t <= Math.ceil(safeDuration); t += step) {
       arr.push(t);
@@ -374,7 +438,11 @@ export function EditorWorkspace({
       </header>
 
       {/* Rounded Video Preview Stage */}
-      <div className="flex-1 min-h-0 relative flex items-center justify-center px-3 py-2.5 overflow-hidden bg-[#090A0F]">
+      <div
+        ref={stageRef}
+        className="flex-1 min-h-0 relative flex items-center justify-center px-0.5 py-0 overflow-hidden transition-colors"
+        style={{ backgroundColor: stageBg }}
+      >
         {/* Soft ambient dark aura behind canvas */}
         <div
           aria-hidden="true"
@@ -396,10 +464,22 @@ export function EditorWorkspace({
             }
           }}
           aria-label={isPlaying ? (isAr ? 'إيقاف مؤقت' : 'Pause') : isAr ? 'تشغيل' : 'Play'}
-          className={`relative z-10 flex items-center justify-center rounded-2xl overflow-hidden bg-black shadow-2xl shadow-black/70 border border-white/10 ${ASPECT_CLASS_MAP[project.aspectRatio]}`}
+          className={`relative z-10 flex items-center justify-center rounded-2xl overflow-hidden bg-black shadow-2xl shadow-black/70 border border-white/10 ${
+            fittedFrameSize ? '' : ASPECT_CLASS_MAP[project.aspectRatio]
+          }`}
+          style={
+            fittedFrameSize
+              ? {
+                  width: `${fittedFrameSize.width}px`,
+                  height: `${fittedFrameSize.height}px`,
+                }
+              : undefined
+          }
         >
           <canvas
             ref={canvasRef}
+            width={displayWidth}
+            height={displayHeight}
             className="w-full h-full object-contain block"
           />
 
@@ -445,7 +525,7 @@ export function EditorWorkspace({
       </div>
 
       {/* Transport Row: Marker Flag | Redo / White Circular Play / Undo | Live Time Counter */}
-      <div className="shrink-0 h-16 px-4 bg-[#090A0F] flex items-center justify-between gap-2">
+      <div className="shrink-0 h-13 px-3 bg-[#090A0F] flex items-center justify-between gap-2">
         {/* Time readout (RTL start / right) */}
         <div
           dir="ltr"
@@ -545,15 +625,18 @@ export function EditorWorkspace({
               })}
             </div>
 
-            {/* Video Strip + Waveform Overlay */}
+            {/* Video Strip with Fixed 36px Sequential Filmstrip Tiles + Thin Waveform */}
             <div className="h-14 rounded-lg bg-[#161923] border border-white/10 relative overflow-hidden">
               {/* Clips */}
               {track1Clips.map((clip) => {
                 const leftPct = (clip.start / safeDuration) * 100;
                 const widthPct = Math.max(2, (clip.duration / safeDuration) * 100);
+                const clipPxWidth = Math.max(TILE_WIDTH_PX, (clip.duration / safeDuration) * stripTotalWidth);
+                const tileCount = Math.max(1, Math.ceil(clipPxWidth / TILE_WIDTH_PX));
                 const isSelected = clip.id === selectedClipId;
                 const matchedAsset = assets.find((a) => a.src === clip.src);
-                const thumbSrc =
+                const extractedFrames = filmstripMap[clip.src];
+                const fallbackThumb =
                   clip.kind === 'image' ? clip.src : matchedAsset?.thumbnail || '';
 
                 return (
@@ -573,34 +656,50 @@ export function EditorWorkspace({
                       width: `${widthPct}%`,
                     }}
                   >
-                    {thumbSrc ? (
-                      <div
-                        className="absolute inset-0 bg-repeat-x bg-center"
-                        style={{
-                          backgroundImage: `url(${thumbSrc})`,
-                          backgroundSize: 'auto 100%',
-                          filter: 'brightness(0.82)',
-                        }}
-                      />
+                    {extractedFrames && extractedFrames.length > 0 ? (
+                      <div className="flex flex-nowrap h-full w-full overflow-hidden">
+                        {Array.from({ length: tileCount }, (_, i) => {
+                          const srcIdx = Math.min(
+                            extractedFrames.length - 1,
+                            Math.floor((i / Math.max(1, tileCount)) * extractedFrames.length)
+                          );
+                          return (
+                            <img
+                              key={i}
+                              src={extractedFrames[srcIdx]}
+                              alt=""
+                              draggable={false}
+                              className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 select-none pointer-events-none"
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : fallbackThumb ? (
+                      <div className="flex flex-nowrap h-full w-full overflow-hidden">
+                        {Array.from({ length: tileCount }, (_, i) => (
+                          <img
+                            key={i}
+                            src={fallbackThumb}
+                            alt=""
+                            draggable={false}
+                            className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 brightness-90 select-none pointer-events-none"
+                          />
+                        ))}
+                      </div>
                     ) : (
-                      <div className="absolute inset-0 bg-gradient-to-r from-[#1E2438] via-[#27314A] to-[#1D2335]" />
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#1D2233] via-[#262E45] to-[#1D2233]" />
                     )}
-                    <div className="relative z-10 px-1.5 pt-1 flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-semibold text-white/95 truncate drop-shadow">
-                        {clip.name}
-                      </span>
-                    </div>
                   </div>
                 );
               })}
 
-              {/* Real/Fallback Audio Waveform along bottom edge */}
-              <div className="absolute inset-x-0 bottom-0 h-5 flex items-end gap-[2px] px-0.5 pointer-events-none opacity-85 bg-gradient-to-t from-black/65 to-transparent">
+              {/* Crisp Thin Audio Waveform Line along bottom edge (EditFast style) */}
+              <div className="absolute inset-x-0 bottom-0 h-4 flex items-end gap-[1.5px] px-0.5 pointer-events-none bg-gradient-to-t from-black/75 via-black/30 to-transparent z-10">
                 {waveformBars.map((h, idx) => (
                   <span
                     key={idx}
-                    className="flex-1 rounded-t-sm bg-white/80"
-                    style={{ height: `${Math.round(h * 100)}%` }}
+                    className="flex-1 rounded-t-[1px] bg-white/90"
+                    style={{ height: `${Math.max(12, Math.round(h * 100))}%` }}
                   />
                 ))}
               </div>
@@ -645,12 +744,12 @@ export function EditorWorkspace({
           </div>
         </div>
 
-        {/* Centered "+ أضف نصاً" & "أضف صوتاً" quick pills (matches Screenshot 1) */}
-        <div className="mt-2.5 flex flex-col items-center gap-1.5 px-4">
+        {/* Compact Side-by-Side "+ أضف نصاً" & "أضف صوتاً" quick pills */}
+        <div className="mt-1.5 flex items-center justify-center gap-2 px-16">
           <button
             type="button"
             onClick={onOpenCaptions}
-            className="h-8 px-4 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-xs font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors"
+            className="h-7.5 px-3.5 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-[11px] font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{isAr ? 'أضف نصاً' : 'Add Text'}</span>
@@ -664,7 +763,7 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={() => audioInputRef.current?.click()}
-            className="h-8 px-4 rounded-xl bg-[#24131A] hover:bg-[#311923] border border-[#EC4899]/35 text-xs font-semibold text-[#F9A8D4] flex items-center gap-1.5 transition-colors"
+            className="h-7.5 px-3.5 rounded-xl bg-[#24131A] hover:bg-[#311923] border border-[#EC4899]/35 text-[11px] font-semibold text-[#F9A8D4] flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Music2 className="w-3.5 h-3.5" />
             <span>{isAr ? 'أضف صوتاً' : 'Add Audio'}</span>
@@ -704,115 +803,156 @@ export function EditorWorkspace({
         </button>
       </div>
 
-      {/* Bottom Colored-Frame Tool Dock (matches Screenshot 1 faithfully) */}
-      <nav
-        aria-label={isAr ? 'أدوات المونتاج' : 'Editing tools'}
-        className="shrink-0 bg-[#090A0F] border-t border-white/[0.06] pt-2.5 pb-safe px-2 overflow-x-auto no-scrollbar"
-      >
-        <div className="flex items-start justify-start sm:justify-center gap-2.5 min-w-max mx-auto px-1">
-          {/* 1. AI Auto-Edit Glowing Circle */}
+      {/* Compact Aspect Ratio / Background Quick Popovers */}
+      {quickPopover === 'aspect' && (
+        <div className="shrink-0 bg-[#13151D] border-t border-white/10 px-3 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {ASPECT_RATIOS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => {
+                  onAspectChange(r.id);
+                  setQuickPopover('none');
+                }}
+                className={`h-9 px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors ${
+                  project.aspectRatio === r.id
+                    ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                    : 'bg-[#090A0F] border-white/10 text-[#D6DCE8] hover:border-[#E2C275]/50'
+                }`}
+              >
+                {isAr ? r.labelAr : r.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            onClick={onOpenAiModal}
-            className="flex flex-col items-center gap-1.5 w-[64px] shrink-0 group"
+            onClick={() => setQuickPopover('none')}
+            className="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-[#98A0B3] shrink-0"
+            aria-label={isAr ? 'إغلاق' : 'Close'}
           >
-            <span className="w-12 h-12 rounded-full p-[2.5px] ai-orb-ring ai-orb-glow flex items-center justify-center group-active:scale-95 transition-transform">
-              <span className="w-full h-full rounded-full bg-[#141020] flex items-center justify-center text-white">
-                <Sparkles className="w-5 h-5" />
-              </span>
-            </span>
-            <span className="text-[11px] font-bold text-[#F472B6] leading-none whitespace-nowrap">
-              {isAr ? 'مونتاج AI' : 'AI Edit'}
-            </span>
+            <X className="w-4 h-4" />
           </button>
-
-          {/* 2. Add Audio */}
-          <DockToolButton
-            label={isAr ? 'أضف صوتاً' : 'Add Audio'}
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#EC4899]/45 bg-[#1E1018] text-[#F472B6]"
-            icon={<Music2 className="w-5 h-5" />}
-            onClick={() => audioInputRef.current?.click()}
-          />
-
-          {/* 3. Remove Silence / Repetition */}
-          <DockToolButton
-            label={isAr ? 'حذف التكرار' : 'Cut Silence'}
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#22D3EE]/45 bg-[#0E1D23] text-[#22D3EE]"
-            icon={<CopyMinus className="w-5 h-5" />}
-            onClick={onSmartCutSilence}
-          />
-
-          {/* 4. Subtitles & Captions */}
-          <DockToolButton
-            label={isAr ? 'ترجمة ونص' : 'Captions'}
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#60A5FA]/45 bg-[#101829] text-[#60A5FA]"
-            icon={<Subtitles className="w-5 h-5" />}
-            onClick={onOpenCaptions}
-          />
-
-          {/* 5. Voiceover Recording */}
-          <DockToolButton
-            label={
-              isRecordingVoice
-                ? isAr
-                  ? 'إيقاف'
-                  : 'Stop'
-                : isAr
-                  ? 'تعليق صوتي'
-                  : 'Voiceover'
-            }
-            badge={isRecordingVoice ? undefined : isAr ? 'جديد' : 'New'}
-            frameClass={
-              isRecordingVoice
-                ? 'border-red-500 bg-red-500/20 text-red-400 animate-pulse'
-                : 'border-[#F43F5E]/45 bg-[#201017] text-[#FB7185]'
-            }
-            icon={isRecordingVoice ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-5 h-5" />}
-            onClick={onToggleRecordVoice}
-          />
-
-          {/* 6. Audio Isolation / Mixer */}
-          <DockToolButton
-            label={isAr ? 'عزل الصوت' : 'Audio'}
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#A855F7]/45 bg-[#1A1124] text-[#C084FC]"
-            icon={<AudioLines className="w-5 h-5" />}
-            onClick={() => openInspectorSheet('audio')}
-          />
-
-          {/* 7. Color Filters / Grading */}
-          <DockToolButton
-            label={isAr ? 'فلاتر لونية' : 'Looks'}
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#E2C275]/50 bg-[#1F1A10] text-[#E2C275]"
-            icon={<Palette className="w-5 h-5" />}
-            onClick={() => openInspectorSheet('color')}
-          />
-
-          {/* 8. Reels Preset */}
-          <DockToolButton
-            label="Reels"
-            badge={isAr ? 'جديد' : 'New'}
-            frameClass="border-[#F59E0B]/45 bg-[#20170C] text-[#FBBF24]"
-            icon={<Smartphone className="w-5 h-5" />}
-            onClick={() => {
-              onAspectChange('9:16');
-              onSafeZoneChange('reels');
-            }}
-          />
-
-          {/* 9. More Pro Tools */}
-          <DockToolButton
-            label={isAr ? 'المزيد' : 'More'}
-            frameClass="border-white/15 bg-[#13151D] text-[#C5CBD9]"
-            icon={<SlidersHorizontal className="w-5 h-5" />}
-            onClick={() => openInspectorSheet('motion')}
-          />
         </div>
-      </nav>
+      )}
+
+      {quickPopover === 'bg' && (
+        <div className="shrink-0 bg-[#13151D] border-t border-white/10 px-3 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
+            <span className="text-[11px] font-bold text-[#98A0B3] shrink-0">
+              {isAr ? 'لون الخلفية:' : 'Backdrop:'}
+            </span>
+            {[
+              { color: '#090A0F', label: isAr ? 'فحمي' : 'Charcoal' },
+              { color: '#000000', label: isAr ? 'أسود' : 'Black' },
+              { color: '#141729', label: isAr ? 'ليلي' : 'Indigo' },
+              { color: '#1D1221', label: isAr ? 'بنفسجي' : 'Plum' },
+              { color: '#1F1711', label: isAr ? 'دافئ' : 'Warm' },
+              { color: '#0F1C20', label: isAr ? 'تركواز' : 'Teal' },
+            ].map((swatch) => (
+              <button
+                key={swatch.color}
+                type="button"
+                onClick={() => {
+                  setStageBg(swatch.color);
+                  setQuickPopover('none');
+                }}
+                className={`h-8 px-2.5 rounded-full border flex items-center gap-1.5 text-[11px] font-semibold shrink-0 transition-colors ${
+                  stageBg === swatch.color
+                    ? 'border-[#E2C275] text-[#E2C275] bg-white/5'
+                    : 'border-white/10 text-[#C5CBD9]'
+                }`}
+              >
+                <span
+                  className="w-4 h-4 rounded-full border border-white/25"
+                  style={{ backgroundColor: swatch.color }}
+                />
+                <span>{swatch.label}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickPopover('none')}
+            className="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-[#98A0B3] shrink-0"
+            aria-label={isAr ? 'إغلاق' : 'Close'}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Full 40-Tool Scrollable Editor Bottom Toolbar */}
+      <EditorBottomToolbar
+        locale={locale}
+        isRecordingVoice={isRecordingVoice}
+        onAction={(action) => {
+          if (action === 'add-audio') {
+            audioInputRef.current?.click();
+            return;
+          }
+          if (action === 'voiceover') {
+            onToggleRecordVoice();
+            return;
+          }
+          if (action === 'trim-split') {
+            onSplit();
+            return;
+          }
+          if (action === 'aspect-ratio') {
+            setQuickPopover((p) => (p === 'aspect' ? 'none' : 'aspect'));
+            return;
+          }
+          if (action === 'background') {
+            setQuickPopover((p) => (p === 'bg' ? 'none' : 'bg'));
+            return;
+          }
+          if (action === 'media') {
+            onOpenMedia();
+            return;
+          }
+          if (action === 'reels') {
+            onAspectChange('9:16');
+            onSafeZoneChange('reels');
+            return;
+          }
+          if (action === 'remove-silence' || action === 'cut-repeat') {
+            onSmartCutSilence();
+            return;
+          }
+          if (action === 'isolate-audio') {
+            openInspectorSheet('audio');
+            return;
+          }
+          if (action === 'color-looks' || action === 'filters' || action === 'adjust-color') {
+            openInspectorSheet('color');
+            return;
+          }
+          if (action === 'speed-ramp' || action === 'motion' || action === 'transitions') {
+            openInspectorSheet('motion');
+            return;
+          }
+          if (action === 'ai-auto') {
+            onOpenAiModal();
+            return;
+          }
+          if (onToolbarAction) {
+            onToolbarAction(action);
+            return;
+          }
+          // Sensible direct fallbacks
+          if (action === 'add-text') onAddCaption();
+          else if (
+            action === 'edit-captions' ||
+            action === 'caption-styles' ||
+            action === 'auto-captions'
+          ) {
+            onOpenCaptions();
+          } else {
+            openInspectorSheet('color');
+          }
+        }}
+      />
 
       {/* Slide-Up Bottom Sheet for Inspector Tools (Color / Audio / Motion / Composite / Scopes) */}
       {sheetOpen && (
@@ -946,41 +1086,5 @@ export function EditorWorkspace({
         </div>
       )}
     </div>
-  );
-}
-
-function DockToolButton({
-  label,
-  badge,
-  frameClass,
-  icon,
-  onClick,
-}: {
-  label: string;
-  badge?: string;
-  frameClass: string;
-  icon: React.ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex flex-col items-center gap-1.5 w-[64px] shrink-0 group relative"
-    >
-      <span
-        className={`relative w-12 h-12 rounded-2xl border flex items-center justify-center group-active:scale-95 transition-transform ${frameClass}`}
-      >
-        {icon}
-        {badge && (
-          <span className="absolute -top-1.5 -right-1.5 px-1.5 py-[1px] rounded-full bg-[#E2C275] text-[#090A0F] text-[9px] font-extrabold leading-tight shadow">
-            {badge}
-          </span>
-        )}
-      </span>
-      <span className="text-[11px] font-medium text-[#D0D5E2] leading-none whitespace-nowrap">
-        {label}
-      </span>
-    </button>
   );
 }
