@@ -140,21 +140,28 @@ type SpeechRecognitionLike = {
 };
 
 async function getMediaInline(url: string) {
-  try {
-    const r = await fetch(url);
-    const b = await r.blob();
-    if (b.size > 25 * 1024 * 1024) return null;
-    return await new Promise((res) => {
-      const fr = new FileReader();
-      fr.onloadend = () => {
-        const s = String(fr.result || "");
-        const i = s.indexOf(",");
-        res(i > -1 ? { inlineData: { mimeType: b.type || "video/mp4", data: s.slice(i + 1) } } : null);
+  return await new Promise((res) => {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, true);
+      xhr.responseType = "blob";
+      xhr.onload = () => {
+        const b = xhr.response;
+        if (!b || b.size === 0 || b.size > 45 * 1024 * 1024) { res(null); return; }
+        const fr = new FileReader();
+        fr.onloadend = () => {
+          const s = String(fr.result || "");
+          const i = s.indexOf(",");
+          const mime = (b.type && b.type.startsWith("video/") || b.type.startsWith("audio/")) ? b.type : "video/mp4";
+          res(i > -1 ? { inlineData: { mimeType: mime, data: s.slice(i + 1) } } : null);
+        };
+        fr.onerror = () => res(null);
+        fr.readAsDataURL(b);
       };
-      fr.onerror = () => res(null);
-      fr.readAsDataURL(b);
-    });
-  } catch { return null; }
+      xhr.onerror = () => res(null);
+      xhr.send();
+    } catch { res(null); }
+  });
 }
 export function AiAutoEditModal({
   open,
@@ -395,7 +402,7 @@ export function AiAutoEditModal({
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
       try {
         if (!apiKey.trim()) throw new Error(isAr ? "يرجى إدخال مفتاح Gemini API أولاً." : "Enter Gemini API key first.");
-        const mp = analyzeSrc ? await getMediaInline(analyzeSrc) : null; const reqParts: any[] = [{ text: `Listen to attached audio/video and transcribe every spoken word into timed captions. Return ONLY JSON: {"summary":"","transcript":"spoken text","captions":[{"text":"2-5 words","start":0,"end":1.5}],"voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Duration: ${analyzedDuration}s. Clips: ${JSON.stringify(track1Clips.map(x=>({id:x.id,duration:x.duration})))}` }]; if (mp) reqParts.push(mp); const res = await fetch(`https://https://googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodeURIComponent(apiKey.trim())}`, {
+        const mp = analyzeSrc ? await getMediaInline(analyzeSrc) : null; if (!mp) throw new Error(isAr ? "تعذر قراءة ملف الفيديو، جرب فيديو أقصر من 30 ثانية." : "Could not read video file, try under 30s."); const reqParts: any[] = [{ text: `Listen to attached audio/video and transcribe every spoken word into timed captions. Return ONLY JSON: {"summary":"","transcript":"spoken text","captions":[{"text":"2-5 words","start":0,"end":1.5}],"voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Duration: ${analyzedDuration}s. Clips: ${JSON.stringify(track1Clips.map(x=>({id:x.id,duration:x.duration})))}` }]; if (mp) reqParts.push(mp); const res = await fetch(`https://https://googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodeURIComponent(apiKey.trim())}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
