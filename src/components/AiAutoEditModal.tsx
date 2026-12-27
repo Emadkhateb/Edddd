@@ -139,30 +139,6 @@ type SpeechRecognitionLike = {
   stop: () => void;
 };
 
-async function getMediaInline(url: string) {
-  return await new Promise((res) => {
-    try {
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", url, true);
-      xhr.responseType = "blob";
-      xhr.onload = () => {
-        const b = xhr.response;
-        if (!b || b.size === 0 || b.size > 8 * 1024 * 1024) { res(null); return; }
-        const fr = new FileReader();
-        fr.onloadend = () => {
-          const s = String(fr.result || "");
-          const i = s.indexOf(",");
-          const mime = (b.type && b.type.startsWith("video/") || b.type.startsWith("audio/")) ? b.type : "video/mp4";
-          res(i > -1 ? { inlineData: { mimeType: mime, data: s.slice(i + 1) } } : null);
-        };
-        fr.onerror = () => res(null);
-        fr.readAsDataURL(b);
-      };
-      xhr.onerror = () => res(null);
-      xhr.send();
-    } catch { res(null); }
-  });
-}
 export function AiAutoEditModal({
   open,
   project,
@@ -176,7 +152,6 @@ export function AiAutoEditModal({
   const moods = isAr ? MOODS_AR : MOODS_EN;
   const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('GEMINI_API_KEY') || '');
   const [prompt, setPrompt] = useState('');
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
@@ -377,7 +352,16 @@ export function AiAutoEditModal({
 
       let transcribeWarning: string | null = null;
 
-      if (false) {} else if (analyzeSrc && features.autoCutSilence) {
+      if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
+        const result = await transcribeMediaUrl(analyzeSrc, locale, (status) => {
+          setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
+        });
+        realTranscript = result.text;
+        detectedSilences = result.silences;
+        speechRanges = result.speechRanges;
+        if (result.duration > 0.3) analyzedDuration = result.duration;
+        transcribeWarning = result.error;
+      } else if (analyzeSrc && features.autoCutSilence) {
         try {
           const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
           detectedSilences = analysis.silences;
@@ -399,22 +383,33 @@ export function AiAutoEditModal({
 
       let plan: AutoEditPlan | null = null;
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 65000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
       try {
-        if (!apiKey.trim()) throw new Error(isAr ? "يرجى إدخال مفتاح Gemini API أولاً." : "Enter Gemini API key first.");
-        const mp = analyzeSrc ? await getMediaInline(analyzeSrc) : null; if (!mp) { setStepText(isAr ? "الفيديو كبير، جاري المونتاج الذكي السريع..." : "Large video, running fast AI montage..."); } const reqParts: any[] = [{ text: `Listen to attached audio/video and transcribe every spoken word into timed captions. Return ONLY JSON: {"summary":"","transcript":"spoken text","captions":[{"text":"2-5 words","start":0,"end":1.5}],"voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Duration: ${analyzedDuration}s. Clips: ${JSON.stringify(track1Clips.map(x=>({id:x.id,duration:x.duration})))}` }]; if (mp) reqParts.push(mp); const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+        const res = await fetch('/api/ai/auto-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
-            contents: [{ parts: reqParts }],
-            generationConfig: { responseMimeType: "application/json" }
-          })
+            prompt: prompt.trim(),
+            mood,
+            pacing,
+            locale,
+            features,
+            transcript: realTranscript,
+            clips: track1Clips.map((c) => ({
+              id: c.id,
+              name: c.name,
+              kind: c.kind,
+              duration: c.duration,
+            })),
+          }),
         });
-        const gJson = await res.json();
-        if (!res.ok) throw new Error(gJson?.error?.message || "Gemini API Error");
-        const parsedPlan = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
-        if (Array.isArray(parsedPlan.clipEdits)) { plan = parsedPlan; if (parsedPlan.transcript) { realTranscript = parsedPlan.transcript; plan.speechDetected = true; } if (Array.isArray(parsedPlan.captions) && parsedPlan.captions.length > 0) { plan.speechDetected = true; } }
-      } catch (gErr) { throw gErr;
+        const parsed = await readJsonSafely(res);
+        if (parsed.ok && parsed.data && Array.isArray(parsed.data.clipEdits)) {
+          plan = parsed.data as AutoEditPlan;
+        }
+      } catch {
+        // Fall back to deterministic smart plan using real transcript (never fake text)
       } finally {
         window.clearTimeout(timeoutId);
       }
@@ -424,9 +419,15 @@ export function AiAutoEditModal({
         ? {
             ...plan,
             // Always prefer real transcribed speech over anything else; never show fake feature captions
-            captions: (Array.isArray(plan.captions) && plan.captions.length > 0) ? plan.captions.map((seg) => ({ ...seg, style: (features.wordByWord ? "bold-pop" : "cinema") as CaptionStyleId })) : (realTranscript.length > 0 ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({ ...seg, style: (features.wordByWord ? "bold-pop" : "cinema") as CaptionStyleId })) : []),
+            captions:
+              realTranscript.length > 0
+                ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
+                    ...seg,
+                    style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
+                  }))
+                : [],
             transcript: realTranscript,
-            speechDetected: (Array.isArray(plan.captions) && plan.captions.length > 0) || realTranscript.length > 0,
+            speechDetected: realTranscript.length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
             transcribeError: transcribeWarning,
@@ -619,13 +620,6 @@ export function AiAutoEditModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-4 space-y-3.5 text-xs">
-          <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[#E88224]/40 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[#E88224] font-bold text-[11px]">{isAr ? "مفتاح Google Gemini API (يُحفظ تلقائياً):" : "Google Gemini API Key:"}</label>
-              <a href="https://google.com" target="_blank" rel="noreferrer" className="text-[10px] text-[#60A5FA] underline">{isAr ? "احصل على مفتاح مجاني" : "Get Free Key"}</a>
-            </div>
-            <input type="password" dir="ltr" value={apiKey} disabled={busy} onChange={(e) => { setApiKey(e.target.value); localStorage.setItem("GEMINI_API_KEY", e.target.value.trim()); }} placeholder="AIzaSy..." className="w-full h-8 px-2.5 rounded-sm bg-[#111419] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] text-xs" />
-          </div>
           {track1Clips.length === 0 ? (
             <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
               <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />
