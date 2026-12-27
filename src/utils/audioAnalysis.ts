@@ -234,12 +234,13 @@ export async function extractAudioForTranscription(
     if (arrayBuf.byteLength > 22 * 1024 * 1024) return null;
 
     ctx = new AudioCtx();
-    const audioBuf = await withTimeout(ctx.decodeAudioData(arrayBuf), 3500, 'DECODE_TIMEOUT');
+    const audioBuf = await withTimeout(ctx.decodeAudioData(arrayBuf.slice(0)), 7500, 'DECODE_TIMEOUT');
     const fullDur = audioBuf.duration;
     if (!Number.isFinite(fullDur) || fullDur < 0.3) return null;
 
     const analyzedDuration = Math.min(fullDur, maxDurationSec);
-    const sampleRate = analyzedDuration > 75 ? 10000 : analyzedDuration > 40 ? 12000 : 16000;
+    // Use compact 8-12kHz mono PCM so 40-95s mobile videos upload fast (<1MB) over cellular JSON
+    const sampleRate = analyzedDuration > 60 ? 8000 : analyzedDuration > 30 ? 10000 : 16000;
     const srcRate = audioBuf.sampleRate;
     const srcLen = Math.min(audioBuf.length, Math.floor(analyzedDuration * srcRate));
     const channels = audioBuf.numberOfChannels;
@@ -345,9 +346,10 @@ export interface MediaTranscriptionResult {
 }
 
 /**
- * Rock-solid two-tier speech extractor for any video/audio URL:
- * 1) Fast browser AudioContext -> tiny 10-16kHz mono WAV (<2MB, never hits proxy limits).
- * 2) Server ffmpeg extraction fallback (handles Android/TikTok/HEVC/AAC codecs natively).
+ * Rock-solid three-tier speech extractor for any video/audio URL:
+ * 1) Fast browser AudioContext -> ultra-compact 8-16kHz mono WAV JSON -> /api/ai/transcribe.
+ * 2) Server ffmpeg extraction on raw binary video/audio blob -> /api/ai/extract-and-transcribe.
+ * 3) Base64 JSON fallback -> /api/ai/transcribe (for proxies/WebViews that drop octet-stream bodies).
  */
 export async function transcribeMediaUrl(
   url: string,
@@ -362,17 +364,51 @@ export async function transcribeMediaUrl(
 
   try {
     const parseJsonRes = async (res: Response) => {
-      const ct = res.headers.get('content-type') || '';
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
       const txt = await res.text();
-      if (!ct.includes('application/json') || txt.trimStart().startsWith('<')) {
-        return { ok: false, data: null as Record<string, unknown> | null, status: res.status };
+      const trimmed = txt.trimStart();
+      if (trimmed.startsWith('<') || ct.includes('text/html')) {
+        return {
+          ok: false,
+          data: null as Record<string, unknown> | null,
+          status: res.status,
+          isHtml: true,
+          contentType: ct || 'text/html',
+        };
+      }
+      if (!trimmed) {
+        return {
+          ok: false,
+          data: null as Record<string, unknown> | null,
+          status: res.status,
+          isHtml: false,
+          contentType: ct || 'empty',
+        };
       }
       try {
-        return { ok: res.ok, data: JSON.parse(txt) as Record<string, unknown>, status: res.status };
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        return {
+          ok: res.ok,
+          data: parsed,
+          status: res.status,
+          isHtml: false,
+          contentType: ct || 'application/json',
+        };
       } catch {
-        return { ok: false, data: null as Record<string, unknown> | null, status: res.status };
+        return {
+          ok: false,
+          data: null as Record<string, unknown> | null,
+          status: res.status,
+          isHtml: false,
+          contentType: ct || 'non-json',
+        };
       }
     };
+
+    const htmlFallbackMsg = (status: number) =>
+      isAr
+        ? `الطلب وصل إلى صفحة ويب بدلاً من خادم الذكاء الاصطناعي (${status}). يرجى فتح التطبيق من الرابط المباشر المحدّث.`
+        : `Request returned an HTML page instead of the AI server (${status}). Open the live updated app URL.`;
 
     // Tier 1: compact browser WAV (fastest & smallest upload!)
     onStatus?.(
@@ -388,7 +424,7 @@ export async function transcribeMediaUrl(
 
       if (extracted.base64) {
         const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), 45000);
+        const timer = window.setTimeout(() => controller.abort(), 50000);
         try {
           const res = await fetch('/api/ai/transcribe', {
             method: 'POST',
@@ -410,12 +446,23 @@ export async function transcribeMediaUrl(
               error: null,
             };
           }
+          if (parsed.ok && parsed.data && parsed.data.text === '') {
+            return {
+              text: '',
+              duration,
+              silences,
+              speechRanges,
+              error: isAr ? 'لم يتم رصد كلام واضح داخل الفيديو.' : 'No clear speech detected in this video.',
+            };
+          }
           if (parsed.data && typeof parsed.data.error === 'string') {
             lastError = parsed.data.error;
+          } else if (parsed.isHtml) {
+            lastError = htmlFallbackMsg(parsed.status);
           } else if (!parsed.ok) {
             lastError = isAr
-              ? `تعذّر تفريغ الصوت (${parsed.status}).`
-              : `Transcription failed (${parsed.status}).`;
+              ? `تعذّر تفريغ الصوت (${parsed.status} - ${parsed.contentType}).`
+              : `Transcription failed (${parsed.status} - ${parsed.contentType}).`;
           }
         } catch (e) {
           lastError =
@@ -465,6 +512,7 @@ export async function transcribeMediaUrl(
 
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 75000);
+      let needJsonFallback = false;
       try {
         const res = await fetch(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`, {
           method: 'POST',
@@ -505,12 +553,57 @@ export async function transcribeMediaUrl(
         if (parsed.data && typeof parsed.data.error === 'string') {
           lastError = parsed.data.error;
         } else {
-          lastError = isAr
-            ? `فشل استخراج الصوت من الخادم (${parsed.status}).`
-            : `Server audio extraction failed (${parsed.status}).`;
+          needJsonFallback = true;
+          lastError = parsed.isHtml
+            ? htmlFallbackMsg(parsed.status)
+            : isAr
+              ? `فشل استخراج الصوت من الخادم (${parsed.status} - ${parsed.contentType}).`
+              : `Server audio extraction failed (${parsed.status} - ${parsed.contentType}).`;
         }
       } finally {
         window.clearTimeout(timer);
+      }
+
+      // Tier 3: if raw octet-stream returned non-JSON (proxy/WebView quirk), retry via JSON base64
+      if (needJsonFallback && blob.size <= 14 * 1024 * 1024) {
+        onStatus?.(
+          isAr
+            ? 'إعادة المحاولة بصيغة متوافقة لتفريغ الكلمات…'
+            : 'Retrying transcription in compatible format…'
+        );
+        const ab = await withTimeout(blob.arrayBuffer(), 8000, 'ARRAYBUF_TIMEOUT');
+        const b64 = bytesToBase64(new Uint8Array(ab));
+        const jCtrl = new AbortController();
+        const jTimer = window.setTimeout(() => jCtrl.abort(), 75000);
+        try {
+          const res = await fetch('/api/ai/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: jCtrl.signal,
+            body: JSON.stringify({
+              audioBase64: b64,
+              mimeType: blob.type || 'video/mp4',
+              locale,
+            }),
+          });
+          const parsed = await parseJsonRes(res);
+          if (parsed.ok && parsed.data && typeof parsed.data.text === 'string' && parsed.data.text.trim()) {
+            return {
+              text: parsed.data.text.trim(),
+              duration,
+              silences,
+              speechRanges,
+              error: null,
+            };
+          }
+          if (parsed.data && typeof parsed.data.error === 'string') {
+            lastError = parsed.data.error;
+          } else if (parsed.isHtml) {
+            lastError = htmlFallbackMsg(parsed.status);
+          }
+        } finally {
+          window.clearTimeout(jTimer);
+        }
       }
     } catch (e) {
       if (!lastError) {

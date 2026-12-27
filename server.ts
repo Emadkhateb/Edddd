@@ -593,6 +593,12 @@ app.post(
         });
         return;
       }
+      if (msg.includes('Invalid data found') || msg.includes('moov atom not found')) {
+        res.status(400).json({
+          error: 'تعذّر قراءة صيغة هذا الفيديو على الخادم. جرّب تصديره أو إعادة حفظه بصيغة MP4 عادية.',
+        });
+        return;
+      }
       const info = formatApiError(err);
       res.status(info.status).json({ error: info.message });
     }
