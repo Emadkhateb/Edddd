@@ -52,6 +52,12 @@ function formatApiError(err: unknown): { status: number; message: string } {
   if (e?.status === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
     return { status: e?.status || 403, message: 'تعذّر التحقق من صلاحية مفتاح الذكاء الاصطناعي.' };
   }
+  if (e?.status === 404 || msg.includes('no longer available') || msg.includes('NOT_FOUND')) {
+    return {
+      status: e?.status || 404,
+      message: 'النموذج المطلوب غير متاح حالياً. يرجى تحديث الصفحة وإعادة نشر التطبيق بأحدث نسخة.',
+    };
+  }
   if (e?.status === 400) {
     return { status: 400, message: 'تعذّر تحليل الملف الصوتي أو البيانات المرسلة. يرجى المحاولة بمقطع آخر.' };
   }
@@ -500,8 +506,14 @@ async function transcribeWavWithFallback(wavBuf: Buffer, locale: string): Promis
     ],
     store: false,
   });
+  const rawFallback = (fb.output_text || '').replace(/^["'«»]+|["'«»]+$/g, '').trim();
+  const isEmptyMarker =
+    !rawFallback ||
+    /^(\[.*\]|\(.*\)|لا يوجد كلام.*|لا يوجد أي كلام.*|فارغ|نص فارغ|بدون كلام|موسيقى فقط|صمت)$/i.test(
+      rawFallback
+    );
   return {
-    text: (fb.output_text || '').replace(/^["'«»]+|["'«»]+$/g, '').trim(),
+    text: isEmptyMarker ? '' : rawFallback,
     engine: 'gemini-3.5-flash-lite',
   };
 }

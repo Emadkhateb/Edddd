@@ -449,7 +449,7 @@ export async function transcribeMediaUrl(
           error: isAr ? 'تعذّر قراءة ملف الفيديو.' : 'Could not read video file.',
         };
       }
-      if (blob.size > 30 * 1024 * 1024) {
+      if (blob.size > 55 * 1024 * 1024) {
         return {
           text: '',
           duration,
@@ -458,13 +458,13 @@ export async function transcribeMediaUrl(
           error:
             lastError ||
             (isAr
-              ? 'حجم الفيديو كبير جداً (> 30 ميجابايت). جرّب مقطعاً أصغر أو ارفع الصوت في تبويب تفريغ الصوت.'
-              : 'Video is over 30 MB. Try a smaller clip or upload audio in Transcribe tab.'),
+              ? 'حجم الفيديو كبير جداً (> 55 ميجابايت). جرّب مقطعاً أصغر أو ارفع الصوت في تبويب تفريغ الصوت.'
+              : 'Video is over 55 MB. Try a smaller clip or upload audio in Transcribe tab.'),
         };
       }
 
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 55000);
+      const timer = window.setTimeout(() => controller.abort(), 75000);
       try {
         const res = await fetch(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`, {
           method: 'POST',
