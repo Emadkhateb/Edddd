@@ -20,6 +20,29 @@ const PORT = 3000;
 const app = express();
 app.use(express.json({ limit: '20mb' }));
 
+// Allow Capacitor Android WebView origins to call server-side /api/* routes cleanly
+app.use('/api', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (
+    origin &&
+    (origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      origin === 'capacitor://localhost' ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('https://localhost:'))
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 // Shared Gemini client for text & multimodal tasks
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,

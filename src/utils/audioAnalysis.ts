@@ -405,10 +405,25 @@ export async function transcribeMediaUrl(
       }
     };
 
+    const apiBase = (
+      (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
+    ).replace(/\/+$/, '');
+    const apiUrl = (path: string) => `${apiBase}${path}`;
+
+    const isCapacitorLocal =
+      typeof window !== 'undefined' &&
+      (window.location.origin === 'https://localhost' ||
+        window.location.origin === 'capacitor://localhost' ||
+        Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()));
+
     const htmlFallbackMsg = (status: number) =>
       isAr
-        ? `الطلب وصل إلى صفحة ويب بدلاً من خادم الذكاء الاصطناعي (${status}). يرجى فتح التطبيق من الرابط المباشر المحدّث.`
-        : `Request returned an HTML page instead of the AI server (${status}). Open the live updated app URL.`;
+        ? isCapacitorLocal
+          ? 'نسخة تطبيق الجوال (APK) لا تحتوي على خادم ذكاء اصطناعي محلي لتفريغ الصوت. افتح التطبيق من رابط الويب المباشر المحدّث لاستخراج الكلمات المنطوقة فوق الفيديو.'
+          : `الطلب وصل إلى صفحة ويب بدلاً من خادم الذكاء الاصطناعي (${status}). يرجى فتح التطبيق من الرابط المباشر المحدّث.`
+        : isCapacitorLocal
+          ? 'The standalone APK build has no local AI server for transcription. Open the live updated web app URL to transcribe spoken words.'
+          : `Request returned an HTML page instead of the AI server (${status}). Open the live updated app URL.`;
 
     // Tier 1: compact browser WAV (fastest & smallest upload!)
     onStatus?.(
@@ -426,7 +441,7 @@ export async function transcribeMediaUrl(
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 50000);
         try {
-          const res = await fetch('/api/ai/transcribe', {
+          const res = await fetch(apiUrl('/api/ai/transcribe'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
@@ -514,7 +529,7 @@ export async function transcribeMediaUrl(
       const timer = window.setTimeout(() => controller.abort(), 75000);
       let needJsonFallback = false;
       try {
-        const res = await fetch(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`, {
+        const res = await fetch(apiUrl(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: blob,
@@ -576,7 +591,7 @@ export async function transcribeMediaUrl(
         const jCtrl = new AbortController();
         const jTimer = window.setTimeout(() => jCtrl.abort(), 75000);
         try {
-          const res = await fetch('/api/ai/transcribe', {
+          const res = await fetch(apiUrl('/api/ai/transcribe'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: jCtrl.signal,
