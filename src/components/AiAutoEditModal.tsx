@@ -399,7 +399,7 @@ export function AiAutoEditModal({
 
       let plan: AutoEditPlan | null = null;
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 65000);
       try {
         if (!apiKey.trim()) throw new Error(isAr ? "يرجى إدخال مفتاح Gemini API أولاً." : "Enter Gemini API key first.");
         const mp = analyzeSrc ? await getMediaInline(analyzeSrc) : null; if (!mp) throw new Error(isAr ? "تعذر قراءة ملف الفيديو، جرب فيديو أقصر من 30 ثانية." : "Could not read video file, try under 30s."); const reqParts: any[] = [{ text: `Listen to attached audio/video and transcribe every spoken word into timed captions. Return ONLY JSON: {"summary":"","transcript":"spoken text","captions":[{"text":"2-5 words","start":0,"end":1.5}],"voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Duration: ${analyzedDuration}s. Clips: ${JSON.stringify(track1Clips.map(x=>({id:x.id,duration:x.duration})))}` }]; if (mp) reqParts.push(mp); const res = await fetch(`https://https://googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodeURIComponent(apiKey.trim())}`, {
@@ -414,8 +414,7 @@ export function AiAutoEditModal({
         if (!res.ok) throw new Error(gJson?.error?.message || "Gemini API Error");
         const parsedPlan = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
         if (Array.isArray(parsedPlan.clipEdits)) { plan = parsedPlan; if (parsedPlan.transcript) { realTranscript = parsedPlan.transcript; plan.speechDetected = true; } if (Array.isArray(parsedPlan.captions) && parsedPlan.captions.length > 0) { plan.speechDetected = true; } }
-      } catch {
-        // Fall back to deterministic smart plan using real transcript (never fake text)
+      } catch (gErr) { throw gErr;
       } finally {
         window.clearTimeout(timeoutId);
       }
@@ -425,15 +424,9 @@ export function AiAutoEditModal({
         ? {
             ...plan,
             // Always prefer real transcribed speech over anything else; never show fake feature captions
-            captions:
-              realTranscript.length > 0
-                ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
-                    ...seg,
-                    style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-                  }))
-                : [],
+            captions: (Array.isArray(plan.captions) && plan.captions.length > 0) ? plan.captions.map((seg) => ({ ...seg, style: (features.wordByWord ? "bold-pop" : "cinema") as CaptionStyleId })) : (realTranscript.length > 0 ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({ ...seg, style: (features.wordByWord ? "bold-pop" : "cinema") as CaptionStyleId })) : []),
             transcript: realTranscript,
-            speechDetected: realTranscript.length > 0,
+            speechDetected: (Array.isArray(plan.captions) && plan.captions.length > 0) || realTranscript.length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
             transcribeError: transcribeWarning,
