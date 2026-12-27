@@ -28,6 +28,8 @@ import {
 } from '../types/editor';
 import {
   GEMINI_API_KEY_STORAGE,
+  TimedCaptionSegment,
+  alignCaptionsToSpeechRanges,
   analyzeAudioBuffer,
   buildCaptionSegmentsFromTranscript,
   callGeminiInteractionDirect,
@@ -252,8 +254,31 @@ export function AiAutoEditModal({
   };
 
 
+  const buildSyncedCaptions = (
+    realTranscript: string,
+    timedSegments: TimedCaptionSegment[],
+    speechRanges: { start: number; end: number }[],
+    analyzedDur: number
+  ) => {
+    const style = (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId;
+    if (timedSegments.length > 0) {
+      return alignCaptionsToSpeechRanges(timedSegments, speechRanges, analyzedDur).map((seg) => ({
+        ...seg,
+        style,
+      }));
+    }
+    if (realTranscript.trim().length > 0) {
+      return buildCaptionSegmentsFromTranscript(realTranscript, analyzedDur, speechRanges, 4).map((seg) => ({
+        ...seg,
+        style,
+      }));
+    }
+    return [];
+  };
+
   const buildLocalAutoEditPlan = (
     realTranscript: string,
+    timedSegments: TimedCaptionSegment[],
     speechRanges: { start: number; end: number }[],
     analyzedDur: number
   ): AutoEditPlan => {
@@ -288,13 +313,7 @@ export function AiAutoEditModal({
     }));
 
     // ONLY generate captions from REAL transcribed spoken words — never fake feature text!
-    const realCaptions =
-      realTranscript.trim().length > 0
-        ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDur, speechRanges, 4).map((seg) => ({
-            ...seg,
-            style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-          }))
-        : [];
+    const realCaptions = buildSyncedCaptions(realTranscript, timedSegments, speechRanges, analyzedDur);
 
     return {
       projectTitle: project.title,
@@ -342,6 +361,7 @@ export function AiAutoEditModal({
     try {
       let detectedSilences: SilenceRegion[] = [];
       let speechRanges: { start: number; end: number }[] = [];
+      let timedSegments: TimedCaptionSegment[] = [];
       let analyzedDuration = track1Clips.reduce((s, c) => s + c.duration, 0);
       let realTranscript = '';
 
@@ -365,6 +385,7 @@ export function AiAutoEditModal({
           cleanKey
         );
         realTranscript = result.text;
+        timedSegments = result.segments || [];
         detectedSilences = result.silences;
         speechRanges = result.speechRanges;
         if (result.duration > 0.3) analyzedDuration = result.duration;
@@ -499,20 +520,15 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
         }
       }
 
-      const fallbackPlan = buildLocalAutoEditPlan(realTranscript, speechRanges, analyzedDuration);
+      const fallbackPlan = buildLocalAutoEditPlan(realTranscript, timedSegments, speechRanges, analyzedDuration);
+      const syncedCaptions = buildSyncedCaptions(realTranscript, timedSegments, speechRanges, analyzedDuration);
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
-            // Always derive captions from real transcribed spoken words — never fake feature text!
-            captions:
-              realTranscript.length > 0
-                ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
-                    ...seg,
-                    style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
-                  }))
-                : [],
+            // Preserve exact decimal timestamps aligned to real speechRanges — never fake feature text!
+            captions: syncedCaptions,
             transcript: realTranscript,
-            speechDetected: realTranscript.length > 0,
+            speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
             transcribeError: transcribeWarning,

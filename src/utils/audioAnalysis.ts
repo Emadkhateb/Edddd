@@ -216,9 +216,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * Decodes a video or audio blob URL in-browser, detects real silences & speech regions,
- * and encodes a compact mono WAV base64 payload ready for /api/ai/transcribe.
- * Uses strict timeouts so mobile browsers never stall before falling back to server ffmpeg.
+ * Decodes a video or audio blob URL in-browser, detects real silences & fine-grained speech regions,
+ * and encodes a compact mono WAV base64 payload ready for direct Gemini REST transcription.
+ * Uses strict timeouts so mobile WebViews never stall before falling back to direct media upload.
  */
 export async function extractAudioForTranscription(
   url: string,
@@ -230,7 +230,7 @@ export async function extractAudioForTranscription(
   let ctx: AudioContext | null = null;
   try {
     const arrayBuf = await fetchArrayBufferWithTimeout(url, 6000);
-    // Skip very large raw buffers in browser decode so mobile devices jump straight to server ffmpeg
+    // Skip very large raw buffers in browser decode so mobile devices jump straight to direct upload
     if (arrayBuf.byteLength > 22 * 1024 * 1024) return null;
 
     ctx = new AudioCtx();
@@ -279,44 +279,94 @@ export async function extractAudioForTranscription(
       }
     }
 
-    // Detect RMS silences & speech windows in 100ms frames
-    const win = Math.max(1, Math.floor(sampleRate * 0.1));
+    // Detect RMS silences & voice activity in fine 50ms frames so leading silence is never missed
+    const frameSec = 0.05;
+    const win = Math.max(1, Math.floor(sampleRate * frameSec));
     const energies: number[] = [];
+    let maxFrameE = 0;
     for (let i = 0; i < mono.length; i += win) {
       let sumSq = 0;
       const end = Math.min(mono.length, i + win);
       for (let j = i; j < end; j++) sumSq += mono[j] * mono[j];
-      energies.push(Math.sqrt(sumSq / Math.max(1, end - i)));
+      const rms = Math.sqrt(sumSq / Math.max(1, end - i));
+      energies.push(rms);
+      if (rms > maxFrameE) maxFrameE = rms;
     }
+
     const avgE = energies.reduce((a, b) => a + b, 0) / Math.max(1, energies.length);
-    const silThresh = Math.max(0.015, avgE * 0.24);
+    const sortedE = [...energies].sort((a, b) => a - b);
+    const p15 = sortedE[Math.floor(sortedE.length * 0.15)] ?? 0;
+    const p90 = sortedE[Math.floor(sortedE.length * 0.9)] ?? maxFrameE;
+
+    // Threshold tuned so quiet room tone / intro music stays below speech onset
+    const speechThresh = Math.max(
+      0.018,
+      Math.min(avgE * 0.34, Math.max(p15 * 2.0, p90 * 0.16))
+    );
+    const onsetThresh = Math.max(speechThresh, Math.min(avgE * 0.38, p90 * 0.18));
+
+    // Find exact leading silence duration (require 2 consecutive voiced frames >= onsetThresh)
+    let firstVoicedIdx = 0;
+    for (let i = 0; i < energies.length; i++) {
+      const curVoiced = energies[i] >= onsetThresh;
+      const nextVoiced = i + 1 >= energies.length || energies[i + 1] >= speechThresh * 0.85;
+      if (curVoiced && nextVoiced) {
+        firstVoicedIdx = i;
+        break;
+      }
+      firstVoicedIdx = energies.length;
+    }
+    const leadingSilenceEnd = Math.min(analyzedDuration, firstVoicedIdx * frameSec);
+
+    // Coarse silences (>= 0.45s) for clean video auto-cutting
     const silences: SilenceRegion[] = [];
     let silStart: number | null = null;
     for (let i = 0; i < energies.length; i++) {
-      const t = i * 0.1;
-      if (energies[i] < silThresh) {
+      const t = i * frameSec;
+      const isQuiet = i < firstVoicedIdx || energies[i] < speechThresh;
+      if (isQuiet) {
         if (silStart === null) silStart = t;
       } else if (silStart !== null) {
-        if (t - silStart >= 0.48) {
+        if (t - silStart >= 0.45) {
           silences.push({ start: Number(silStart.toFixed(2)), end: Number(t.toFixed(2)) });
         }
         silStart = null;
       }
     }
-    if (silStart !== null && analyzedDuration - silStart >= 0.48) {
+    if (silStart !== null && analyzedDuration - silStart >= 0.45) {
       silences.push({ start: Number(silStart.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
     }
 
-    // Build complementary speech ranges
+    // Fine-grained speech ranges for caption alignment (catches leading silence >= 0.12s & pauses >= 0.30s)
+    const fineSilences: SilenceRegion[] = [];
+    if (leadingSilenceEnd >= 0.12) {
+      fineSilences.push({ start: 0, end: Number(leadingSilenceEnd.toFixed(2)) });
+    }
+    let fSilStart: number | null = null;
+    for (let i = firstVoicedIdx; i < energies.length; i++) {
+      const t = i * frameSec;
+      if (energies[i] < speechThresh) {
+        if (fSilStart === null) fSilStart = t;
+      } else if (fSilStart !== null) {
+        if (t - fSilStart >= 0.3) {
+          fineSilences.push({ start: Number(fSilStart.toFixed(2)), end: Number(t.toFixed(2)) });
+        }
+        fSilStart = null;
+      }
+    }
+    if (fSilStart !== null && analyzedDuration - fSilStart >= 0.25) {
+      fineSilences.push({ start: Number(fSilStart.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    }
+
     const speechRanges: { start: number; end: number }[] = [];
     let cur = 0;
-    for (const s of silences) {
-      if (s.start - cur >= 0.25) {
+    for (const s of fineSilences) {
+      if (s.start - cur >= 0.16) {
         speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(s.start.toFixed(2)) });
       }
       cur = Math.max(cur, s.end);
     }
-    if (analyzedDuration - cur >= 0.25) {
+    if (analyzedDuration - cur >= 0.16) {
       speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
     }
 
@@ -336,8 +386,15 @@ export async function extractAudioForTranscription(
   }
 }
 
+export interface TimedCaptionSegment {
+  text: string;
+  start: number;
+  end: number;
+}
+
 export interface MediaTranscriptionResult {
   text: string;
+  segments: TimedCaptionSegment[];
   duration: number;
   silences: SilenceRegion[];
   speechRanges: { start: number; end: number }[];
@@ -478,10 +535,235 @@ function formatGeminiRestError(errMsg: string | null, status: number, isAr: bool
   return raw || (isAr ? `تعذّر تفريغ الصوت (${status}).` : `Transcription failed (${status}).`);
 }
 
+function parseTimedTranscriptJson(
+  raw: string
+): { text: string; segments: TimedCaptionSegment[] } | null {
+  const stripped = raw
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const match = stripped.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]) as {
+      text?: unknown;
+      segments?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+    };
+    const segments: TimedCaptionSegment[] = [];
+    if (Array.isArray(parsed.segments)) {
+      for (const s of parsed.segments) {
+        const text = typeof s?.text === 'string' ? cleanTranscriptReply(s.text) : '';
+        const start = Number(s?.start);
+        const end = Number(s?.end);
+        if (text && Number.isFinite(start) && Number.isFinite(end) && end > start + 0.05) {
+          segments.push({
+            text,
+            start: Math.max(0, Number(start.toFixed(3))),
+            end: Math.max(0, Number(end.toFixed(3))),
+          });
+        }
+      }
+    }
+    const rawText = typeof parsed.text === 'string' ? cleanTranscriptReply(parsed.text) : '';
+    const joined = segments.map((s) => s.text).join(' ').trim();
+    const text = rawText || joined;
+    if (!text && segments.length === 0) return null;
+    return { text, segments };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Snaps caption timestamps to detected active speechRanges so captions NEVER appear
+ * during leading silence or jump early inside pauses between spoken phrases.
+ */
+export function alignCaptionsToSpeechRanges(
+  segments: TimedCaptionSegment[],
+  speechRanges?: { start: number; end: number }[],
+  totalDuration?: number
+): TimedCaptionSegment[] {
+  const validSegs = segments
+    .filter(
+      (s) =>
+        s &&
+        typeof s.text === 'string' &&
+        s.text.trim().length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end) &&
+        s.end > s.start + 0.05
+    )
+    .map((s) => ({
+      text: s.text.trim(),
+      start: Math.max(0, s.start),
+      end: Math.max(s.start + 0.1, s.end),
+    }))
+    .sort((a, b) => a.start - b.start);
+
+  if (!validSegs.length) return [];
+
+  const maxDur =
+    typeof totalDuration === 'number' && totalDuration > 0.3
+      ? totalDuration
+      : Math.max(...validSegs.map((s) => s.end)) + 0.25;
+
+  const validRanges = (speechRanges || [])
+    .filter(
+      (r) =>
+        Number.isFinite(r.start) &&
+        Number.isFinite(r.end) &&
+        r.end > r.start + 0.12 &&
+        r.start < maxDur
+    )
+    .map((r) => ({
+      start: Math.max(0, r.start),
+      end: Math.min(maxDur, r.end),
+    }))
+    .sort((a, b) => a.start - b.start);
+
+  if (!validRanges.length) {
+    // Clamp strictly within [0, maxDur] and prevent overlap
+    const clamped: TimedCaptionSegment[] = [];
+    for (let i = 0; i < validSegs.length; i++) {
+      const cur = { ...validSegs[i] };
+      cur.start = Math.max(0, Math.min(maxDur - 0.15, cur.start));
+      cur.end = Math.max(cur.start + 0.25, Math.min(maxDur, cur.end));
+      if (clamped.length > 0 && clamped[clamped.length - 1].end > cur.start - 0.02) {
+        clamped[clamped.length - 1].end = Math.max(
+          clamped[clamped.length - 1].start + 0.2,
+          Number((cur.start - 0.02).toFixed(3))
+        );
+      }
+      clamped.push({
+        text: cur.text,
+        start: Number(cur.start.toFixed(3)),
+        end: Number(cur.end.toFixed(3)),
+      });
+    }
+    return clamped;
+  }
+
+  const firstSpeechStart = validRanges[0].start;
+  const lastSpeechEnd = validRanges[validRanges.length - 1].end;
+
+  const aligned: TimedCaptionSegment[] = validSegs.map((seg) => {
+    let start = seg.start;
+    let end = seg.end;
+    const origDur = Math.max(0.3, end - start);
+
+    // 1. Never allow any caption to start during leading silence before real speech onset
+    if (start < firstSpeechStart - 0.01) {
+      start = firstSpeechStart;
+      if (end < start + origDur * 0.75) {
+        end = start + origDur;
+      }
+    }
+
+    // 2. If start lands inside an internal silence gap, snap forward to the next speech onset
+    //    so words never pop onto the screen early during a pause.
+    const containing = validRanges.find((r) => start >= r.start - 0.04 && start <= r.end + 0.04);
+    if (!containing) {
+      const nextRange = validRanges.find((r) => r.start > start);
+      if (nextRange) {
+        const gapToNext = nextRange.start - start;
+        if (end > nextRange.start + 0.06 || gapToNext <= 1.2) {
+          start = nextRange.start;
+          if (end < start + Math.min(0.45, origDur)) {
+            end = Math.min(nextRange.end, start + origDur);
+          }
+        }
+      }
+    }
+
+    // 3. Keep end tightly bounded inside active duration (don't linger far past final speech)
+    const hardEnd = Math.min(maxDur, lastSpeechEnd + 0.35);
+    end = Math.min(hardEnd, Math.max(start + 0.28, end));
+
+    // Guard if start got pushed very close to hardEnd
+    if (start > maxDur - 0.22) {
+      start = Math.max(firstSpeechStart, maxDur - 0.28);
+      end = maxDur;
+    }
+
+    return {
+      text: seg.text,
+      start: Number(start.toFixed(3)),
+      end: Number(end.toFixed(3)),
+    };
+  });
+
+  // 4. Enforce non-overlapping chronological order
+  for (let i = 1; i < aligned.length; i++) {
+    const prev = aligned[i - 1];
+    const cur = aligned[i];
+    if (cur.start < prev.start + 0.05) {
+      cur.start = Number(Math.min(maxDur - 0.2, prev.start + 0.22).toFixed(3));
+    }
+    if (prev.end > cur.start - 0.02) {
+      prev.end = Number(Math.max(prev.start + 0.2, cur.start - 0.02).toFixed(3));
+    }
+    if (cur.end < cur.start + 0.22) {
+      cur.end = Number(Math.min(maxDur, cur.start + 0.26).toFixed(3));
+    }
+  }
+
+  return aligned;
+}
+
+const TIMED_TRANSCRIPT_SCHEMA = {
+  type: 'object',
+  properties: {
+    text: { type: 'string' },
+    segments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          start: { type: 'number' },
+          end: { type: 'number' },
+        },
+        required: ['text', 'start', 'end'],
+      },
+    },
+  },
+  required: ['text', 'segments'],
+};
+
+function buildTimedTranscriptPrompt(
+  isAr: boolean,
+  durationSec: number,
+  speechRanges: { start: number; end: number }[]
+): string {
+  const durHint = durationSec > 0.3 ? ` (total audio duration: ${durationSec.toFixed(2)} seconds)` : '';
+  const rangesHint =
+    speechRanges.length > 0
+      ? `\nDetected active voice energy windows (seconds): ${speechRanges
+          .slice(0, 24)
+          .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
+          .join(', ')}. Use these only as reference so you NEVER start a caption during leading silence before voice starts.`
+      : '';
+
+  if (isAr) {
+    return `استمع بدقة عالية إلى ملف الصوت${durHint}. فرّغ جميع الكلمات المنطوقة أو المغنّاة بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، وقسّم الكلام إلى جمل ترجمة قصيرة (2 إلى 5 كلمات في كل جزء).
+لكل جزء في segments أعد التوقيت الدقيق بالثواني والكسور العشرية (start و end) بناءً على لحظة نطق أول كلمة وآخر كلمة فعلياً داخل الصوت.
+مهم جداً: لا تبدأ أي جملة أثناء الصمت أو الموسيقى في بداية الفيديو قبل أن ينطق المتكلم فعلياً!
+إذا لم يوجد أي كلام منطوق نهائياً أعد text فارغاً و segments مصفوفة فارغة [].${rangesHint}`;
+  }
+
+  return `Listen carefully to this audio${durHint}. Transcribe every spoken word or sung lyric accurately with natural punctuation, split into short caption phrases (2 to 5 words each).
+For each item in segments, return the EXACT start and end timestamps in seconds with decimal precision matching when the speaker actually begins and finishes pronouncing those words.
+CRITICAL: NEVER start any caption during leading silence or intro music before the speaker actually begins speaking!
+If there is truly zero speech, return an empty text string and an empty segments array [].${rangesHint}`;
+}
+
 /**
  * Standalone direct-to-Gemini speech extractor for APK & Web (zero backend required):
- * 1) Fast browser AudioContext -> ultra-compact 8-16kHz mono WAV -> gemini-3.5-transcribe (fallback: gemini-3.5-flash-lite).
- * 2) Raw video/audio blob (<= 18MB) -> gemini-3.5-flash-lite directly (handles codecs that fail browser decode).
+ * 1) Fast browser AudioContext -> compact 8-16kHz mono WAV + fine 50ms speechRanges
+ *    -> gemini-3.5-flash-lite (structured JSON with exact decimal start/end timestamps).
+ *    Fallback on same WAV -> gemini-3.5-transcribe (plain text aligned to speechRanges).
+ * 2) Raw video/audio blob (<= 18MB) -> gemini-3.5-flash-lite JSON timestamps directly.
  */
 export async function transcribeMediaUrl(
   url: string,
@@ -499,6 +781,7 @@ export async function transcribeMediaUrl(
   if (!key) {
     return {
       text: '',
+      segments: [],
       duration,
       silences,
       speechRanges,
@@ -508,20 +791,16 @@ export async function transcribeMediaUrl(
     };
   }
 
-  const promptPrimary = isAr
+  const promptPlainFallback = isAr
     ? 'فرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.'
     : 'Transcribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.';
 
-  const promptFallback = isAr
-    ? 'استمع جيداً وفرّغ حرفياً كل كلمة منطوقة أو تُقال أو تُغنّى بنفس لغتها. أخرج النص فقط دون أي شرح أو وصف للموسيقى. إذا لم يوجد أي كلام نهائياً أخرج نصاً فارغاً.'
-    : 'Listen carefully and transcribe verbatim every spoken word or lyric. Output ONLY the exact transcript. If there is truly zero speech, output an empty string.';
-
   try {
-    // Tier 1: compact browser WAV (fastest & works for long videos!)
+    // Tier 1: compact browser WAV (fastest & yields accurate 50ms waveform speechRanges!)
     onStatus?.(
       isAr
-        ? 'جاري استخراج الصوت من الفيديو وتفريغ الكلام…'
-        : 'Extracting audio from video and transcribing…'
+        ? 'جاري استخراج الصوت وتحليل التوقيت الفعلي للكلام…'
+        : 'Extracting audio and analyzing real speech timing…'
     );
     const extracted = await extractAudioForTranscription(url, 95);
     if (extracted) {
@@ -530,77 +809,111 @@ export async function transcribeMediaUrl(
       duration = extracted.analyzedDuration || extracted.duration || 0;
 
       if (extracted.base64) {
-        // Primary: dedicated speech model
-        const primary = await callGeminiInteractionDirect(
-          key,
-          {
-            model: 'gemini-3.5-transcribe',
-            input: [
-              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
-              { type: 'text', text: promptPrimary },
-            ],
-            store: false,
-          },
-          55000
-        );
-        if (primary.ok && primary.data) {
-          const text = cleanTranscriptReply(extractInteractionText(primary.data));
-          if (text) {
-            return { text, duration, silences, speechRanges, error: null };
-          }
-        } else if (primary.status === 403 || primary.status === 429 || (primary.error || '').includes('API_KEY_INVALID')) {
-          return {
-            text: '',
-            duration,
-            silences,
-            speechRanges,
-            error: formatGeminiRestError(primary.error, primary.status, isAr),
-          };
-        } else {
-          lastError = formatGeminiRestError(primary.error, primary.status, isAr);
-        }
+        const timedPrompt = buildTimedTranscriptPrompt(isAr, duration, speechRanges);
 
-        // Secondary on same compact WAV: multimodal gemini-3.5-flash-lite
-        const fallback = await callGeminiInteractionDirect(
+        // Primary: gemini-3.5-flash-lite with exact decimal start/end JSON timestamps
+        const timedRes = await callGeminiInteractionDirect(
           key,
           {
             model: 'gemini-3.5-flash-lite',
             input: [
               { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
-              { type: 'text', text: promptFallback },
+              { type: 'text', text: timedPrompt },
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: TIMED_TRANSCRIPT_SCHEMA,
+            },
+            store: false,
+          },
+          60000
+        );
+
+        if (timedRes.ok && timedRes.data) {
+          const parsed = parseTimedTranscriptJson(extractInteractionText(timedRes.data));
+          if (parsed && (parsed.segments.length > 0 || parsed.text)) {
+            const aligned =
+              parsed.segments.length > 0
+                ? alignCaptionsToSpeechRanges(parsed.segments, speechRanges, duration)
+                : buildCaptionSegmentsFromTranscript(parsed.text, duration, speechRanges, 4);
+            return {
+              text: parsed.text,
+              segments: aligned,
+              duration,
+              silences,
+              speechRanges,
+              error: null,
+            };
+          }
+        } else if (
+          timedRes.status === 403 ||
+          timedRes.status === 429 ||
+          (timedRes.error || '').includes('API_KEY_INVALID')
+        ) {
+          return {
+            text: '',
+            segments: [],
+            duration,
+            silences,
+            speechRanges,
+            error: formatGeminiRestError(timedRes.error, timedRes.status, isAr),
+          };
+        } else {
+          lastError = formatGeminiRestError(timedRes.error, timedRes.status, isAr);
+        }
+
+        // Secondary on same compact WAV: dedicated speech model (plain text aligned to speechRanges)
+        const primaryPlain = await callGeminiInteractionDirect(
+          key,
+          {
+            model: 'gemini-3.5-transcribe',
+            input: [
+              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+              { type: 'text', text: promptPlainFallback },
             ],
             store: false,
           },
           55000
         );
-        if (fallback.ok && fallback.data) {
-          const text = cleanTranscriptReply(extractInteractionText(fallback.data));
+        if (primaryPlain.ok && primaryPlain.data) {
+          const text = cleanTranscriptReply(extractInteractionText(primaryPlain.data));
+          if (text) {
+            return {
+              text,
+              segments: buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4),
+              duration,
+              silences,
+              speechRanges,
+              error: null,
+            };
+          }
           return {
-            text,
+            text: '',
+            segments: [],
             duration,
             silences,
             speechRanges,
-            error: text
-              ? null
-              : isAr
-                ? 'لم يتم رصد كلام واضح داخل الفيديو.'
-                : 'No clear speech detected in this video.',
+            error: isAr
+              ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+              : 'No clear speech detected in this video.',
           };
         }
-        lastError = formatGeminiRestError(fallback.error, fallback.status, isAr);
+        lastError = formatGeminiRestError(primaryPlain.error, primaryPlain.status, isAr);
       }
     }
 
     // Tier 2: direct raw video/audio inline upload (handles Android codecs where decodeAudioData fails)
     onStatus?.(
       isAr
-        ? 'جاري إرسال الفيديو مباشرة إلى Gemini لتفريغ الكلمات…'
-        : 'Sending video directly to Gemini to transcribe words…'
+        ? 'جاري إرسال الفيديو مباشرة إلى Gemini لتفريغ الكلمات مع التوقيت…'
+        : 'Sending video directly to Gemini for timestamped transcription…'
     );
     const blob = await fetchBlobWithTimeout(url, 8000);
     if (blob.size === 0) {
       return {
         text: '',
+        segments: [],
         duration,
         silences,
         speechRanges,
@@ -610,6 +923,7 @@ export async function transcribeMediaUrl(
     if (blob.size > 18 * 1024 * 1024) {
       return {
         text: '',
+        segments: [],
         duration,
         silences,
         speechRanges,
@@ -629,44 +943,70 @@ export async function transcribeMediaUrl(
         ? blob.type
         : 'video/mp4';
 
-    const direct = await callGeminiInteractionDirect(
+    const directTimed = await callGeminiInteractionDirect(
       key,
       {
         model: 'gemini-3.5-flash-lite',
         input: [
           { type: isAudio ? 'audio' : 'video', data: b64, mime_type: mimeType },
-          { type: 'text', text: promptFallback },
+          { type: 'text', text: buildTimedTranscriptPrompt(isAr, duration, speechRanges) },
         ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: TIMED_TRANSCRIPT_SCHEMA,
+        },
         store: false,
       },
       75000
     );
 
-    if (direct.ok && direct.data) {
-      const text = cleanTranscriptReply(extractInteractionText(direct.data));
+    if (directTimed.ok && directTimed.data) {
+      const parsed = parseTimedTranscriptJson(extractInteractionText(directTimed.data));
+      if (parsed && (parsed.segments.length > 0 || parsed.text)) {
+        const inferredDur =
+          duration > 0.3
+            ? duration
+            : parsed.segments.length > 0
+              ? Math.max(...parsed.segments.map((s) => s.end))
+              : 0;
+        const aligned =
+          parsed.segments.length > 0
+            ? alignCaptionsToSpeechRanges(parsed.segments, speechRanges, inferredDur)
+            : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 4);
+        return {
+          text: parsed.text,
+          segments: aligned,
+          duration: inferredDur,
+          silences,
+          speechRanges,
+          error: null,
+        };
+      }
       return {
-        text,
+        text: '',
+        segments: [],
         duration,
         silences,
         speechRanges,
-        error: text
-          ? null
-          : isAr
-            ? 'لم يتم رصد كلام واضح داخل الفيديو.'
-            : 'No clear speech detected in this video.',
+        error: isAr
+          ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+          : 'No clear speech detected in this video.',
       };
     }
 
     return {
       text: '',
+      segments: [],
       duration,
       silences,
       speechRanges,
-      error: formatGeminiRestError(direct.error, direct.status, isAr) || lastError,
+      error: formatGeminiRestError(directTimed.error, directTimed.status, isAr) || lastError,
     };
   } catch (err) {
     return {
       text: '',
+      segments: [],
       duration,
       silences,
       speechRanges,
@@ -678,15 +1018,15 @@ export async function transcribeMediaUrl(
 }
 
 /**
- * Splits a real spoken transcript into crisp Reels-style phrases (3-5 words each)
- * and maps them proportionally onto detected spoken time regions.
+ * Fallback helper: splits a plain spoken transcript into crisp Reels-style phrases (3-5 words each)
+ * and maps them strictly onto detected active speechRanges so captions never appear during silence.
  */
 export function buildCaptionSegmentsFromTranscript(
   transcript: string,
   totalDuration: number,
   speechRanges?: { start: number; end: number }[],
   maxWordsPerPhrase = 4
-): { text: string; start: number; end: number }[] {
+): TimedCaptionSegment[] {
   const clean = transcript.replace(/\s+/g, ' ').trim();
   if (!clean || totalDuration <= 0.5) return [];
 
@@ -709,12 +1049,12 @@ export function buildCaptionSegmentsFromTranscript(
   }
   if (!phrases.length) return [];
 
-  // Map across active speech ranges when available so captions don't sit on silence
-  const validRanges = (speechRanges || []).filter((r) => r.end > r.start + 0.15 && r.start < totalDuration);
+  // Map strictly across active speech ranges when available so captions never sit on leading silence
+  const validRanges = (speechRanges || []).filter((r) => r.end > r.start + 0.14 && r.start < totalDuration);
   const effectiveRanges =
     validRanges.length > 0
       ? validRanges.map((r) => ({ start: Math.max(0, r.start), end: Math.min(totalDuration, r.end) }))
-      : [{ start: 0.08, end: Math.max(0.8, totalDuration - 0.1) }];
+      : [{ start: 0.1, end: Math.max(0.8, totalDuration - 0.1) }];
 
   const totalSpeechTime = effectiveRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
   const weights = phrases.map((p) => Math.max(3, p.length));
@@ -731,14 +1071,16 @@ export function buildCaptionSegmentsFromTranscript(
   };
 
   let acc = 0;
-  return phrases.map((text, idx) => {
+  const built = phrases.map((text, idx) => {
     const span = (weights[idx] / totalWeight) * totalSpeechTime;
-    const start = Number(mapSpeechPos(acc).toFixed(2));
+    const start = Number(mapSpeechPos(acc).toFixed(3));
     acc += span;
-    const rawEnd = mapSpeechPos(Math.max(0, acc - 0.04));
-    const end = Number(Math.max(start + 0.45, Math.min(totalDuration, rawEnd)).toFixed(2));
+    const rawEnd = mapSpeechPos(Math.max(0, acc - 0.03));
+    const end = Number(Math.max(start + 0.35, Math.min(totalDuration, rawEnd)).toFixed(3));
     return { text, start, end };
   });
+
+  return alignCaptionsToSpeechRanges(built, effectiveRanges, totalDuration);
 }
 
 /**

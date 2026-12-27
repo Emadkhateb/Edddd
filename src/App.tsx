@@ -1172,6 +1172,10 @@ export default function App() {
         features.autoMotion ||
         features.autoCutSilence;
 
+      // Check if an uncut real audio track (e.g. extracted video audio) already drives timeline time 1:1 from 0s
+      const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
+      const allowTimelineSilenceCut = features.autoCutSilence && !hasExistingRealAudio;
+
       // Expand any long video clip into crisp dynamic scenes across its REAL sourceDuration
       const expanded: { clip: VideoClip; edit?: NonNullable<AutoEditPlan['clipEdits']>[number]; segSourceIn: number; segDur: number }[] = [];
       for (const id of orderedIds) {
@@ -1179,7 +1183,7 @@ export default function App() {
         const edit = editMap.get(id);
         const fullSourceDur = Math.max(clip.duration, clip.sourceDuration || clip.duration);
 
-        if (clip.kind === 'video' && features.autoCutSilence && detectedSilences.length > 0 && orderedIds.indexOf(id) === 0 && clip.duration >= 4) {
+        if (clip.kind === 'video' && allowTimelineSilenceCut && detectedSilences.length > 0 && orderedIds.indexOf(id) === 0 && clip.duration >= 4) {
           // Cut out REAL detected silence intervals while keeping all spoken moments
           const clipEnd = (clip.sourceIn || 0) + clip.duration;
           let pos = clip.sourceIn || 0;
@@ -1231,7 +1235,8 @@ export default function App() {
 
         if (clip.kind === 'video' && canAutoSplit && clip.duration >= splitThreshold) {
           const segCount = Math.min(maxSegs, Math.max(3, Math.round(clip.duration / targetSegDur)));
-          const silenceTrim = features.autoCutSilence ? 0.22 : 0;
+          // Never punch blind 0.22s holes when an uncut audio track is playing from 0s (causes early captions + lip drift!)
+          const silenceTrim = allowTimelineSilenceCut ? 0.22 : 0;
           const totalGap = silenceTrim * (segCount - 1);
           const usableTotal = Math.max(segCount * 1.6, clip.duration - totalGap);
           const segDur = Number((usableTotal / segCount).toFixed(2));
@@ -1254,7 +1259,7 @@ export default function App() {
               : features.autoPacing && clip.kind === 'video' && edit?.duration && clip.duration <= 8
                 ? clamp(edit.duration, 2.0, Math.max(2.0, clip.duration), clip.duration)
                 : clip.duration;
-          const nextDur = features.autoCutSilence
+          const nextDur = allowTimelineSilenceCut
             ? Number(Math.max(1.6, rawDur * 0.92).toFixed(2))
             : Number(Math.max(1.6, rawDur).toFixed(2));
           expanded.push({
@@ -1347,7 +1352,6 @@ export default function App() {
 
       const totalLen = Math.max(2, Number(cursor.toFixed(2)));
       const ctaDur = features.addCtaCard ? Math.min(2.4, totalLen * 0.25) : 0;
-      const captionSpaceEnd = Math.max(1.2, totalLen - (features.addCtaCard ? ctaDur + 0.1 : 0.1));
 
       // Use ONLY real transcribed spoken captions — never invent fake editing-feature captions!
       const rawCaptions =
@@ -1355,38 +1359,70 @@ export default function App() {
           ? plan.captions.filter((c) => c && typeof c.text === 'string' && c.text.trim())
           : [];
 
-      const scaleFactor =
-        plan.sourceAnalyzedDuration && plan.sourceAnalyzedDuration > 0.5
-          ? captionSpaceEnd / plan.sourceAnalyzedDuration
-          : 1;
+      // Map source audio timestamps onto timeline time WITHOUT ever compressing timestamps earlier!
+      // When Audio 1 plays uncut from 0s, source time === timeline time 1:1.
+      // When video clips carry their own embedded audio after silence cuts, map piecewise through clip.sourceIn.
+      const primarySrcName = updatedTrack1[0]?.src || '';
+      const mapSourceTimeToTimeline = (srcT: number): number => {
+        if (hasExistingRealAudio || !primarySrcName) return srcT;
+        const matchingClips = updatedTrack1.filter((c) => c.src === primarySrcName);
+        if (!matchingClips.length) return srcT;
+        for (const c of matchingClips) {
+          const sIn = c.sourceIn || 0;
+          const sOut = sIn + c.duration;
+          if (srcT >= sIn && srcT <= sOut) {
+            return c.start + (srcT - sIn);
+          }
+          if (srcT < sIn) {
+            // Landed inside a cut silence interval — snap to start of next voiced clip
+            return c.start;
+          }
+        }
+        const last = matchingClips[matchingClips.length - 1];
+        return Math.min(totalLen, last.start + last.duration);
+      };
 
+      const maxCaptionEnd = totalLen;
       const baseCaptions: CaptionItem[] =
         rawCaptions.length > 0
-          ? rawCaptions.map((c, i) => {
-              const hasRealTiming =
-                typeof c.start === 'number' && typeof c.end === 'number' && c.end > c.start + 0.1;
-              const start = hasRealTiming
-                ? Number(Math.max(0.04, Math.min(captionSpaceEnd - 0.5, c.start * scaleFactor)).toFixed(2))
-                : Number(((i * captionSpaceEnd) / rawCaptions.length + 0.06).toFixed(2));
-              const end = hasRealTiming
-                ? Number(Math.max(start + 0.45, Math.min(captionSpaceEnd, c.end * scaleFactor)).toFixed(2))
-                : Number(Math.max(start + 0.55, Math.min(captionSpaceEnd, ((i + 1) * captionSpaceEnd) / rawCaptions.length - 0.05)).toFixed(2));
-              return {
-                id: `ai-cap-${stamp}-${i}`,
-                text: c.text.trim(),
-                start,
-                end,
-                style: features.wordByWord
-                  ? 'bold-pop'
-                  : c.style && validStyles.includes(c.style)
-                    ? c.style
-                    : 'cinema',
-                positionY: 82,
-                fontScale: 1,
-                color: '#FFFFFF',
-              };
-            })
+          ? rawCaptions
+              .map((c, i) => {
+                const hasRealTiming =
+                  typeof c.start === 'number' && typeof c.end === 'number' && c.end > c.start + 0.08;
+                const mappedStart = hasRealTiming
+                  ? mapSourceTimeToTimeline(c.start)
+                  : (i * maxCaptionEnd) / rawCaptions.length;
+                const mappedEnd = hasRealTiming
+                  ? mapSourceTimeToTimeline(c.end)
+                  : ((i + 1) * maxCaptionEnd) / rawCaptions.length - 0.05;
+                const start = Number(Math.max(0, Math.min(maxCaptionEnd - 0.2, mappedStart)).toFixed(3));
+                const end = Number(Math.max(start + 0.24, Math.min(maxCaptionEnd, mappedEnd)).toFixed(3));
+                return {
+                  id: `ai-cap-${stamp}-${i}`,
+                  text: c.text.trim(),
+                  start,
+                  end,
+                  style: (features.wordByWord
+                    ? 'bold-pop'
+                    : c.style && validStyles.includes(c.style)
+                      ? c.style
+                      : 'cinema') as CaptionStyleId,
+                  positionY: 82,
+                  fontScale: 1,
+                  color: '#FFFFFF',
+                };
+              })
+              .filter((c) => c.end > c.start + 0.05)
           : [];
+
+      // Keep captions strictly non-overlapping after mapping
+      for (let i = 1; i < baseCaptions.length; i++) {
+        const prev = baseCaptions[i - 1];
+        const cur = baseCaptions[i];
+        if (prev.end > cur.start - 0.02) {
+          prev.end = Number(Math.max(prev.start + 0.18, cur.start - 0.02).toFixed(3));
+        }
+      }
 
       const nextCaptions: CaptionItem[] = features.addCtaCard
         ? [
@@ -1426,7 +1462,6 @@ export default function App() {
         : project.markers;
 
       // Non-destructive audio handling: preserve real speaker audio & ALWAYS attach clean music bed on audio2!
-      const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
       let nextAudio: AudioTrackState = project.audio;
       let nextAudio2: AudioTrackState | null = project.audio2 ?? null;
       let nextPrimaryAudioVisible = project.primaryAudioVisible !== false;
@@ -2623,17 +2658,20 @@ export default function App() {
                   .filter((c) => (c.track ?? 1) === trackForDur)
                   .reduce((m, c) => Math.max(m, c.start + c.duration), 0) || res.duration
               );
-              const segs = buildCaptionSegmentsFromTranscript(
-                res.text,
-                res.duration > 0.3 ? res.duration : totalVideoDur,
-                res.speechRanges,
-                4
-              );
-              const scale = res.duration > 0.5 ? totalVideoDur / res.duration : 1;
+              const segs =
+                res.segments && res.segments.length > 0
+                  ? res.segments
+                  : buildCaptionSegmentsFromTranscript(
+                      res.text,
+                      res.duration > 0.3 ? res.duration : totalVideoDur,
+                      res.speechRanges,
+                      4
+                    );
               const stamp = Date.now();
               const items: CaptionItem[] = segs.map((seg, i) => {
-                const start = Number(Math.max(0.04, Math.min(totalVideoDur - 0.5, seg.start * scale)).toFixed(2));
-                const end = Number(Math.max(start + 0.45, Math.min(totalVideoDur, seg.end * scale)).toFixed(2));
+                // Keep exact 1:1 timestamps synced to the audio (never compress or pull into leading silence!)
+                const start = Number(Math.max(0, Math.min(totalVideoDur - 0.2, seg.start)).toFixed(3));
+                const end = Number(Math.max(start + 0.24, Math.min(totalVideoDur, seg.end)).toFixed(3));
                 return {
                   id: `auto-cap-${stamp}-${i}`,
                   text: seg.text,
