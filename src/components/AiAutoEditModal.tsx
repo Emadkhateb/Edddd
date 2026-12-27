@@ -387,7 +387,7 @@ export function AiAutoEditModal({
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
       try {
         if (!apiKey.trim()) throw new Error(isAr ? "يرجى إدخال مفتاح Gemini API أولاً." : "Enter Gemini API key first.");
-        const res = await fetch(`https://googleapis.com{encodeURIComponent(apiKey.trim())}`, {
+        const res = await fetch(`https://https://googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodeURIComponent(apiKey.trim())}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
