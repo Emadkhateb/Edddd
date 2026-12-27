@@ -345,16 +345,149 @@ export interface MediaTranscriptionResult {
   noAudio?: boolean;
 }
 
+export const GEMINI_API_KEY_STORAGE = 'GEMINI_API_KEY';
+
+export function getStoredGeminiApiKey(): string {
+  try {
+    return (localStorage.getItem(GEMINI_API_KEY_STORAGE) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function extractInteractionText(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  const obj = data as {
+    output_text?: string;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text.trim();
+  }
+  if (Array.isArray(obj.steps)) {
+    const out = obj.steps
+      .filter((s) => s.type === 'model_output' && Array.isArray(s.content))
+      .flatMap((s) => s.content || [])
+      .filter((c) => c.type === 'text' && typeof c.text === 'string')
+      .map((c) => c.text as string)
+      .join('')
+      .trim();
+    if (out) return out;
+  }
+  const candText = obj.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (typeof candText === 'string' && candText.trim()) {
+    return candText.trim();
+  }
+  return '';
+}
+
+function cleanTranscriptReply(raw: string): string {
+  const cleaned = raw.replace(/^["'«»]+|["'«»]+$/g, '').trim();
+  if (
+    !cleaned ||
+    /^(\[.*\]|\(.*\)|لا يوجد كلام.*|لا يوجد أي كلام.*|فارغ|نص فارغ|بدون كلام|موسيقى فقط|صمت)$/i.test(
+      cleaned
+    )
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+export async function callGeminiInteractionDirect(
+  apiKey: string,
+  body: Record<string, unknown>,
+  timeoutMs = 60000
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null; error: string | null }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim(),
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const raw = await res.text();
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const errObj = parsed?.error as { message?: string } | undefined;
+      return {
+        ok: false,
+        status: res.status,
+        data: parsed,
+        error: errObj?.message || `Gemini API Error (${res.status})`,
+      };
+    }
+    return { ok: true, status: res.status, data: parsed, error: null };
+  } catch (e) {
+    const msg =
+      (e as Error).name === 'AbortError'
+        ? 'TIMEOUT'
+        : (e as Error).message || 'NETWORK_ERROR';
+    return { ok: false, status: 0, data: null, error: msg };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function formatGeminiRestError(errMsg: string | null, status: number, isAr: boolean): string {
+  const raw = errMsg || '';
+  if (raw === 'TIMEOUT') {
+    return isAr ? 'انتهت مهلة الاتصال بخدمة Gemini.' : 'Gemini request timed out.';
+  }
+  if (status === 429 || raw.includes('RESOURCE_EXHAUSTED')) {
+    return isAr
+      ? 'تم تجاوز حد الطلبات المؤقت لمفتاح Gemini. حاول بعد قليل.'
+      : 'Gemini API quota exceeded. Please try again shortly.';
+  }
+  if (
+    status === 403 ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('API key not valid') ||
+    raw.includes('PERMISSION_DENIED')
+  ) {
+    return isAr
+      ? 'مفتاح Gemini API غير صالح أو لا يملك الصلاحية المطلوبة. تحقّق من المفتاح.'
+      : 'Invalid Gemini API key or missing permission.';
+  }
+  if (raw.includes('no longer available') || status === 404) {
+    return isAr
+      ? 'النموذج غير متاح لهذا المفتاح حالياً.'
+      : 'Requested model is not available for this key.';
+  }
+  if (raw === 'NETWORK_ERROR') {
+    return isAr
+      ? 'تعذّر الاتصال بـ Gemini. تأكد من اتصال الإنترنت.'
+      : 'Network error connecting to Gemini.';
+  }
+  return raw || (isAr ? `تعذّر تفريغ الصوت (${status}).` : `Transcription failed (${status}).`);
+}
+
 /**
- * Rock-solid three-tier speech extractor for any video/audio URL:
- * 1) Fast browser AudioContext -> ultra-compact 8-16kHz mono WAV JSON -> /api/ai/transcribe.
- * 2) Server ffmpeg extraction on raw binary video/audio blob -> /api/ai/extract-and-transcribe.
- * 3) Base64 JSON fallback -> /api/ai/transcribe (for proxies/WebViews that drop octet-stream bodies).
+ * Standalone direct-to-Gemini speech extractor for APK & Web (zero backend required):
+ * 1) Fast browser AudioContext -> ultra-compact 8-16kHz mono WAV -> gemini-3.5-transcribe (fallback: gemini-3.5-flash-lite).
+ * 2) Raw video/audio blob (<= 18MB) -> gemini-3.5-flash-lite directly (handles codecs that fail browser decode).
  */
 export async function transcribeMediaUrl(
   url: string,
   locale: 'ar' | 'en',
-  onStatus?: (msg: string) => void
+  onStatus?: (msg: string) => void,
+  apiKeyOverride?: string
 ): Promise<MediaTranscriptionResult> {
   const isAr = locale === 'ar';
   let silences: SilenceRegion[] = [];
@@ -362,70 +495,29 @@ export async function transcribeMediaUrl(
   let duration = 0;
   let lastError: string | null = null;
 
-  try {
-    const parseJsonRes = async (res: Response) => {
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      const txt = await res.text();
-      const trimmed = txt.trimStart();
-      if (trimmed.startsWith('<') || ct.includes('text/html')) {
-        return {
-          ok: false,
-          data: null as Record<string, unknown> | null,
-          status: res.status,
-          isHtml: true,
-          contentType: ct || 'text/html',
-        };
-      }
-      if (!trimmed) {
-        return {
-          ok: false,
-          data: null as Record<string, unknown> | null,
-          status: res.status,
-          isHtml: false,
-          contentType: ct || 'empty',
-        };
-      }
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        return {
-          ok: res.ok,
-          data: parsed,
-          status: res.status,
-          isHtml: false,
-          contentType: ct || 'application/json',
-        };
-      } catch {
-        return {
-          ok: false,
-          data: null as Record<string, unknown> | null,
-          status: res.status,
-          isHtml: false,
-          contentType: ct || 'non-json',
-        };
-      }
+  const key = (apiKeyOverride ?? getStoredGeminiApiKey()).trim();
+  if (!key) {
+    return {
+      text: '',
+      duration,
+      silences,
+      speechRanges,
+      error: isAr
+        ? 'أدخل مفتاح Google Gemini API في نافذة المونتاج الذكي أولاً.'
+        : 'Enter your Google Gemini API key in the AI Auto-Montage modal first.',
     };
+  }
 
-    const apiBase = (
-      (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
-    ).replace(/\/+$/, '');
-    const apiUrl = (path: string) => `${apiBase}${path}`;
+  const promptPrimary = isAr
+    ? 'فرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.'
+    : 'Transcribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.';
 
-    const isCapacitorLocal =
-      typeof window !== 'undefined' &&
-      (window.location.origin === 'https://localhost' ||
-        window.location.origin === 'capacitor://localhost' ||
-        Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()));
+  const promptFallback = isAr
+    ? 'استمع جيداً وفرّغ حرفياً كل كلمة منطوقة أو تُقال أو تُغنّى بنفس لغتها. أخرج النص فقط دون أي شرح أو وصف للموسيقى. إذا لم يوجد أي كلام نهائياً أخرج نصاً فارغاً.'
+    : 'Listen carefully and transcribe verbatim every spoken word or lyric. Output ONLY the exact transcript. If there is truly zero speech, output an empty string.';
 
-    const htmlFallbackMsg = (status: number) =>
-      isAr
-        ? isCapacitorLocal
-          ? 'نسخة تطبيق الجوال (APK) لا تحتوي على خادم ذكاء اصطناعي محلي لتفريغ الصوت. افتح التطبيق من رابط الويب المباشر المحدّث لاستخراج الكلمات المنطوقة فوق الفيديو.'
-          : `الطلب وصل إلى صفحة ويب بدلاً من خادم الذكاء الاصطناعي (${status}). يرجى فتح التطبيق من الرابط المباشر المحدّث.`
-        : isCapacitorLocal
-          ? 'The standalone APK build has no local AI server for transcription. Open the live updated web app URL to transcribe spoken words.'
-          : `Request returned an HTML page instead of the AI server (${status}). Open the live updated app URL.`;
-
-    // Tier 1: compact browser WAV (fastest & smallest upload!)
+  try {
+    // Tier 1: compact browser WAV (fastest & works for long videos!)
     onStatus?.(
       isAr
         ? 'جاري استخراج الصوت من الفيديو وتفريغ الكلام…'
@@ -438,199 +530,131 @@ export async function transcribeMediaUrl(
       duration = extracted.analyzedDuration || extracted.duration || 0;
 
       if (extracted.base64) {
-        const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), 50000);
-        try {
-          const res = await fetch(apiUrl('/api/ai/transcribe'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              audioBase64: extracted.base64,
-              mimeType: extracted.mimeType,
-              locale,
-            }),
-          });
-          const parsed = await parseJsonRes(res);
-          if (parsed.ok && parsed.data && typeof parsed.data.text === 'string' && parsed.data.text.trim()) {
-            return {
-              text: parsed.data.text.trim(),
-              duration,
-              silences,
-              speechRanges,
-              error: null,
-            };
+        // Primary: dedicated speech model
+        const primary = await callGeminiInteractionDirect(
+          key,
+          {
+            model: 'gemini-3.5-transcribe',
+            input: [
+              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+              { type: 'text', text: promptPrimary },
+            ],
+            store: false,
+          },
+          55000
+        );
+        if (primary.ok && primary.data) {
+          const text = cleanTranscriptReply(extractInteractionText(primary.data));
+          if (text) {
+            return { text, duration, silences, speechRanges, error: null };
           }
-          if (parsed.ok && parsed.data && parsed.data.text === '') {
-            return {
-              text: '',
-              duration,
-              silences,
-              speechRanges,
-              error: isAr ? 'لم يتم رصد كلام واضح داخل الفيديو.' : 'No clear speech detected in this video.',
-            };
-          }
-          if (parsed.data && typeof parsed.data.error === 'string') {
-            lastError = parsed.data.error;
-          } else if (parsed.isHtml) {
-            lastError = htmlFallbackMsg(parsed.status);
-          } else if (!parsed.ok) {
-            lastError = isAr
-              ? `تعذّر تفريغ الصوت (${parsed.status} - ${parsed.contentType}).`
-              : `Transcription failed (${parsed.status} - ${parsed.contentType}).`;
-          }
-        } catch (e) {
-          lastError =
-            (e as Error).name === 'AbortError'
-              ? isAr
-                ? 'انتهت مهلة تفريغ الكلام.'
-                : 'Transcription timed out.'
-              : isAr
-                ? 'تعذّر الاتصال بخدمة تفريغ الكلام.'
-                : 'Network error during transcription.';
-        } finally {
-          window.clearTimeout(timer);
+        } else if (primary.status === 403 || primary.status === 429 || (primary.error || '').includes('API_KEY_INVALID')) {
+          return {
+            text: '',
+            duration,
+            silences,
+            speechRanges,
+            error: formatGeminiRestError(primary.error, primary.status, isAr),
+          };
+        } else {
+          lastError = formatGeminiRestError(primary.error, primary.status, isAr);
         }
+
+        // Secondary on same compact WAV: multimodal gemini-3.5-flash-lite
+        const fallback = await callGeminiInteractionDirect(
+          key,
+          {
+            model: 'gemini-3.5-flash-lite',
+            input: [
+              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+              { type: 'text', text: promptFallback },
+            ],
+            store: false,
+          },
+          55000
+        );
+        if (fallback.ok && fallback.data) {
+          const text = cleanTranscriptReply(extractInteractionText(fallback.data));
+          return {
+            text,
+            duration,
+            silences,
+            speechRanges,
+            error: text
+              ? null
+              : isAr
+                ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+                : 'No clear speech detected in this video.',
+          };
+        }
+        lastError = formatGeminiRestError(fallback.error, fallback.status, isAr);
       }
     }
 
-    // Tier 2: server-side ffmpeg extraction on raw video/audio blob (handles mobile codecs!)
+    // Tier 2: direct raw video/audio inline upload (handles Android codecs where decodeAudioData fails)
     onStatus?.(
       isAr
-        ? 'جاري استخراج الصوت مباشرة عبر الخادم وتفريغ الكلمات…'
-        : 'Extracting audio on server and transcribing words…'
+        ? 'جاري إرسال الفيديو مباشرة إلى Gemini لتفريغ الكلمات…'
+        : 'Sending video directly to Gemini to transcribe words…'
     );
-    try {
-      const blob = await fetchBlobWithTimeout(url, 8000);
-      if (blob.size === 0) {
-        return {
-          text: '',
-          duration,
-          silences,
-          speechRanges,
-          error: isAr ? 'تعذّر قراءة ملف الفيديو.' : 'Could not read video file.',
-        };
-      }
-      if (blob.size > 55 * 1024 * 1024) {
-        return {
-          text: '',
-          duration,
-          silences,
-          speechRanges,
-          error:
-            lastError ||
-            (isAr
-              ? 'حجم الفيديو كبير جداً (> 55 ميجابايت). جرّب مقطعاً أصغر أو ارفع الصوت في تبويب تفريغ الصوت.'
-              : 'Video is over 55 MB. Try a smaller clip or upload audio in Transcribe tab.'),
-        };
-      }
+    const blob = await fetchBlobWithTimeout(url, 8000);
+    if (blob.size === 0) {
+      return {
+        text: '',
+        duration,
+        silences,
+        speechRanges,
+        error: isAr ? 'تعذّر قراءة ملف الفيديو.' : 'Could not read video file.',
+      };
+    }
+    if (blob.size > 18 * 1024 * 1024) {
+      return {
+        text: '',
+        duration,
+        silences,
+        speechRanges,
+        error:
+          lastError ||
+          (isAr
+            ? 'حجم الفيديو كبير جداً (> 18 ميجابايت) للإرسال المباشر من التطبيق. جرّب مقطعاً أصغر أو استخرج الصوت أولاً.'
+            : 'Video exceeds 18 MB for direct upload. Try a shorter clip.'),
+      };
+    }
 
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 75000);
-      let needJsonFallback = false;
-      try {
-        const res = await fetch(apiUrl(`/api/ai/extract-and-transcribe?locale=${encodeURIComponent(locale)}`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: blob,
-          signal: controller.signal,
-        });
-        const parsed = await parseJsonRes(res);
-        if (parsed.ok && parsed.data) {
-          const text = typeof parsed.data.text === 'string' ? parsed.data.text.trim() : '';
-          const srvSil = Array.isArray(parsed.data.silences)
-            ? (parsed.data.silences as SilenceRegion[])
-            : silences;
-          const srvRanges = Array.isArray(parsed.data.speechRanges)
-            ? (parsed.data.speechRanges as { start: number; end: number }[])
-            : speechRanges;
-          const srvDur =
-            typeof parsed.data.duration === 'number' && parsed.data.duration > 0.2
-              ? parsed.data.duration
-              : duration;
-          return {
-            text,
-            duration: srvDur,
-            silences: srvSil,
-            speechRanges: srvRanges,
-            noAudio: Boolean(parsed.data.noAudio),
-            error: text
-              ? null
-              : parsed.data.noAudio
-                ? isAr
-                  ? 'لا يوجد مسار صوتي واضح في هذا الفيديو.'
-                  : 'No audio track found in this video.'
-                : isAr
-                  ? 'لم يتم رصد كلام واضح داخل الفيديو.'
-                  : 'No clear speech detected in this video.',
-          };
-        }
-        if (parsed.data && typeof parsed.data.error === 'string') {
-          lastError = parsed.data.error;
-        } else {
-          needJsonFallback = true;
-          lastError = parsed.isHtml
-            ? htmlFallbackMsg(parsed.status)
-            : isAr
-              ? `فشل استخراج الصوت من الخادم (${parsed.status} - ${parsed.contentType}).`
-              : `Server audio extraction failed (${parsed.status} - ${parsed.contentType}).`;
-        }
-      } finally {
-        window.clearTimeout(timer);
-      }
+    const ab = await withTimeout(blob.arrayBuffer(), 8000, 'ARRAYBUF_TIMEOUT');
+    const b64 = bytesToBase64(new Uint8Array(ab));
+    const isAudio = (blob.type || '').startsWith('audio/');
+    const mimeType =
+      blob.type && (blob.type.startsWith('video/') || blob.type.startsWith('audio/'))
+        ? blob.type
+        : 'video/mp4';
 
-      // Tier 3: if raw octet-stream returned non-JSON (proxy/WebView quirk), retry via JSON base64
-      if (needJsonFallback && blob.size <= 14 * 1024 * 1024) {
-        onStatus?.(
-          isAr
-            ? 'إعادة المحاولة بصيغة متوافقة لتفريغ الكلمات…'
-            : 'Retrying transcription in compatible format…'
-        );
-        const ab = await withTimeout(blob.arrayBuffer(), 8000, 'ARRAYBUF_TIMEOUT');
-        const b64 = bytesToBase64(new Uint8Array(ab));
-        const jCtrl = new AbortController();
-        const jTimer = window.setTimeout(() => jCtrl.abort(), 75000);
-        try {
-          const res = await fetch(apiUrl('/api/ai/transcribe'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: jCtrl.signal,
-            body: JSON.stringify({
-              audioBase64: b64,
-              mimeType: blob.type || 'video/mp4',
-              locale,
-            }),
-          });
-          const parsed = await parseJsonRes(res);
-          if (parsed.ok && parsed.data && typeof parsed.data.text === 'string' && parsed.data.text.trim()) {
-            return {
-              text: parsed.data.text.trim(),
-              duration,
-              silences,
-              speechRanges,
-              error: null,
-            };
-          }
-          if (parsed.data && typeof parsed.data.error === 'string') {
-            lastError = parsed.data.error;
-          } else if (parsed.isHtml) {
-            lastError = htmlFallbackMsg(parsed.status);
-          }
-        } finally {
-          window.clearTimeout(jTimer);
-        }
-      }
-    } catch (e) {
-      if (!lastError) {
-        lastError =
-          (e as Error).name === 'AbortError' || (e as Error).message.includes('TIMEOUT')
-            ? isAr
-              ? 'انتهت مهلة معالجة الفيديو.'
-              : 'Video processing timed out.'
-            : isAr
-              ? 'تعذّر إرسال الفيديو للخادم.'
-              : 'Could not upload video to server.';
-      }
+    const direct = await callGeminiInteractionDirect(
+      key,
+      {
+        model: 'gemini-3.5-flash-lite',
+        input: [
+          { type: isAudio ? 'audio' : 'video', data: b64, mime_type: mimeType },
+          { type: 'text', text: promptFallback },
+        ],
+        store: false,
+      },
+      75000
+    );
+
+    if (direct.ok && direct.data) {
+      const text = cleanTranscriptReply(extractInteractionText(direct.data));
+      return {
+        text,
+        duration,
+        silences,
+        speechRanges,
+        error: text
+          ? null
+          : isAr
+            ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+            : 'No clear speech detected in this video.',
+      };
     }
 
     return {
@@ -638,9 +662,7 @@ export async function transcribeMediaUrl(
       duration,
       silences,
       speechRanges,
-      error:
-        lastError ||
-        (isAr ? 'تعذّر استخراج الكلام من هذا الفيديو.' : 'Could not transcribe speech from this video.'),
+      error: formatGeminiRestError(direct.error, direct.status, isAr) || lastError,
     };
   } catch (err) {
     return {
@@ -650,7 +672,7 @@ export async function transcribeMediaUrl(
       speechRanges,
       error:
         (err as Error)?.message ||
-        (isAr ? 'حدث خطأ أثناء استخراج الصوت.' : 'Unexpected error while extracting audio.'),
+        (isAr ? 'حدث خطأ أثناء تفريغ الصوت.' : 'Unexpected error while extracting audio.'),
     };
   }
 }

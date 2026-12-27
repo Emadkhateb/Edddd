@@ -27,8 +27,12 @@ import {
   TransitionType,
 } from '../types/editor';
 import {
+  GEMINI_API_KEY_STORAGE,
   analyzeAudioBuffer,
   buildCaptionSegmentsFromTranscript,
+  callGeminiInteractionDirect,
+  extractInteractionText,
+  getStoredGeminiApiKey,
   transcribeMediaUrl,
 } from '../utils/audioAnalysis';
 
@@ -152,6 +156,7 @@ export function AiAutoEditModal({
   const moods = isAr ? MOODS_AR : MOODS_EN;
   const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
+  const [apiKey, setApiKey] = useState<string>(() => getStoredGeminiApiKey());
   const [prompt, setPrompt] = useState('');
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
@@ -246,18 +251,6 @@ export function AiAutoEditModal({
     }
   };
 
-  const readJsonSafely = async (res: Response): Promise<{ ok: boolean; data: Record<string, unknown> | null }> => {
-    const contentType = res.headers.get('content-type') || '';
-    const text = await res.text();
-    if (!contentType.includes('application/json') || text.trimStart().startsWith('<')) {
-      return { ok: false, data: null };
-    }
-    try {
-      return { ok: res.ok, data: JSON.parse(text) as Record<string, unknown> };
-    } catch {
-      return { ok: false, data: null };
-    }
-  };
 
   const buildLocalAutoEditPlan = (
     realTranscript: string,
@@ -328,6 +321,16 @@ export function AiAutoEditModal({
     e.preventDefault();
     if (track1Clips.length === 0) return;
 
+    const cleanKey = apiKey.trim();
+    if (!cleanKey) {
+      setError(
+        isAr
+          ? 'يرجى إدخال مفتاح Google Gemini API أولاً (يُحفظ تلقائياً على جهازك).'
+          : 'Please enter your Google Gemini API key first (saved locally on your device).'
+      );
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setStepText(
@@ -353,9 +356,14 @@ export function AiAutoEditModal({
       let transcribeWarning: string | null = null;
 
       if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
-        const result = await transcribeMediaUrl(analyzeSrc, locale, (status) => {
-          setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
-        });
+        const result = await transcribeMediaUrl(
+          analyzeSrc,
+          locale,
+          (status) => {
+            setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
+          },
+          cleanKey
+        );
         realTranscript = result.text;
         detectedSilences = result.silences;
         speechRanges = result.speechRanges;
@@ -374,7 +382,7 @@ export function AiAutoEditModal({
         setError(transcribeWarning);
       }
 
-      // Step 3: Build edit plan grounded in the REAL spoken transcript
+      // Step 3: Build edit plan directly via Gemini Interactions REST API (zero backend needed!)
       setStepText(
         isAr
           ? '3/4 — جاري تصميم التقطيع والحركات والألوان والانتقالات…'
@@ -382,43 +390,120 @@ export function AiAutoEditModal({
       );
 
       let plan: AutoEditPlan | null = null;
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
-      try {
-        const res = await fetch('/api/ai/auto-edit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            prompt: prompt.trim(),
-            mood,
-            pacing,
-            locale,
-            features,
-            transcript: realTranscript,
-            clips: track1Clips.map((c) => ({
-              id: c.id,
-              name: c.name,
-              kind: c.kind,
-              duration: c.duration,
-            })),
-          }),
-        });
-        const parsed = await readJsonSafely(res);
-        if (parsed.ok && parsed.data && Array.isArray(parsed.data.clipEdits)) {
-          plan = parsed.data as AutoEditPlan;
+      const langLabel = locale === 'en' ? 'English' : 'Arabic (Modern Standard, crisp and natural)';
+      const clipSummary = track1Clips
+        .map(
+          (c, idx) =>
+            `${idx + 1}. id="${c.id}" name="${c.name}" kind="${c.kind}" currentDuration=${Number(c.duration || 4).toFixed(1)}s`
+        )
+        .join('\n');
+
+      const transcriptInstruction = realTranscript
+        ? '- Base projectTitle, summary, and marker labels strictly on the REAL spoken transcript below. NEVER invent generic editing-feature descriptions as captions.'
+        : '- Leave captions empty ([]). NEVER invent fake generic marketing or editing-feature descriptions as captions.';
+
+      const planRes = await callGeminiInteractionDirect(
+        cleanKey,
+        {
+          model: 'gemini-3.5-flash-lite',
+          system_instruction: `You are an elite film editor performing an automatic full montage. Return STRICTLY valid JSON matching the schema. Language: ${langLabel}.
+Allowed transitionIn: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
+Allowed speedRamp: "normal", "slow-mo", "hyper", "flash-in", "hero-slow", "ease-out", "montage".
+Use noticeable panXStart/panXEnd (-6..6), scaleStart (1.0..1.04), scaleEnd (1.18..1.26), and visible color grading (contrast 18..30, saturation 14..28, vignette 18..30).
+${transcriptInstruction}
+Write voiceoverScript only if there is NO spoken transcript; otherwise set voiceoverScript to "".`,
+          input: `Clips:\n${clipSummary}\n\n${
+            realTranscript
+              ? `ACTUAL SPOKEN TRANSCRIPT:\n"""\n${realTranscript.slice(0, 6000)}\n"""\n\n`
+              : 'No speech transcript was detected.\n\n'
+          }Mood: ${mood}\nPacing: ${pacing}\nUser instructions: ${prompt.trim() || 'اصنع مونتاجاً سينمائياً جذاباً.'}`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                projectTitle: { type: 'string' },
+                summary: { type: 'string' },
+                clipEdits: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      clipId: { type: 'string' },
+                      duration: { type: 'number' },
+                      transitionIn: { type: 'string' },
+                      transitionDuration: { type: 'number' },
+                      scaleStart: { type: 'number' },
+                      scaleEnd: { type: 'number' },
+                      panXStart: { type: 'number' },
+                      panXEnd: { type: 'number' },
+                      speedRamp: { type: 'string' },
+                      exposure: { type: 'integer' },
+                      contrast: { type: 'integer' },
+                      saturation: { type: 'integer' },
+                      temperature: { type: 'integer' },
+                      fade: { type: 'integer' },
+                      vignette: { type: 'integer' },
+                    },
+                    required: ['clipId', 'duration', 'transitionIn', 'transitionDuration'],
+                  },
+                },
+                captions: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      text: { type: 'string' },
+                      start: { type: 'number' },
+                      end: { type: 'number' },
+                      style: { type: 'string' },
+                    },
+                    required: ['text', 'start', 'end'],
+                  },
+                },
+                voiceoverScript: { type: 'string' },
+                markers: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      time: { type: 'number' },
+                      label: { type: 'string' },
+                    },
+                    required: ['time', 'label'],
+                  },
+                },
+              },
+              required: ['projectTitle', 'summary', 'clipEdits', 'captions', 'voiceoverScript', 'markers'],
+            },
+          },
+          store: false,
+        },
+        35000
+      );
+
+      if (planRes.ok && planRes.data) {
+        try {
+          const rawText = extractInteractionText(planRes.data)
+            .replace(/^```json\s*/i, '')
+            .replace(/^```\s*/i, '')
+            .replace(/```$/i, '')
+            .trim();
+          const parsed = JSON.parse(rawText || '{}') as AutoEditPlan;
+          if (Array.isArray(parsed.clipEdits)) {
+            plan = parsed;
+          }
+        } catch {
+          plan = null;
         }
-      } catch {
-        // Fall back to deterministic smart plan using real transcript (never fake text)
-      } finally {
-        window.clearTimeout(timeoutId);
       }
 
       const fallbackPlan = buildLocalAutoEditPlan(realTranscript, speechRanges, analyzedDuration);
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
-            // Always prefer real transcribed speech over anything else; never show fake feature captions
+            // Always derive captions from real transcribed spoken words — never fake feature text!
             captions:
               realTranscript.length > 0
                 ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
@@ -439,7 +524,7 @@ export function AiAutoEditModal({
 
       let voiceoverResult: { audioBase64: string; mimeType: string; script: string } | undefined;
 
-      // Only generate AI voiceover when the video has NO detected speech (so we never talk over the real speaker!)
+      // Optional direct TTS only when video has NO real speaker audio
       const hasRealSpeech = realTranscript.length > 2;
       if (
         !hasRealSpeech &&
@@ -452,32 +537,48 @@ export function AiAutoEditModal({
             ? '4/4 — جاري توليد التعليق الصوتي الذكي…'
             : '4/4 — Generating AI voiceover narration…'
         );
-        const vController = new AbortController();
-        const vTimeout = window.setTimeout(() => vController.abort(), 22000);
-        try {
-          const vRes = await fetch('/api/ai/voiceover', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: vController.signal,
-            body: JSON.stringify({
-              text: finalPlan.voiceoverScript,
-              voice,
-              style: mood,
-              locale,
-            }),
-          });
-          const vParsed = await readJsonSafely(vRes);
-          if (vParsed.ok && typeof vParsed.data?.audioBase64 === 'string') {
-            voiceoverResult = {
-              audioBase64: vParsed.data.audioBase64,
-              mimeType: typeof vParsed.data.mimeType === 'string' ? vParsed.data.mimeType : 'audio/wav',
-              script: finalPlan.voiceoverScript,
-            };
-          }
-        } catch {
-          // Continue applying visual montage even if TTS times out
-        } finally {
-          window.clearTimeout(vTimeout);
+        const vRes = await callGeminiInteractionDirect(
+          cleanKey,
+          {
+            model: 'gemini-3.8-flash-lite-tts',
+            input: [
+              {
+                type: 'text',
+                text: finalPlan.voiceoverScript.trim().slice(0, 2000),
+                annotations: [{ type: 'speech_metadata', style: mood }],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: locale === 'en' ? 'en-US' : 'ar-XA',
+                  voice,
+                },
+              ],
+            },
+            store: false,
+          },
+          28000
+        );
+        const ttsObj = vRes.data as {
+          output_audio?: { data?: string; mime_type?: string };
+          steps?: Array<{
+            type?: string;
+            content?: Array<{ type?: string; data?: string; mime_type?: string }>;
+          }>;
+        } | null;
+        const stepAudio = ttsObj?.steps
+          ?.filter((s) => s.type === 'model_output' && Array.isArray(s.content))
+          .flatMap((s) => s.content || [])
+          .find((c) => c.type === 'audio' && typeof c.data === 'string');
+        const outAudio = ttsObj?.output_audio?.data ? ttsObj.output_audio : stepAudio;
+        if (vRes.ok && outAudio?.data) {
+          voiceoverResult = {
+            audioBase64: outAudio.data,
+            mimeType: outAudio.mime_type || 'audio/wav',
+            script: finalPlan.voiceoverScript,
+          };
         }
       }
 
@@ -620,6 +721,44 @@ export function AiAutoEditModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-4 space-y-3.5 text-xs">
+          {/* Standalone Gemini API key input saved locally for APK / offline-server usage */}
+          <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[#E88224]/40 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="gemini-api-key-input" className="text-[#E88224] font-bold text-[11px]">
+                {isAr
+                  ? 'مفتاح Google Gemini API (يُحفظ تلقائياً على جهازك):'
+                  : 'Google Gemini API Key (saved locally on device):'}
+              </label>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[10px] text-[#60A5FA] underline shrink-0"
+              >
+                {isAr ? 'احصل على مفتاح' : 'Get API Key'}
+              </a>
+            </div>
+            <input
+              id="gemini-api-key-input"
+              type="password"
+              dir="ltr"
+              autoComplete="off"
+              value={apiKey}
+              disabled={busy}
+              onChange={(e) => {
+                const v = e.target.value;
+                setApiKey(v);
+                try {
+                  localStorage.setItem(GEMINI_API_KEY_STORAGE, v.trim());
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              placeholder="AIzaSy..."
+              className="w-full h-8 px-2.5 rounded-sm bg-[#111419] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] text-xs focus:outline-none focus:border-[#E88224]"
+            />
+          </div>
+
           {track1Clips.length === 0 ? (
             <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
               <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />
