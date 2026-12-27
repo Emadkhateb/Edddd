@@ -139,7 +139,7 @@ type SpeechRecognitionLike = {
   stop: () => void;
 };
 
-async function getMediaInline(url) {
+async function getMediaInline(url: string) {
   try {
     const r = await fetch(url);
     const b = await r.blob();
