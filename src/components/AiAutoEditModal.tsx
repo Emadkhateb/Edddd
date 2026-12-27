@@ -152,6 +152,7 @@ export function AiAutoEditModal({
   const moods = isAr ? MOODS_AR : MOODS_EN;
   const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('GEMINI_API_KEY') || '');
   const [prompt, setPrompt] = useState('');
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
@@ -385,29 +386,19 @@ export function AiAutoEditModal({
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
       try {
-        const res = await fetch('/api/ai/auto-edit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
+        if (!apiKey.trim()) throw new Error(isAr ? "يرجى إدخال مفتاح Gemini API أولاً." : "Enter Gemini API key first.");
+        const res = await fetch(`https://googleapis.com{encodeURIComponent(apiKey.trim())}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            prompt: prompt.trim(),
-            mood,
-            pacing,
-            locale,
-            features,
-            transcript: realTranscript,
-            clips: track1Clips.map((c) => ({
-              id: c.id,
-              name: c.name,
-              kind: c.kind,
-              duration: c.duration,
-            })),
-          }),
+            contents: [{ parts: [{ text: `Return ONLY valid JSON for video edit plan. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Locale: ${locale}. Transcript: ${realTranscript}. Clips: ${JSON.stringify(track1Clips.map(c=>({id:c.id,duration:c.duration})))}. Schema: {"summary":"","voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}` }] }],
+            generationConfig: { responseMimeType: "application/json" }
+          })
         });
-        const parsed = await readJsonSafely(res);
-        if (parsed.ok && parsed.data && Array.isArray(parsed.data.clipEdits)) {
-          plan = parsed.data as AutoEditPlan;
-        }
+        const gJson = await res.json();
+        if (!res.ok) throw new Error(gJson?.error?.message || "Gemini API Error");
+        const parsedPlan = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
+        if (Array.isArray(parsedPlan.clipEdits)) plan = parsedPlan;
       } catch {
         // Fall back to deterministic smart plan using real transcript (never fake text)
       } finally {
@@ -620,6 +611,13 @@ export function AiAutoEditModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-4 space-y-3.5 text-xs">
+          <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[#E88224]/40 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[#E88224] font-bold text-[11px]">{isAr ? "مفتاح Google Gemini API (يُحفظ تلقائياً):" : "Google Gemini API Key:"}</label>
+              <a href="https://google.com" target="_blank" rel="noreferrer" className="text-[10px] text-[#60A5FA] underline">{isAr ? "احصل على مفتاح مجاني" : "Get Free Key"}</a>
+            </div>
+            <input type="password" dir="ltr" value={apiKey} disabled={busy} onChange={(e) => { setApiKey(e.target.value); localStorage.setItem("GEMINI_API_KEY", e.target.value.trim()); }} placeholder="AIzaSy..." className="w-full h-8 px-2.5 rounded-sm bg-[#111419] border border-[rgba(180,194,214,0.2)] text-[#E2E8F0] text-xs" />
+          </div>
           {track1Clips.length === 0 ? (
             <div className="p-6 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.16)] text-center space-y-3">
               <Sparkles className="w-7 h-7 text-[#E88224] mx-auto" />
