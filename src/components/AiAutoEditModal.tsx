@@ -139,6 +139,23 @@ type SpeechRecognitionLike = {
   stop: () => void;
 };
 
+async function getMediaInline(url) {
+  try {
+    const r = await fetch(url);
+    const b = await r.blob();
+    if (b.size > 18 * 1024 * 1024) return null;
+    return await new Promise((res) => {
+      const fr = new FileReader();
+      fr.onloadend = () => {
+        const s = String(fr.result || "");
+        const i = s.indexOf(",");
+        res(i > -1 ? { inlineData: { mimeType: b.type || "video/mp4", data: s.slice(i + 1) } } : null);
+      };
+      fr.onerror = () => res(null);
+      fr.readAsDataURL(b);
+    });
+  } catch { return null; }
+}
 export function AiAutoEditModal({
   open,
   project,
@@ -391,14 +408,17 @@ export function AiAutoEditModal({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: `Return ONLY valid JSON for video edit plan. Prompt: ${prompt}. Mood: ${mood}. Pacing: ${pacing}. Locale: ${locale}. Transcript: ${realTranscript}. Clips: ${JSON.stringify(track1Clips.map(c=>({id:c.id,duration:c.duration})))}. Schema: {"summary":"","voiceoverScript":"","clipEdits":[{"clipId":"","transitionIn":"zoom-in","transitionDuration":0.4,"scaleStart":1,"scaleEnd":1.18,"exposure":5,"contrast":20,"saturation":18,"temperature":6}]}` }] }],
+            contents: [{ parts: reqParts }],
             generationConfig: { responseMimeType: "application/json" }
           })
         });
         const gJson = await res.json();
         if (!res.ok) throw new Error(gJson?.error?.message || "Gemini API Error");
         const parsedPlan = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
-        if (Array.isArray(parsedPlan.clipEdits)) plan = parsedPlan;
+        if (Array.isArray(parsedPlan.clipEdits)) {
+          plan = parsedPlan;
+          if (typeof parsedPlan.transcript === "string" && parsedPlan.transcript.trim()) realTranscript = parsedPlan.transcript.trim();
+        }
       } catch {
         // Fall back to deterministic smart plan using real transcript (never fake text)
       } finally {
@@ -411,8 +431,7 @@ export function AiAutoEditModal({
             ...plan,
             // Always prefer real transcribed speech over anything else; never show fake feature captions
             captions:
-              realTranscript.length > 0
-                ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4).map((seg) => ({
+              (Array.isArray(plan.captions) && plan.captions.length > 0 ? plan.captions : realTranscript.length > 0 ? buildCaptionSegmentsFromTranscript(realTranscript, analyzedDuration, speechRanges, 4) : []).map((seg) => ({
                     ...seg,
                     style: (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId,
                   }))
