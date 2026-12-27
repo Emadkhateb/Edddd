@@ -46,8 +46,8 @@ import {
 import {
   AmbientSynthEngine,
   analyzeAudioBuffer,
-  buildCaptionSegmentsFromTranscript,
   detectBeatMarkersFromPeaks,
+  getStoredCaptionOffset,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
@@ -2608,6 +2608,16 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
+          onShiftAllCaptions={(updates) => {
+            const byId = new Map(updates.map((u) => [u.id, u]));
+            commitProject((prev) => ({
+              ...prev,
+              captions: prev.captions.map((c) => {
+                const next = byId.get(c.id);
+                return next ? { ...c, start: next.start, end: next.end } : c;
+              }),
+            }));
+          }}
           onDeleteCaption={handleDeleteCaption}
           onJumpTo={(t) => {
             setCurrentTime(Math.max(0, Math.min(duration, t)));
@@ -2641,14 +2651,15 @@ export default function App() {
                 };
               }
               const res = await transcribeMediaUrl(src, locale, onStatus);
-              if (!res.text) {
+              const rawCaps = res.captions?.length ? res.captions : res.segments || [];
+              if (!rawCaps.length) {
                 return {
                   count: 0,
                   error:
                     res.error ||
                     (locale === 'ar'
-                      ? 'لم يتم رصد كلام واضح في الفيديو.'
-                      : 'No clear speech detected.'),
+                      ? 'لم يتم رصد كلام مع توقيت واضح في الفيديو.'
+                      : 'No clear timestamped speech detected.'),
                 };
               }
               const trackForDur = targetVideo ? (targetVideo.track ?? 1) : 1;
@@ -2658,20 +2669,16 @@ export default function App() {
                   .filter((c) => (c.track ?? 1) === trackForDur)
                   .reduce((m, c) => Math.max(m, c.start + c.duration), 0) || res.duration
               );
-              const segs =
-                res.segments && res.segments.length > 0
-                  ? res.segments
-                  : buildCaptionSegmentsFromTranscript(
-                      res.text,
-                      res.duration > 0.3 ? res.duration : totalVideoDur,
-                      res.speechRanges,
-                      4
-                    );
+              const savedOffset = getStoredCaptionOffset();
               const stamp = Date.now();
-              const items: CaptionItem[] = segs.map((seg, i) => {
-                // Keep exact 1:1 timestamps synced to the audio (never compress or pull into leading silence!)
-                const start = Number(Math.max(0, Math.min(totalVideoDur - 0.2, seg.start)).toFixed(3));
-                const end = Number(Math.max(start + 0.24, Math.min(totalVideoDur, seg.end)).toFixed(3));
+              // Use Gemini's captions array DIRECTLY with its exact start/end timestamps + user offset!
+              const items: CaptionItem[] = rawCaps.map((seg, i) => {
+                const start = Number(
+                  Math.max(0, Math.min(totalVideoDur - 0.15, seg.start + savedOffset)).toFixed(3)
+                );
+                const end = Number(
+                  Math.max(start + 0.15, Math.min(totalVideoDur, seg.end + savedOffset)).toFixed(3)
+                );
                 return {
                   id: `auto-cap-${stamp}-${i}`,
                   text: seg.text,
@@ -2686,8 +2693,8 @@ export default function App() {
               commitProject((prev) => ({ ...prev, captions: items }));
               showToast(
                 locale === 'ar'
-                  ? `تم تفريغ ${items.length} جملة منطوقة فوق الفيديو!`
-                  : `Transcribed ${items.length} captions onto the video!`
+                  ? `تم تفريغ ${items.length} جملة منطوقة بتوقيتها الدقيق فوق الفيديو!`
+                  : `Transcribed ${items.length} accurately synced captions!`
               );
               return { count: items.length, error: null };
             } catch (err) {

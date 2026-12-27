@@ -11,6 +11,7 @@ interface CaptionsViewProps {
   onSelectCaption: (id: string) => void;
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
+  onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onDeleteCaption: (id: string) => void;
   onJumpTo: (time: number) => void;
   onImportSRT: (text: string) => void;
@@ -27,6 +28,7 @@ export function CaptionsView({
   onSelectCaption,
   onAddCaption,
   onUpdateCaption,
+  onShiftAllCaptions,
   onDeleteCaption,
   onJumpTo,
   onImportSRT,
@@ -39,7 +41,37 @@ export function CaptionsView({
   const [transcribing, setTranscribing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
+  const [offsetSec, setOffsetSec] = useState(0);
+  const baseTimingsRef = useRef<Map<string, { start: number; end: number }>>(new Map());
   const sorted = [...captions].sort((a, b) => a.start - b.start);
+
+  const applyCaptionOffset = (nextOffset: number) => {
+    const clamped = Math.max(-2, Math.min(2, Number(nextOffset.toFixed(2))));
+    if (!onShiftAllCaptions || captions.length === 0) {
+      setOffsetSec(clamped);
+      return;
+    }
+    // Capture base timings once when starting to shift (or if caption IDs changed)
+    const idsMatch =
+      baseTimingsRef.current.size === captions.length &&
+      captions.every((c) => baseTimingsRef.current.has(c.id));
+    if (offsetSec === 0 || !idsMatch) {
+      const snap = new Map<string, { start: number; end: number }>();
+      captions.forEach((c) => snap.set(c.id, { start: c.start, end: c.end }));
+      baseTimingsRef.current = snap;
+    }
+    setOffsetSec(clamped);
+    const updates = captions.map((c) => {
+      const base = baseTimingsRef.current.get(c.id) || { start: c.start, end: c.end };
+      const start = Math.max(0, Number((base.start + clamped).toFixed(3)));
+      const end = Math.max(start + 0.15, Number((base.end + clamped).toFixed(3)));
+      return { id: c.id, start, end };
+    });
+    onShiftAllCaptions(updates);
+    if (clamped === 0) {
+      baseTimingsRef.current.clear();
+    }
+  };
 
   const handleAutoTranscribe = async () => {
     if (!onAutoTranscribeVideo || transcribing) return;
@@ -154,6 +186,74 @@ export function CaptionsView({
           </div>
         )}
 
+        {sorted.length > 0 && onShiftAllCaptions && (
+          <div className="p-4 rounded-md bg-[#141921] border border-[#E59838]/35 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label htmlFor="captions-global-offset" className="font-semibold text-[#E6EDF3]">
+                {locale === 'ar'
+                  ? 'إزاحة توقيت الترجمة (Caption Offset) لجميع الجمل'
+                  : 'Global Caption Offset (all lines)'}
+              </label>
+              <span dir="ltr" className="font-mono tabular-nums font-bold text-[#E59838]">
+                {offsetSec > 0 ? `+${offsetSec.toFixed(2)}s` : `${offsetSec.toFixed(2)}s`}
+              </span>
+            </div>
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => applyCaptionOffset(offsetSec - 0.2)}
+                className="h-8 px-2.5 rounded bg-[#1A212C] hover:bg-[#252E3C] border border-[rgba(148,163,184,0.18)] text-[#E6EDF3] text-xs font-mono"
+              >
+                -0.2s
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCaptionOffset(offsetSec - 0.05)}
+                className="h-8 px-2 rounded bg-[#1A212C] hover:bg-[#252E3C] border border-[rgba(148,163,184,0.18)] text-[#C5CDD9] text-xs font-mono"
+              >
+                -0.05
+              </button>
+              <input
+                id="captions-global-offset"
+                type="range"
+                min={-2}
+                max={2}
+                step={0.05}
+                value={offsetSec}
+                onChange={(e) => applyCaptionOffset(Number(e.target.value))}
+                className="studio-range flex-1 min-w-[140px]"
+              />
+              <button
+                type="button"
+                onClick={() => applyCaptionOffset(offsetSec + 0.05)}
+                className="h-8 px-2 rounded bg-[#1A212C] hover:bg-[#252E3C] border border-[rgba(148,163,184,0.18)] text-[#C5CDD9] text-xs font-mono"
+              >
+                +0.05
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCaptionOffset(offsetSec + 0.2)}
+                className="h-8 px-2.5 rounded bg-[#1A212C] hover:bg-[#252E3C] border border-[rgba(148,163,184,0.18)] text-[#E6EDF3] text-xs font-mono"
+              >
+                +0.2s
+              </button>
+              <button
+                type="button"
+                disabled={offsetSec === 0}
+                onClick={() => applyCaptionOffset(0)}
+                className="h-8 px-3 rounded bg-[#0D1117] hover:bg-[#1A212C] border border-[rgba(148,163,184,0.18)] text-[#C5CDD9] text-xs disabled:opacity-40"
+              >
+                {locale === 'ar' ? 'تصفير' : 'Reset'}
+              </button>
+            </div>
+            <p className="text-[11px] text-[#8B949E]">
+              {locale === 'ar'
+                ? 'حرّك المنزلق لليمين (+) لتأخير جميع الترجمات بعد الصوت، أو لليسار (-) لتقديمها قبل الصوت.'
+                : 'Drag right (+) to delay all captions later, or left (-) to bring them earlier.'}
+            </p>
+          </div>
+        )}
+
         {sorted.length === 0 ? (
           <div className="py-12 text-center space-y-3 border border-[rgba(148,163,184,0.14)] rounded-md bg-[#141921]">
             <p className="text-sm text-[#8B949E]">{copy.noCaptionsYet}</p>
@@ -207,7 +307,7 @@ export function CaptionsView({
                       <span className="text-[#8B949E]">—</span>
                       <input
                         type="number"
-                        step="0.1"
+                        step="0.05"
                         min={0}
                         value={cap.start}
                         onChange={(e) =>
@@ -220,12 +320,12 @@ export function CaptionsView({
                       <span className="text-[#8B949E]">{locale === 'ar' ? 'إلى' : 'to'}</span>
                       <input
                         type="number"
-                        step="0.1"
-                        min={cap.start + 0.3}
+                        step="0.05"
+                        min={cap.start + 0.2}
                         value={cap.end}
                         onChange={(e) =>
                           onUpdateCaption(cap.id, {
-                            end: Math.max(cap.start + 0.3, Number(e.target.value)),
+                            end: Math.max(cap.start + 0.2, Number(e.target.value)),
                           })
                         }
                         className="w-20 bg-[#0D1117] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"

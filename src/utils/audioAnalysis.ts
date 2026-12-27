@@ -394,6 +394,7 @@ export interface TimedCaptionSegment {
 
 export interface MediaTranscriptionResult {
   text: string;
+  captions: TimedCaptionSegment[];
   segments: TimedCaptionSegment[];
   duration: number;
   silences: SilenceRegion[];
@@ -403,6 +404,16 @@ export interface MediaTranscriptionResult {
 }
 
 export const GEMINI_API_KEY_STORAGE = 'GEMINI_API_KEY';
+export const CAPTION_OFFSET_STORAGE = 'CAPTION_OFFSET_SEC';
+
+export function getStoredCaptionOffset(): number {
+  try {
+    const raw = Number(localStorage.getItem(CAPTION_OFFSET_STORAGE) || '0');
+    return Number.isFinite(raw) ? Math.max(-2, Math.min(2, Number(raw.toFixed(2)))) : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export function getStoredGeminiApiKey(): string {
   try {
@@ -537,7 +548,7 @@ function formatGeminiRestError(errMsg: string | null, status: number, isAr: bool
 
 function parseTimedTranscriptJson(
   raw: string
-): { text: string; segments: TimedCaptionSegment[] } | null {
+): { text: string; captions: TimedCaptionSegment[] } | null {
   const stripped = raw
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
@@ -548,28 +559,32 @@ function parseTimedTranscriptJson(
   try {
     const parsed = JSON.parse(match[0]) as {
       text?: unknown;
+      captions?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
       segments?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
     };
-    const segments: TimedCaptionSegment[] = [];
-    if (Array.isArray(parsed.segments)) {
-      for (const s of parsed.segments) {
-        const text = typeof s?.text === 'string' ? cleanTranscriptReply(s.text) : '';
-        const start = Number(s?.start);
-        const end = Number(s?.end);
-        if (text && Number.isFinite(start) && Number.isFinite(end) && end > start + 0.05) {
-          segments.push({
-            text,
-            start: Math.max(0, Number(start.toFixed(3))),
-            end: Math.max(0, Number(end.toFixed(3))),
-          });
-        }
+    const rawList = Array.isArray(parsed.captions)
+      ? parsed.captions
+      : Array.isArray(parsed.segments)
+        ? parsed.segments
+        : [];
+    const captions: TimedCaptionSegment[] = [];
+    for (const s of rawList) {
+      const text = typeof s?.text === 'string' ? cleanTranscriptReply(s.text) : '';
+      const start = Number(s?.start);
+      const end = Number(s?.end);
+      if (text && Number.isFinite(start) && Number.isFinite(end) && end > start + 0.05) {
+        captions.push({
+          text,
+          start: Math.max(0, Number(start.toFixed(3))),
+          end: Math.max(0, Number(end.toFixed(3))),
+        });
       }
     }
     const rawText = typeof parsed.text === 'string' ? cleanTranscriptReply(parsed.text) : '';
-    const joined = segments.map((s) => s.text).join(' ').trim();
+    const joined = captions.map((s) => s.text).join(' ').trim();
     const text = rawText || joined;
-    if (!text && segments.length === 0) return null;
-    return { text, segments };
+    if (!text && captions.length === 0) return null;
+    return { text, captions };
   } catch {
     return null;
   }
@@ -715,7 +730,7 @@ const TIMED_TRANSCRIPT_SCHEMA = {
   type: 'object',
   properties: {
     text: { type: 'string' },
-    segments: {
+    captions: {
       type: 'array',
       items: {
         type: 'object',
@@ -728,7 +743,7 @@ const TIMED_TRANSCRIPT_SCHEMA = {
       },
     },
   },
-  required: ['text', 'segments'],
+  required: ['text', 'captions'],
 };
 
 function buildTimedTranscriptPrompt(
@@ -746,16 +761,16 @@ function buildTimedTranscriptPrompt(
       : '';
 
   if (isAr) {
-    return `استمع بدقة عالية إلى ملف الصوت${durHint}. فرّغ جميع الكلمات المنطوقة أو المغنّاة بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، وقسّم الكلام إلى جمل ترجمة قصيرة (2 إلى 5 كلمات في كل جزء).
-لكل جزء في segments أعد التوقيت الدقيق بالثواني والكسور العشرية (start و end) بناءً على لحظة نطق أول كلمة وآخر كلمة فعلياً داخل الصوت.
-مهم جداً: لا تبدأ أي جملة أثناء الصمت أو الموسيقى في بداية الفيديو قبل أن ينطق المتكلم فعلياً!
-إذا لم يوجد أي كلام منطوق نهائياً أعد text فارغاً و segments مصفوفة فارغة [].${rangesHint}`;
+    return `استمع إلى ملف الصوت بدقة عالية${durHint} وأرجع مصفوفة JSON تحتوي على text (النص الكامل) ومصفوفة captions.
+كل عنصر داخل captions يحتوي على الجملة القصيرة (2 إلى 5 كلمات) مع طابعها الزمني الفعلي بالثواني والكسور العشرية (مثال: {"text": "مرحباً بكم اليوم", "start": 2.45, "end": 4.10}) وفق لحظة سماع الكلمات الفعلية داخل الملف الصوتي.
+ممنوع منعاً باتاً البدء من 0.0 إذا كان هناك صمت أو موسيقى أو مقدمة في بداية الفيديو قبل أن يتحدث المتكلم فعلياً!
+التزم بالترتيب الزمني الدقيق دون تداخل، وإذا لم يوجد أي كلام منطوق نهائياً أرجع text فارغاً و captions مصفوفة فارغة [].${rangesHint}`;
   }
 
-  return `Listen carefully to this audio${durHint}. Transcribe every spoken word or sung lyric accurately with natural punctuation, split into short caption phrases (2 to 5 words each).
-For each item in segments, return the EXACT start and end timestamps in seconds with decimal precision matching when the speaker actually begins and finishes pronouncing those words.
-CRITICAL: NEVER start any caption during leading silence or intro music before the speaker actually begins speaking!
-If there is truly zero speech, return an empty text string and an empty segments array [].${rangesHint}`;
+  return `Listen carefully to this audio file${durHint} and return a JSON object with text (full transcript) and a captions array.
+Each item in captions must contain a short spoken phrase (2 to 5 words) with its ACTUAL heard start and end timestamps in seconds with decimal precision (example: {"text": "Welcome back everyone", "start": 2.45, "end": 4.10}) matching the exact moment those words are spoken in the audio.
+STRICTLY FORBIDDEN: Do NOT start at 0.0 if there is silence, intro music, or ambient sound before the speaker actually begins talking!
+Keep captions chronological and non-overlapping. If there is truly zero speech, return an empty text string and captions: [].${rangesHint}`;
 }
 
 /**
@@ -781,6 +796,7 @@ export async function transcribeMediaUrl(
   if (!key) {
     return {
       text: '',
+      captions: [],
       segments: [],
       duration,
       silences,
@@ -811,7 +827,7 @@ export async function transcribeMediaUrl(
       if (extracted.base64) {
         const timedPrompt = buildTimedTranscriptPrompt(isAr, duration, speechRanges);
 
-        // Primary: gemini-3.5-flash-lite with exact decimal start/end JSON timestamps
+        // Primary: gemini-3.5-flash-lite with exact decimal start/end JSON captions
         const timedRes = await callGeminiInteractionDirect(
           key,
           {
@@ -832,13 +848,14 @@ export async function transcribeMediaUrl(
 
         if (timedRes.ok && timedRes.data) {
           const parsed = parseTimedTranscriptJson(extractInteractionText(timedRes.data));
-          if (parsed && (parsed.segments.length > 0 || parsed.text)) {
+          if (parsed && (parsed.captions.length > 0 || parsed.text)) {
             const aligned =
-              parsed.segments.length > 0
-                ? alignCaptionsToSpeechRanges(parsed.segments, speechRanges, duration)
+              parsed.captions.length > 0
+                ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, duration)
                 : buildCaptionSegmentsFromTranscript(parsed.text, duration, speechRanges, 4);
             return {
               text: parsed.text,
+              captions: aligned,
               segments: aligned,
               duration,
               silences,
@@ -853,6 +870,7 @@ export async function transcribeMediaUrl(
         ) {
           return {
             text: '',
+            captions: [],
             segments: [],
             duration,
             silences,
@@ -863,7 +881,7 @@ export async function transcribeMediaUrl(
           lastError = formatGeminiRestError(timedRes.error, timedRes.status, isAr);
         }
 
-        // Secondary on same compact WAV: dedicated speech model (plain text aligned to speechRanges)
+        // Secondary on same compact WAV: dedicated speech model (plain text fallback only if JSON fails)
         const primaryPlain = await callGeminiInteractionDirect(
           key,
           {
@@ -879,9 +897,11 @@ export async function transcribeMediaUrl(
         if (primaryPlain.ok && primaryPlain.data) {
           const text = cleanTranscriptReply(extractInteractionText(primaryPlain.data));
           if (text) {
+            const fallbackCaps = buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4);
             return {
               text,
-              segments: buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4),
+              captions: fallbackCaps,
+              segments: fallbackCaps,
               duration,
               silences,
               speechRanges,
@@ -890,6 +910,7 @@ export async function transcribeMediaUrl(
           }
           return {
             text: '',
+            captions: [],
             segments: [],
             duration,
             silences,
@@ -913,6 +934,7 @@ export async function transcribeMediaUrl(
     if (blob.size === 0) {
       return {
         text: '',
+        captions: [],
         segments: [],
         duration,
         silences,
@@ -923,6 +945,7 @@ export async function transcribeMediaUrl(
     if (blob.size > 18 * 1024 * 1024) {
       return {
         text: '',
+        captions: [],
         segments: [],
         duration,
         silences,
@@ -963,19 +986,20 @@ export async function transcribeMediaUrl(
 
     if (directTimed.ok && directTimed.data) {
       const parsed = parseTimedTranscriptJson(extractInteractionText(directTimed.data));
-      if (parsed && (parsed.segments.length > 0 || parsed.text)) {
+      if (parsed && (parsed.captions.length > 0 || parsed.text)) {
         const inferredDur =
           duration > 0.3
             ? duration
-            : parsed.segments.length > 0
-              ? Math.max(...parsed.segments.map((s) => s.end))
+            : parsed.captions.length > 0
+              ? Math.max(...parsed.captions.map((s) => s.end))
               : 0;
         const aligned =
-          parsed.segments.length > 0
-            ? alignCaptionsToSpeechRanges(parsed.segments, speechRanges, inferredDur)
+          parsed.captions.length > 0
+            ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur)
             : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 4);
         return {
           text: parsed.text,
+          captions: aligned,
           segments: aligned,
           duration: inferredDur,
           silences,
@@ -985,6 +1009,7 @@ export async function transcribeMediaUrl(
       }
       return {
         text: '',
+        captions: [],
         segments: [],
         duration,
         silences,
@@ -997,6 +1022,7 @@ export async function transcribeMediaUrl(
 
     return {
       text: '',
+      captions: [],
       segments: [],
       duration,
       silences,
@@ -1006,6 +1032,7 @@ export async function transcribeMediaUrl(
   } catch (err) {
     return {
       text: '',
+      captions: [],
       segments: [],
       duration,
       silences,

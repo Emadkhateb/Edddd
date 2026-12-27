@@ -27,13 +27,13 @@ import {
   TransitionType,
 } from '../types/editor';
 import {
+  CAPTION_OFFSET_STORAGE,
   GEMINI_API_KEY_STORAGE,
   TimedCaptionSegment,
-  alignCaptionsToSpeechRanges,
   analyzeAudioBuffer,
-  buildCaptionSegmentsFromTranscript,
   callGeminiInteractionDirect,
   extractInteractionText,
+  getStoredCaptionOffset,
   getStoredGeminiApiKey,
   transcribeMediaUrl,
 } from '../utils/audioAnalysis';
@@ -159,6 +159,7 @@ export function AiAutoEditModal({
   const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredGeminiApiKey());
+  const [captionOffset, setCaptionOffset] = useState<number>(() => getStoredCaptionOffset());
   const [prompt, setPrompt] = useState('');
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
@@ -254,31 +255,42 @@ export function AiAutoEditModal({
   };
 
 
-  const buildSyncedCaptions = (
-    realTranscript: string,
-    timedSegments: TimedCaptionSegment[],
-    speechRanges: { start: number; end: number }[],
+  const updateCaptionOffset = (next: number) => {
+    const clamped = Math.max(-2, Math.min(2, Number(next.toFixed(2))));
+    setCaptionOffset(clamped);
+    try {
+      localStorage.setItem(CAPTION_OFFSET_STORAGE, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Use Gemini's real timestamped captions DIRECTLY — never pass them through buildCaptionSegmentsFromTranscript!
+  const applyOffsetToGeminiCaptions = (
+    geminiCaptions: TimedCaptionSegment[],
     analyzedDur: number
   ) => {
     const style = (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId;
-    if (timedSegments.length > 0) {
-      return alignCaptionsToSpeechRanges(timedSegments, speechRanges, analyzedDur).map((seg) => ({
-        ...seg,
-        style,
-      }));
-    }
-    if (realTranscript.trim().length > 0) {
-      return buildCaptionSegmentsFromTranscript(realTranscript, analyzedDur, speechRanges, 4).map((seg) => ({
-        ...seg,
-        style,
-      }));
-    }
-    return [];
+    if (!geminiCaptions.length) return [];
+    const maxDur = analyzedDur > 0.5 ? analyzedDur : Math.max(...geminiCaptions.map((c) => c.end)) + 2;
+    return geminiCaptions
+      .filter((c) => c && typeof c.text === 'string' && c.text.trim().length > 0 && Number.isFinite(c.start) && Number.isFinite(c.end))
+      .map((seg) => {
+        const start = Math.max(0, Number((seg.start + captionOffset).toFixed(3)));
+        const rawEnd = Number((seg.end + captionOffset).toFixed(3));
+        const end = Math.max(start + 0.15, Math.min(maxDur + Math.max(0, captionOffset), rawEnd));
+        return {
+          text: seg.text.trim(),
+          start,
+          end: Number(end.toFixed(3)),
+          style,
+        };
+      });
   };
 
   const buildLocalAutoEditPlan = (
     realTranscript: string,
-    timedSegments: TimedCaptionSegment[],
+    geminiCaptions: TimedCaptionSegment[],
     speechRanges: { start: number; end: number }[],
     analyzedDur: number
   ): AutoEditPlan => {
@@ -312,8 +324,8 @@ export function AiAutoEditModal({
       vignette: 24,
     }));
 
-    // ONLY generate captions from REAL transcribed spoken words — never fake feature text!
-    const realCaptions = buildSyncedCaptions(realTranscript, timedSegments, speechRanges, analyzedDur);
+    // ONLY use REAL timestamped captions returned by Gemini — never redistribute linearly!
+    const realCaptions = applyOffsetToGeminiCaptions(geminiCaptions, analyzedDur);
 
     return {
       projectTitle: project.title,
@@ -361,7 +373,7 @@ export function AiAutoEditModal({
     try {
       let detectedSilences: SilenceRegion[] = [];
       let speechRanges: { start: number; end: number }[] = [];
-      let timedSegments: TimedCaptionSegment[] = [];
+      let geminiCaptions: TimedCaptionSegment[] = [];
       let analyzedDuration = track1Clips.reduce((s, c) => s + c.duration, 0);
       let realTranscript = '';
 
@@ -385,7 +397,7 @@ export function AiAutoEditModal({
           cleanKey
         );
         realTranscript = result.text;
-        timedSegments = result.segments || [];
+        geminiCaptions = result.captions?.length ? result.captions : result.segments || [];
         detectedSilences = result.silences;
         speechRanges = result.speechRanges;
         if (result.duration > 0.3) analyzedDuration = result.duration;
@@ -520,12 +532,12 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
         }
       }
 
-      const fallbackPlan = buildLocalAutoEditPlan(realTranscript, timedSegments, speechRanges, analyzedDuration);
-      const syncedCaptions = buildSyncedCaptions(realTranscript, timedSegments, speechRanges, analyzedDuration);
+      const fallbackPlan = buildLocalAutoEditPlan(realTranscript, geminiCaptions, speechRanges, analyzedDuration);
+      const syncedCaptions = applyOffsetToGeminiCaptions(geminiCaptions, analyzedDuration);
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
-            // Preserve exact decimal timestamps aligned to real speechRanges — never fake feature text!
+            // Pass Gemini's exact timestamped captions directly (no linear redistribution!)
             captions: syncedCaptions,
             transcript: realTranscript,
             speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
@@ -966,6 +978,60 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                     ))}
                   </select>
                 </label>
+              </div>
+
+              {/* Caption Offset fine-tuning (-2.0s to +2.0s) */}
+              <div className="p-2.5 rounded-sm bg-[#1B1F26] border border-[rgba(180,194,214,0.18)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="modal-caption-offset" className="text-[#E2E8F0] font-semibold">
+                    {isAr ? 'إزاحة توقيت الترجمة (Caption Offset)' : 'Caption Offset'}
+                  </label>
+                  <span dir="ltr" className="font-mono tabular-nums text-[#E88224] font-bold">
+                    {captionOffset > 0 ? `+${captionOffset.toFixed(2)}s` : `${captionOffset.toFixed(2)}s`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => updateCaptionOffset(captionOffset - 0.2)}
+                    className="h-7 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[#E2E8F0] font-mono text-[11px] disabled:opacity-40"
+                  >
+                    -0.2s
+                  </button>
+                  <input
+                    id="modal-caption-offset"
+                    type="range"
+                    min={-2}
+                    max={2}
+                    step={0.05}
+                    disabled={busy}
+                    value={captionOffset}
+                    onChange={(e) => updateCaptionOffset(Number(e.target.value))}
+                    className="studio-range flex-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => updateCaptionOffset(captionOffset + 0.2)}
+                    className="h-7 px-2 rounded-sm bg-[#2D333F] hover:bg-[#3A4252] text-[#E2E8F0] font-mono text-[11px] disabled:opacity-40"
+                  >
+                    +0.2s
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || captionOffset === 0}
+                    onClick={() => updateCaptionOffset(0)}
+                    className="h-7 px-2 rounded-sm bg-[#232730] hover:bg-[#363D4B] text-[#C5CDD9] text-[10px] border border-[rgba(180,194,214,0.16)] disabled:opacity-40"
+                  >
+                    {isAr ? 'تصفير' : 'Reset'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-[#98A3B3]">
+                  {isAr
+                    ? 'قيمة موجبة (+): تأخير الترجمة لتظهر بعد. قيمة سالبة (-): تقديم الترجمة لتظهر أبكر.'
+                    : 'Positive (+) delays captions later. Negative (-) pulls captions earlier.'}
+                </p>
               </div>
 
               {/* Live step status */}
