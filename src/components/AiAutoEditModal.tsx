@@ -413,7 +413,7 @@ export function AiAutoEditModal({
         const gJson = await res.json();
         if (!res.ok) throw new Error(gJson?.error?.message || "Gemini API Error");
         const parsedPlan = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
-        if (Array.isArray(parsedPlan.clipEdits)) { plan = parsedPlan; if (parsedPlan.transcript) realTranscript = parsedPlan.transcript; }
+        if (Array.isArray(parsedPlan.clipEdits)) { plan = parsedPlan; if (parsedPlan.transcript) { realTranscript = parsedPlan.transcript; plan.speechDetected = true; } if (Array.isArray(parsedPlan.captions) && parsedPlan.captions.length > 0) { plan.speechDetected = true; } }
       } catch {
         // Fall back to deterministic smart plan using real transcript (never fake text)
       } finally {
