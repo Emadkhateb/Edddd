@@ -60,6 +60,7 @@ import {
   exportTimelineWebM,
   exportVTT,
   importSRTText,
+  shareExportedVideo,
 } from './utils/exporters';
 import { computeAutoColorBalance } from './utils/scopes';
 
@@ -2742,7 +2743,20 @@ export default function App() {
           locale={locale}
           onUpdateTitle={(title) => setProject((prev) => ({ ...prev, title }))}
           onAspectChange={(r) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
-          onExportWebM={(onProgress) => exportTimelineWebM(project, mediaMapRef.current, onProgress)}
+          onExportWebM={async (onProgress) => {
+            const res = await exportTimelineWebM(project, mediaMapRef.current, onProgress);
+            if (res.ok) {
+              showToast(
+                res.isNative && res.displayPath
+                  ? locale === 'ar'
+                    ? `تم حفظ الفيديو في: ${res.displayPath}`
+                    : `Saved to: ${res.displayPath}`
+                  : copy.downloadReady
+              );
+            }
+            return res;
+          }}
+          onShareExport={(result) => shareExportedVideo(result, locale)}
           onExportPNG={handleGrabFrame}
           onExportSRT={() => {
             exportSRT(project);

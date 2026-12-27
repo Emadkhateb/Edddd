@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Camera, CheckCircle2, FileCode2, FileJson, Film, Subtitles } from 'lucide-react';
+import { Camera, CheckCircle2, FileCode2, FileJson, Film, Share2, Subtitles } from 'lucide-react';
 import { ASPECT_RATIOS, UI_COPY, formatShortTime } from '../data/presets';
 import { AspectRatio, Locale, ProjectState } from '../types/editor';
+import { VideoExportResult } from '../utils/exporters';
 
 interface ExportViewProps {
   project: ProjectState;
@@ -9,7 +10,8 @@ interface ExportViewProps {
   locale: Locale;
   onUpdateTitle: (title: string) => void;
   onAspectChange: (ratio: AspectRatio) => void;
-  onExportWebM: (onProgress: (pct: number) => void) => Promise<boolean>;
+  onExportWebM: (onProgress: (pct: number) => void) => Promise<VideoExportResult>;
+  onShareExport?: (result: VideoExportResult) => Promise<{ shared: boolean; error?: string }>;
   onExportPNG: () => void;
   onExportSRT: () => void;
   onExportVTT: () => void;
@@ -24,6 +26,7 @@ export function ExportView({
   onUpdateTitle,
   onAspectChange,
   onExportWebM,
+  onShareExport,
   onExportPNG,
   onExportSRT,
   onExportVTT,
@@ -35,27 +38,57 @@ export function ExportView({
   const [progress, setProgress] = useState(0);
   const [doneMsg, setDoneMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [lastExport, setLastExport] = useState<VideoExportResult | null>(null);
+  const [sharing, setSharing] = useState(false);
 
   const ratioObj = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[0];
 
   const handleWebM = async () => {
     setDoneMsg('');
     setErrMsg('');
+    setLastExport(null);
     setRendering(true);
     setProgress(2);
     try {
-      const ok = await onExportWebM((pct) => setProgress(pct));
-      if (ok) {
-        setDoneMsg(copy.downloadReady);
+      const res = await onExportWebM((pct) => setProgress(pct));
+      if (res.ok) {
+        setLastExport(res);
+        setDoneMsg(
+          res.isNative && res.displayPath
+            ? locale === 'ar'
+              ? `تم حفظ الفيديو في ذاكرة الهاتف: ${res.displayPath}`
+              : `Video saved to device storage: ${res.displayPath}`
+            : res.fileName
+              ? locale === 'ar'
+                ? `تم تنزيل الفيديو بنجاح: ${res.fileName}`
+                : `Video downloaded: ${res.fileName}`
+              : copy.downloadReady
+        );
       } else {
         setErrMsg(
-          locale === 'ar'
-            ? 'المتصفح لا يدعم تسجيل الفيديو حالياً. يمكنك حفظ الإطار كصورة أو تصدير قائمة التقطيع.'
-            : 'WebM MediaRecorder is unavailable in this browser. Try PNG or EDL export.'
+          res.error === 'MEDIA_RECORDER_UNAVAILABLE'
+            ? locale === 'ar'
+              ? 'المتصفح لا يدعم تسجيل الفيديو حالياً. يمكنك حفظ الإطار كصورة أو تصدير قائمة التقطيع.'
+              : 'Video MediaRecorder is unavailable in this browser. Try PNG or EDL export.'
+            : locale === 'ar'
+              ? `تعذّر حفظ الفيديو المُصدّر (${res.error || 'خطأ غير معروف'}).`
+              : `Failed to save exported video (${res.error || 'Unknown error'}).`
         );
       }
     } finally {
       setRendering(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!lastExport || !onShareExport || sharing) return;
+    setSharing(true);
+    setErrMsg('');
+    try {
+      const sRes = await onShareExport(lastExport);
+      if (sRes.error) setErrMsg(sRes.error);
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -162,9 +195,37 @@ export function ExportView({
               )}
 
               {doneMsg && (
-                <div className="flex items-center gap-2 text-xs text-emerald-400">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{doneMsg}</span>
+                <div className="p-3 rounded-md bg-emerald-500/12 border border-emerald-500/35 space-y-2.5">
+                  <div className="flex items-start gap-2 text-xs text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold break-all">{doneMsg}</div>
+                      {lastExport?.fileName && lastExport.isNative && (
+                        <div className="text-[11px] text-emerald-200/80 font-mono break-all" dir="ltr">
+                          {lastExport.fileName}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {lastExport?.uri && onShareExport && (
+                    <button
+                      type="button"
+                      disabled={sharing}
+                      onClick={handleShare}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-[#E59838] hover:bg-[#F0A84D] text-[#0D1117] text-xs font-bold disabled:opacity-60 transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>
+                        {sharing
+                          ? locale === 'ar'
+                            ? 'جاري فتح المشاركة…'
+                            : 'Opening share…'
+                          : locale === 'ar'
+                            ? 'مشاركة الفيديو أو حفظه في المعرض'
+                            : 'Share or Save to Gallery'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
 
