@@ -142,44 +142,18 @@ type SpeechRecognitionLike = {
 async function getMediaInline(url: string) {
   try {
     const r = await fetch(url);
-    const ab = await r.arrayBuffer();
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx();
-    const decoded = await ctx.decodeAudioData(ab);
-    const targetRate = 16000;
-    const length = Math.min(decoded.duration, 120) * targetRate;
-    const offline = new OfflineAudioContext(1, Math.floor(length), targetRate);
-    const src = offline.createBufferSource();
-    src.buffer = decoded;
-    src.connect(offline.destination);
-    src.start(0);
-    const rendered = await offline.startRendering();
-    const samples = rendered.getChannelData(0);
-    const wavBuf = new ArrayBuffer(44 + samples.length * 2);
-    const view = new DataView(wavBuf);
-    const writeStr = (o: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-    writeStr(0, "RIFF");
-    view.setUint32(4, 36 + samples.length * 2, true);
-    writeStr(8, "WAVE");
-    writeStr(12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, targetRate, true);
-    view.setUint32(28, targetRate * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true);
-    writeStr(36, "data");
-    view.setUint32(40, samples.length * 2, true);
-    let offset = 44;
-    for (let i = 0; i < samples.length; i++, offset += 2) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    }
-    const bytes = new Uint8Array(wavBuf);
-    let bin = "";
-    for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
-    return { inlineData: { mimeType: "audio/wav", data: btoa(bin) } };
+    const b = await r.blob();
+    if (b.size > 25 * 1024 * 1024) return null;
+    return await new Promise((res) => {
+      const fr = new FileReader();
+      fr.onloadend = () => {
+        const s = String(fr.result || "");
+        const i = s.indexOf(",");
+        res(i > -1 ? { inlineData: { mimeType: b.type || "video/mp4", data: s.slice(i + 1) } } : null);
+      };
+      fr.onerror = () => res(null);
+      fr.readAsDataURL(b);
+    });
   } catch { return null; }
 }
 export function AiAutoEditModal({
@@ -396,16 +370,7 @@ export function AiAutoEditModal({
 
       let transcribeWarning: string | null = null;
 
-      if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
-        const result = await transcribeMediaUrl(analyzeSrc, locale, (status) => {
-          setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
-        });
-        realTranscript = result.text;
-        detectedSilences = result.silences;
-        speechRanges = result.speechRanges;
-        if (result.duration > 0.3) analyzedDuration = result.duration;
-        transcribeWarning = result.error;
-      } else if (analyzeSrc && features.autoCutSilence) {
+      if (false) {} else if (analyzeSrc && features.autoCutSilence) {
         try {
           const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
           detectedSilences = analysis.silences;
