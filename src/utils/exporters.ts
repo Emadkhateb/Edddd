@@ -389,29 +389,190 @@ function waitForSeeked(vid: HTMLVideoElement, targetTime: number, timeoutMs = 15
   });
 }
 
-function waitForFirstVideoFrame(vid: HTMLVideoElement, timeoutMs = 450): Promise<void> {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      window.clearTimeout(timer);
-      resolve();
-    };
-    const timer = window.setTimeout(finish, timeoutMs);
-    const rvfc = (vid as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-    }).requestVideoFrameCallback;
-    if (typeof rvfc === 'function') {
-      try {
-        rvfc.call(vid, () => finish());
-        return;
-      } catch {
-        // fall through to rAF
-      }
+function readEbmlVint(bytes: Uint8Array, pos: number, maskFlag: boolean): { value: number; length: number; unknown: boolean } | null {
+  if (pos >= bytes.length) return null;
+  const first = bytes[pos];
+  if (first === 0) return null;
+  let mask = 0x80;
+  let length = 1;
+  while (length <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    length++;
+  }
+  if (length > 8 || pos + length > bytes.length) return null;
+  let value = maskFlag ? first & (mask - 1) : first;
+  for (let i = 1; i < length; i++) {
+    value = value * 256 + bytes[pos + i];
+  }
+  const unknown =
+    maskFlag &&
+    ((length === 1 && value === 0x7f) ||
+      (length === 2 && value === 0x3fff) ||
+      (length === 3 && value === 0x1fffff) ||
+      (length === 4 && value === 0x0fffffff) ||
+      (length === 8 &&
+        bytes[pos] === 0x01 &&
+        bytes[pos + 1] === 0xff &&
+        bytes[pos + 2] === 0xff &&
+        bytes[pos + 3] === 0xff &&
+        bytes[pos + 4] === 0xff &&
+        bytes[pos + 5] === 0xff &&
+        bytes[pos + 6] === 0xff &&
+        bytes[pos + 7] === 0xff));
+  return { value, length, unknown };
+}
+
+function encodeEbmlSize(size: number, preferredLength: number): Uint8Array {
+  const minLen =
+    size < 0x7f ? 1 : size < 0x3fff ? 2 : size < 0x1fffff ? 3 : size < 0x0fffffff ? 4 : 8;
+  const len = Math.max(preferredLength, minLen);
+  const out = new Uint8Array(len);
+  let val = size;
+  for (let i = len - 1; i >= 0; i--) {
+    out[i] = val & 0xff;
+    val = Math.floor(val / 256);
+  }
+  out[0] |= 1 << (8 - len);
+  return out;
+}
+
+/**
+ * Injects or updates the EBML Segment -> Info -> Duration element inside a recorded WebM blob
+ * so Android Gallery, Google Photos, and WhatsApp display the exact duration starting at 00:00.
+ */
+async function patchWebmDuration(blob: Blob, durationMs: number): Promise<Blob> {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return blob;
+  try {
+    const raw = new Uint8Array(await blob.arrayBuffer());
+    // Must start with EBML header ID 0x1A45DFA3
+    if (raw.length < 32 || raw[0] !== 0x1a || raw[1] !== 0x45 || raw[2] !== 0xdf || raw[3] !== 0xa3) {
+      return blob;
     }
-    requestAnimationFrame(() => requestAnimationFrame(finish));
-  });
+
+    const headerSizeVint = readEbmlVint(raw, 4, true);
+    if (!headerSizeVint) return blob;
+    const segStart = 4 + headerSizeVint.length + headerSizeVint.value;
+    if (segStart + 12 >= raw.length) return blob;
+
+    // Segment ID 0x18538067
+    if (raw[segStart] !== 0x18 || raw[segStart + 1] !== 0x53 || raw[segStart + 2] !== 0x80 || raw[segStart + 3] !== 0x67) {
+      return blob;
+    }
+    const segSizePos = segStart + 4;
+    const segSizeVint = readEbmlVint(raw, segSizePos, true);
+    if (!segSizeVint) return blob;
+    const segDataStart = segSizePos + segSizeVint.length;
+    const segDataEnd = segSizeVint.unknown
+      ? raw.length
+      : Math.min(raw.length, segDataStart + segSizeVint.value);
+
+    // Scan top-level children of Segment to locate Info (0x1549A966)
+    let cursor = segDataStart;
+    let infoStart = -1;
+    let infoSizePos = -1;
+    let infoSizeVint: { value: number; length: number; unknown: boolean } | null = null;
+
+    while (cursor < segDataEnd) {
+      const idVint = readEbmlVint(raw, cursor, false);
+      if (!idVint) break;
+      const szVint = readEbmlVint(raw, cursor + idVint.length, true);
+      if (!szVint) break;
+      const payloadStart = cursor + idVint.length + szVint.length;
+      if (idVint.value === 0x1549a966) {
+        infoStart = cursor;
+        infoSizePos = cursor + idVint.length;
+        infoSizeVint = szVint;
+        break;
+      }
+      if (szVint.unknown) break;
+      cursor = payloadStart + szVint.value;
+    }
+
+    if (infoStart < 0 || !infoSizeVint || infoSizeVint.unknown) return blob;
+    const infoDataStart = infoSizePos + infoSizeVint.length;
+    const infoDataEnd = infoDataStart + infoSizeVint.value;
+    if (infoDataEnd > raw.length) return blob;
+
+    // Scan Info children for TimecodeScale (0x2AD7B1) and existing Duration (0x4489)
+    let timecodeScale = 1_000_000;
+    let durPayloadPos = -1;
+    let durLength = 0;
+
+    let p = infoDataStart;
+    while (p < infoDataEnd) {
+      const idVint = readEbmlVint(raw, p, false);
+      if (!idVint) break;
+      const szVint = readEbmlVint(raw, p + idVint.length, true);
+      if (!szVint) break;
+      const valStart = p + idVint.length + szVint.length;
+      const valEnd = valStart + szVint.value;
+      if (valEnd > infoDataEnd) break;
+
+      if (idVint.value === 0x2ad7b1 && szVint.value > 0 && szVint.value <= 8) {
+        let scale = 0;
+        for (let i = valStart; i < valEnd; i++) scale = scale * 256 + raw[i];
+        if (scale > 0) timecodeScale = scale;
+      } else if (idVint.value === 0x4489) {
+        durPayloadPos = valStart;
+        durLength = szVint.value;
+      }
+      p = valEnd;
+    }
+
+    const durationValue = durationMs * (1_000_000 / timecodeScale);
+
+    // Case 1: Duration element already exists -> overwrite in place!
+    if (durPayloadPos >= 0 && (durLength === 8 || durLength === 4)) {
+      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      if (durLength === 8) {
+        view.setFloat64(durPayloadPos, durationValue, false);
+      } else {
+        view.setFloat32(durPayloadPos, durationValue, false);
+      }
+      return new Blob([raw], { type: blob.type || 'video/webm' });
+    }
+
+    // Case 2: Insert new Duration element (0x4489, size 0x88 = 8, IEEE754 float64 BE) at end of Info
+    const durEl = new Uint8Array(11);
+    durEl[0] = 0x44;
+    durEl[1] = 0x89;
+    durEl[2] = 0x88;
+    new DataView(durEl.buffer).setFloat64(3, durationValue, false);
+
+    const newInfoSize = infoSizeVint.value + durEl.length;
+    const newInfoSizeBytes = encodeEbmlSize(newInfoSize, infoSizeVint.length);
+    const infoSizeDelta = newInfoSizeBytes.length - infoSizeVint.length;
+    const totalDelta = durEl.length + infoSizeDelta;
+
+    const newSegSizeBytes = segSizeVint.unknown
+      ? raw.subarray(segSizePos, segDataStart)
+      : encodeEbmlSize(segSizeVint.value + totalDelta, segSizeVint.length);
+
+    if (!segSizeVint.unknown && newSegSizeBytes.length !== segSizeVint.length) {
+      // Avoid shifting EBML offsets if Segment size width itself changes
+      return blob;
+    }
+
+    const out = new Uint8Array(raw.length + totalDelta);
+    let w = 0;
+    out.set(raw.subarray(0, segSizePos), w);
+    w += segSizePos;
+    out.set(newSegSizeBytes, w);
+    w += newSegSizeBytes.length;
+    out.set(raw.subarray(segDataStart, infoSizePos), w);
+    w += infoSizePos - segDataStart;
+    out.set(newInfoSizeBytes, w);
+    w += newInfoSizeBytes.length;
+    out.set(raw.subarray(infoDataStart, infoDataEnd), w);
+    w += infoDataEnd - infoDataStart;
+    out.set(durEl, w);
+    w += durEl.length;
+    out.set(raw.subarray(infoDataEnd), w);
+
+    return new Blob([out], { type: blob.type || 'video/webm' });
+  } catch {
+    return blob;
+  }
 }
 
 function getClipSourceTime(clip: VideoClip, timelineTime: number): number {
@@ -492,9 +653,10 @@ export async function exportTimelineWebM(
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const audioCtx: AudioContext | null = AudioCtxCtor ? new AudioCtxCtor() : null;
-  const audioDest = audioCtx ? audioCtx.createMediaStreamDestination() : null;
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
   if (audioCtx) {
-    // Unlock immediately during user tap gesture
+    // Unlock immediately during user tap gesture; audioDest itself is created
+    // right before MediaRecorder.start() so audio timestamps begin strictly at 00:00.
     audioCtx.resume().catch(() => undefined);
   }
 
@@ -601,21 +763,6 @@ export async function exportTimelineWebM(
   try {
     onProgress(4);
 
-    // Keep Web Audio MediaStream track continuously alive across silent gaps
-    if (audioCtx && audioDest) {
-      try {
-        const osc = audioCtx.createOscillator();
-        const silentGain = audioCtx.createGain();
-        silentGain.gain.value = 0.00001;
-        osc.connect(silentGain);
-        silentGain.connect(audioDest);
-        osc.start();
-        keepAliveOsc = osc;
-      } catch {
-        // ignore
-      }
-    }
-
     // 2) Create DOM-mounted, unmuted <video> elements (1 per unique src unless overlapping transition)
     const videoClips = project.clips.filter((c) => c.kind === 'video');
     for (const clip of project.clips) {
@@ -659,9 +806,6 @@ export async function exportTimelineWebM(
       vid.muted = false;
       vid.volume = 1;
 
-      const gNode = attachElementToAudio(vid, clip.start <= 0.05 ? getEffectiveClipVolume(project, clip) : 0);
-      if (gNode) videoGains.set(vid, gNode);
-
       uniqueVideos.push(vid);
       if (!needsDedicated && !videoPoolBySrc.has(clip.src)) {
         videoPoolBySrc.set(clip.src, vid);
@@ -681,7 +825,7 @@ export async function exportTimelineWebM(
       offCanvas.height = freshDims.height;
     }
 
-    // 3) Wire separate primary audio track (only when not shared with a Track 1 video clip)
+    // 3) Preload separate primary audio track (only when not shared with a Track 1 video clip)
     const track1VideoSrcs = new Set(
       videoClips.filter((c) => (c.track ?? 1) === 1).map((c) => c.src)
     );
@@ -696,10 +840,9 @@ export async function exportTimelineWebM(
       audio1El.src = project.audio.src;
       host.appendChild(audio1El);
       await waitForAudioReady(audio1El, 4000);
-      audio1Gain = attachElementToAudio(audio1El, project.audio.volume);
     }
 
-    // Wire secondary audio / music bed track
+    // Preload secondary audio / music bed track
     const audio2: AudioTrackState | null = project.audio2 ?? null;
     const audio2Active = Boolean(audio2 && !audio2.muted && audio2.src);
     if (audio2Active && audio2 && audio2.src) {
@@ -711,37 +854,60 @@ export async function exportTimelineWebM(
       audio2El.src = audio2.src;
       host.appendChild(audio2El);
       await waitForAudioReady(audio2El, 4000);
-      audio2Gain = attachElementToAudio(audio2El, audio2.volume);
+    }
+
+    // 4) Seek initial video clip cleanly to exact start frame while still paused
+    const initial = getActiveTrack1Clip(project, 0);
+    let initVid: HTMLVideoElement | null = null;
+    if (initial.clip && initial.clip.kind === 'video') {
+      const candidate = exportMap.get(initial.clip.id);
+      if (candidate instanceof HTMLVideoElement) {
+        initVid = candidate;
+        initVid.muted = false;
+        initVid.playbackRate = Math.max(0.25, Math.min(4, initial.clip.motion?.speed || 1));
+        await waitForSeeked(initVid, initial.clip.sourceIn || 0, 1800);
+      }
     }
 
     if (audioCtx) {
       await audioCtx.resume().catch(() => undefined);
     }
 
-    // 4) Seek & start initial video clip(s) playing in real time BEFORE starting MediaRecorder
-    const initial = getActiveTrack1Clip(project, 0);
-    if (initial.clip && initial.clip.kind === 'video') {
-      const initVid = exportMap.get(initial.clip.id);
-      if (initVid instanceof HTMLVideoElement) {
-        initVid.muted = false;
-        initVid.playbackRate = Math.max(0.25, Math.min(4, initial.clip.motion?.speed || 1));
-        await waitForSeeked(initVid, initial.clip.sourceIn || 0, 1800);
-        const initGain = videoGains.get(initVid);
-        if (initGain && audioCtx) {
-          initGain.gain.setValueAtTime(getEffectiveClipVolume(project, initial.clip), audioCtx.currentTime);
-        }
-        try {
-          await initVid.play();
-          await waitForFirstVideoFrame(initVid, 400);
-        } catch {
-          // Retry once after ensuring audioCtx is resumed
-          if (audioCtx) await audioCtx.resume().catch(() => undefined);
-          initVid.play().catch(() => undefined);
-        }
+    // 5) SYNCHRONOUSLY create fresh audioDest, connect all media elements, start keepAliveOsc,
+    // paint frame 0, create MediaRecorder, start recording, and start video.play() TOGETHER
+    // so both video and audio streams begin strictly at 00:00.000 (eliminating any 6-7s offset!).
+    if (audioCtx) {
+      audioDest = audioCtx.createMediaStreamDestination();
+      try {
+        const osc = audioCtx.createOscillator();
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0.00001;
+        osc.connect(silentGain);
+        silentGain.connect(audioDest);
+        osc.start();
+        keepAliveOsc = osc;
+        retainedAudioNodes.push(osc, silentGain);
+      } catch {
+        // ignore
+      }
+
+      for (const vid of uniqueVideos) {
+        const matchingClip = project.clips.find(
+          (c) => c.kind === 'video' && exportMap.get(c.id) === vid && c.start <= 0.05
+        );
+        const startVol = matchingClip ? getEffectiveClipVolume(project, matchingClip) : 0;
+        const gNode = attachElementToAudio(vid, startVol);
+        if (gNode) videoGains.set(vid, gNode);
+      }
+      if (audio1El) {
+        audio1Gain = attachElementToAudio(audio1El, project.audio.start <= 0.05 ? project.audio.volume : 0);
+      }
+      if (audio2El && audio2) {
+        audio2Gain = attachElementToAudio(audio2El, audio2.start <= 0.05 ? audio2.volume : 0);
       }
     }
 
-    // Paint initial live frame
+    // Paint frame 0 cleanly
     renderProjectFrame(ctx, project, 0, {
       mediaMap: exportMap,
       showSafeZone: false,
@@ -750,7 +916,6 @@ export async function exportTimelineWebM(
       isPlaying: true,
     });
 
-    // 5) Combine Canvas Video Stream + Web Audio Stream
     const canvasStream = offCanvas.captureStream(30);
     const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     if (audioDest) {
@@ -786,6 +951,7 @@ export async function exportTimelineWebM(
       let rafId = 0;
       let timelineTime = 0;
       let lastWallMs = performance.now();
+      let recStartMs = lastWallMs;
       let activeClipId: string | null = initial.clip?.id ?? null;
       let seekBusy = false;
 
@@ -795,23 +961,37 @@ export async function exportTimelineWebM(
         resolve({ error: 'RECORDER_ERROR' });
       };
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         cancelAnimationFrame(rafId);
         const actualMime = (recorder.mimeType || picked.mimeType).split(';')[0] || `video/${picked.ext}`;
         const actualExt = getExtFromMime(actualMime, picked.ext);
-        const blob = new Blob(chunks, { type: actualMime });
+        let blob = new Blob(chunks, { type: actualMime });
         if (blob.size === 0) {
           resolve({ error: 'EMPTY_VIDEO_BLOB' });
           return;
+        }
+        // Inject exact Duration header into WebM files so Android players start at 00:00 with full duration
+        if (actualExt === 'webm') {
+          const recordedMs = Math.max(500, Math.round(Math.max(timelineTime * 1000, performance.now() - recStartMs)));
+          blob = await patchWebmDuration(blob, recordedMs);
         }
         resolve({ blob, ext: actualExt, mimeType: actualMime });
       };
 
       try {
-        recorder.start(250);
+        recorder.start(500);
+        recStartMs = performance.now();
+        lastWallMs = recStartMs;
       } catch (err) {
         resolve({ error: (err as Error)?.message || 'RECORDER_START_FAILED' });
         return;
+      }
+
+      if (initVid) {
+        initVid.play().catch(() => {
+          if (audioCtx) audioCtx.resume().catch(() => undefined);
+          initVid?.play().catch(() => undefined);
+        });
       }
 
       const syncAudioTracks = (t: number) => {
