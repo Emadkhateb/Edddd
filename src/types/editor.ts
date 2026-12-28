@@ -38,7 +38,22 @@ export type SpeedRampId =
   | 'ease-out'
   | 'montage';
 
-export type CaptionStyleId = 'cinema' | 'bold-pop' | 'lower-third' | 'minimal';
+export type CaptionStyleId =
+  | 'cinema'
+  | 'bold-pop'
+  | 'neon-glow'
+  | 'modern-pill'
+  | 'lower-third'
+  | 'minimal';
+
+export type CaptionSfxType = 'none' | 'soft-pop' | 'whoosh' | 'click';
+
+export interface CaptionSfxSettings {
+  enabled: boolean;
+  type: CaptionSfxType;
+  volume: number; // 0 to 1.5
+  trigger: 'line' | 'word';
+}
 
 export type MediaKind = 'image' | 'video' | 'audio';
 
@@ -124,6 +139,7 @@ export interface CaptionItem {
   positionY: number; // 10 to 92 (%)
   fontScale: number; // 0.7 to 1.6
   color: string;
+  highlightColor?: string; // pill / neon glow accent color
 }
 
 export interface TimelineMarker {
@@ -165,6 +181,7 @@ export interface ProjectState {
   primaryAudioVisible?: boolean;
   secondaryVideoEnabled?: boolean;
   secondaryVideoVisible?: boolean;
+  captionSfx?: CaptionSfxSettings;
   markers: TimelineMarker[];
 }
 

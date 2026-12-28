@@ -20,12 +20,19 @@ import {
   Sparkles,
   Subtitles,
   Type,
+  Volume2,
   Wand2,
   X,
   Zap,
 } from 'lucide-react';
-import { AI_VOICES } from '../data/presets';
 import {
+  AI_VOICES,
+  CAPTION_ACCENT_SWATCHES,
+  CAPTION_SFX_OPTIONS,
+  CAPTION_STYLES,
+} from '../data/presets';
+import {
+  CaptionSfxType,
   CaptionStyleId,
   Locale,
   ProjectState,
@@ -44,6 +51,7 @@ import {
   getStoredGeminiApiKey,
   transcribeMediaUrl,
 } from '../utils/audioAnalysis';
+import { previewCaptionSfx } from '../utils/captionSfx';
 
 export interface AutoEditFeatures {
   autoPacing: boolean;
@@ -57,6 +65,12 @@ export interface AutoEditFeatures {
   autoMusic: boolean;
   autoMarkers: boolean;
   addCtaCard: boolean;
+  captionStyle?: CaptionStyleId | 'auto';
+  captionHighlight?: string;
+  captionSfxEnabled?: boolean;
+  captionSfxType?: CaptionSfxType;
+  captionSfxVolume?: number;
+  captionSfxTrigger?: 'line' | 'word';
 }
 
 export interface AutoEditPlan {
@@ -84,6 +98,7 @@ export interface AutoEditPlan {
     start: number;
     end: number;
     style?: CaptionStyleId;
+    highlightColor?: string;
   }[];
   voiceoverScript?: string;
   markers?: {
@@ -188,6 +203,12 @@ export function AiAutoEditModal({
     autoMusic: true,
     autoMarkers: true,
     addCtaCard: true,
+    captionStyle: 'auto',
+    captionHighlight: '#FFE500',
+    captionSfxEnabled: true,
+    captionSfxType: 'soft-pop',
+    captionSfxVolume: 0.45,
+    captionSfxTrigger: 'line',
   });
 
   const [listening, setListening] = useState(false);
@@ -285,12 +306,46 @@ export function AiAutoEditModal({
     }
   };
 
+  const resolveAutoCaptionTemplate = (): { style: CaptionStyleId; highlightColor: string } => {
+    const selected = features.captionStyle;
+    if (selected && selected !== 'auto') {
+      const meta = CAPTION_STYLES.find((s) => s.id === selected);
+      return {
+        style: selected,
+        highlightColor: features.captionHighlight || meta?.defaultHighlight || '#FFE500',
+      };
+    }
+    const lowerMood = mood.toLowerCase();
+    if (mood.includes('حماسي') || lowerMood.includes('energetic')) {
+      return { style: 'bold-pop', highlightColor: '#FFE500' };
+    }
+    if (mood.includes('سينمائي') || lowerMood.includes('cinematic')) {
+      return { style: 'cinema', highlightColor: '#E2C275' };
+    }
+    if (mood.includes('عصري') || lowerMood.includes('modern') || lowerMood.includes('punchy')) {
+      return { style: 'neon-glow', highlightColor: '#C084FC' };
+    }
+    if (
+      mood.includes('دافئ') ||
+      lowerMood.includes('warm') ||
+      mood.includes('وثائقي') ||
+      lowerMood.includes('calm') ||
+      lowerMood.includes('documentary')
+    ) {
+      return { style: 'modern-pill', highlightColor: '#E2C275' };
+    }
+    return {
+      style: features.wordByWord ? 'bold-pop' : 'cinema',
+      highlightColor: features.wordByWord ? '#FFE500' : '#E2C275',
+    };
+  };
+
   // Use Gemini's real timestamped captions DIRECTLY — never pass them through linear redistribution!
   const applyOffsetToGeminiCaptions = (
     geminiCaptions: TimedCaptionSegment[],
     analyzedDur: number
   ) => {
-    const style = (features.wordByWord ? 'bold-pop' : 'cinema') as CaptionStyleId;
+    const { style, highlightColor } = resolveAutoCaptionTemplate();
     if (!geminiCaptions.length) return [];
     const maxDur = analyzedDur > 0.5 ? analyzedDur : Math.max(...geminiCaptions.map((c) => c.end)) + 2;
     return geminiCaptions
@@ -311,6 +366,7 @@ export function AiAutoEditModal({
           start,
           end: Number(end.toFixed(3)),
           style,
+          highlightColor,
         };
       });
   };
@@ -906,67 +962,258 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
             </div>
           </div>
 
-          {/* Style / Mood / Pace Panel */}
+          {/* Style / Mood / Pace / Caption Template & SFX Panel */}
           {showStylePanel && (
-            <div className="p-3.5 rounded-2xl bg-[#13151D] border border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <label className="space-y-1.5">
-                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'المزاج اللوني' : 'Mood'}</span>
-                <select
-                  value={mood}
-                  disabled={busy}
-                  onChange={(e) => setMood(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white"
-                >
-                  {moods.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <div className="p-3.5 rounded-2xl bg-[#13151D] border border-white/10 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="space-y-1.5">
+                  <span className="text-[#98A0B3] font-semibold block">{isAr ? 'المزاج اللوني' : 'Mood'}</span>
+                  <select
+                    value={mood}
+                    disabled={busy}
+                    onChange={(e) => setMood(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white"
+                  >
+                    {moods.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <div className="space-y-1.5">
-                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'سرعة الإيقاع' : 'Pace'}</span>
-                <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      { id: 'fast', label: isAr ? 'سريع' : 'Fast' },
-                      { id: 'medium', label: isAr ? 'وسط' : 'Mid' },
-                      { id: 'cinematic', label: isAr ? 'هادئ' : 'Slow' },
-                    ] as const
-                  ).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setPacing(p.id)}
-                      className={`h-9 rounded-xl border font-bold ${
-                        pacing === p.id
-                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
-                          : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
+                <div className="space-y-1.5">
+                  <span className="text-[#98A0B3] font-semibold block">{isAr ? 'سرعة الإيقاع' : 'Pace'}</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'fast', label: isAr ? 'سريع' : 'Fast' },
+                        { id: 'medium', label: isAr ? 'وسط' : 'Mid' },
+                        { id: 'cinematic', label: isAr ? 'هادئ' : 'Slow' },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setPacing(p.id)}
+                        className={`h-9 rounded-xl border font-bold ${
+                          pacing === p.id
+                            ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                            : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                <label className="space-y-1.5">
+                  <span className="text-[#98A0B3] font-semibold block">{isAr ? 'صوت المعلّق' : 'Voice'}</span>
+                  <select
+                    value={voice}
+                    disabled={busy || !features.autoVoiceover}
+                    onChange={(e) => setVoice(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white disabled:opacity-40"
+                  >
+                    {AI_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {isAr ? v.labelAr : v.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#98A0B3] font-semibold block">{isAr ? 'صوت المعلّق' : 'Voice'}</span>
-                <select
-                  value={voice}
-                  disabled={busy || !features.autoVoiceover}
-                  onChange={(e) => setVoice(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-xl bg-[#090A0F] border border-white/10 text-white disabled:opacity-40"
-                >
-                  {AI_VOICES.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {isAr ? v.labelAr : v.labelEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {/* Caption Template Picker */}
+              <div className="pt-2.5 border-t border-white/8 space-y-2">
+                <span className="text-[#98A0B3] font-semibold block">
+                  {isAr ? 'قالب الترجمة:' : 'Caption Template:'}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      setFeatures((prev) => ({ ...prev, captionStyle: 'auto' }))
+                    }
+                    className={`h-8 px-2.5 rounded-xl border font-semibold transition-colors ${
+                      (features.captionStyle || 'auto') === 'auto'
+                        ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                        : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
+                    }`}
+                  >
+                    {isAr ? 'تلقائي حسب المزاج' : 'Auto (Mood)'}
+                  </button>
+                  {CAPTION_STYLES.filter((s) =>
+                    (['bold-pop', 'cinema', 'neon-glow', 'modern-pill'] as CaptionStyleId[]).includes(s.id)
+                  ).map((st) => {
+                    const active = features.captionStyle === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setFeatures((prev) => ({
+                            ...prev,
+                            captionStyle: st.id,
+                            captionHighlight: st.defaultHighlight,
+                          }))
+                        }
+                        className={`h-8 px-2.5 rounded-xl border font-semibold transition-colors ${
+                          active
+                            ? 'bg-[#E2C275]/20 border-[#E2C275] text-[#E2C275]'
+                            : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
+                        }`}
+                      >
+                        {isAr ? st.labelAr : st.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(features.captionStyle === 'bold-pop' ||
+                  features.captionStyle === 'neon-glow' ||
+                  features.captionStyle === 'modern-pill') && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {CAPTION_ACCENT_SWATCHES[features.captionStyle].map((sw) => {
+                      const active =
+                        (features.captionHighlight || '').toLowerCase() === sw.color.toLowerCase();
+                      return (
+                        <button
+                          key={sw.color}
+                          type="button"
+                          onClick={() =>
+                            setFeatures((prev) => ({ ...prev, captionHighlight: sw.color }))
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] ${
+                            active
+                              ? 'bg-[#1A212C] border-[#E2C275] text-white'
+                              : 'bg-[#090A0F] border-white/10 text-[#98A0B3]'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: sw.color }}
+                          />
+                          <span>{sw.labelAr}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Caption Motion SFX Controls */}
+              <div className="pt-2.5 border-t border-white/8 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#98A0B3] font-semibold">
+                    <Volume2 className="w-3.5 h-3.5 text-[#E2C275]" />
+                    <span>{isAr ? 'صوت حركي مع ظهور الكتابة' : 'Caption Motion SFX'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const next = !features.captionSfxEnabled;
+                      setFeatures((prev) => ({ ...prev, captionSfxEnabled: next }));
+                      if (next) {
+                        previewCaptionSfx(
+                          features.captionSfxType || 'soft-pop',
+                          features.captionSfxVolume ?? 0.45
+                        );
+                      }
+                    }}
+                    className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold ${
+                      features.captionSfxEnabled
+                        ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                        : 'bg-[#090A0F] border-white/10 text-[#98A0B3]'
+                    }`}
+                  >
+                    {features.captionSfxEnabled ? (isAr ? 'مفعّل' : 'On') : isAr ? 'معطّل' : 'Off'}
+                  </button>
+                </div>
+
+                {features.captionSfxEnabled && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {CAPTION_SFX_OPTIONS.map((opt) => {
+                        const active = (features.captionSfxType || 'soft-pop') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setFeatures((prev) => ({
+                                ...prev,
+                                captionSfxType: opt.id,
+                                captionSfxEnabled: true,
+                              }));
+                              previewCaptionSfx(opt.id, features.captionSfxVolume ?? 0.45);
+                            }}
+                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                              active
+                                ? 'bg-[#E2C275]/20 border-[#E2C275] text-[#E2C275]'
+                                : 'bg-[#090A0F] border-white/10 text-[#B8BFCE]'
+                            }`}
+                          >
+                            {isAr ? opt.labelAr : opt.labelEn}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="inline-flex rounded-lg bg-[#090A0F] border border-white/10 p-0.5">
+                        {(
+                          [
+                            { id: 'line', label: isAr ? 'كل جملة' : 'Line' },
+                            { id: 'word', label: isAr ? 'كل كلمة' : 'Word' },
+                          ] as const
+                        ).map((mode) => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() =>
+                              setFeatures((prev) => ({ ...prev, captionSfxTrigger: mode.id }))
+                            }
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                              (features.captionSfxTrigger || 'line') === mode.id
+                                ? 'bg-[#E2C275] text-[#090A0F]'
+                                : 'text-[#8B949E]'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="flex items-center gap-2 flex-1 min-w-[140px]">
+                        <span className="text-[11px] text-[#8B949E]">
+                          {isAr ? 'الصوت' : 'Vol'}
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          value={features.captionSfxVolume ?? 0.45}
+                          onChange={(e) =>
+                            setFeatures((prev) => ({
+                              ...prev,
+                              captionSfxVolume: Number(e.target.value),
+                            }))
+                          }
+                          className="studio-range flex-1"
+                        />
+                        <span dir="ltr" className="font-mono text-[11px] text-[#E2C275] w-9 text-end">
+                          {Math.round((features.captionSfxVolume ?? 0.45) * 100)}%
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

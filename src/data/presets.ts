@@ -1,6 +1,8 @@
 import {
   AspectRatio,
   BlendMode,
+  CaptionSfxSettings,
+  CaptionSfxType,
   CaptionStyleId,
   ChromaKeySettings,
   ColorGrade,
@@ -250,11 +252,123 @@ export const SAFE_ZONES: { id: SafeZoneMode; labelAr: string; labelEn: string }[
   { id: 'broadcast', labelAr: 'منطقة أمان العناوين', labelEn: 'Title Safe' },
 ];
 
-export const CAPTION_STYLES: { id: CaptionStyleId; labelAr: string; labelEn: string }[] = [
-  { id: 'cinema', labelAr: 'شريط سينمائي', labelEn: 'Cinema' },
-  { id: 'bold-pop', labelAr: 'بودكاست بارز', labelEn: 'Bold Pop' },
-  { id: 'lower-third', labelAr: 'شريط تعريفي', labelEn: 'Lower Third' },
-  { id: 'minimal', labelAr: 'نص شفاف بسيط', labelEn: 'Minimal' },
+export const DEFAULT_CAPTION_SFX: CaptionSfxSettings = {
+  enabled: false,
+  type: 'soft-pop',
+  volume: 0.45,
+  trigger: 'line',
+};
+
+export const CAPTION_STYLES: {
+  id: CaptionStyleId;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+  defaultHighlight: string;
+  defaultColor: string;
+}[] = [
+  {
+    id: 'bold-pop',
+    labelAr: 'كلمة بكلمة (ريلز)',
+    labelEn: 'Bold Pop (Reels)',
+    descAr: 'خط عريض مع تظليل متوهج يقفز فوق الكلمة المنطوقة',
+    descEn: 'Bold text with glowing bouncing pill on the active word',
+    defaultHighlight: '#FFE500',
+    defaultColor: '#FFFFFF',
+  },
+  {
+    id: 'cinema',
+    labelAr: 'سينمائي فاخر',
+    labelEn: 'Cinematic Glow',
+    descAr: 'خط Cairo Bold أنيق بظل ناعم وحركة ظهور انسيابية',
+    descEn: 'Elegant Cairo Bold with soft shadow and slide-up fade',
+    defaultHighlight: '#E2C275',
+    defaultColor: '#FFFFFF',
+  },
+  {
+    id: 'neon-glow',
+    labelAr: 'نيون متوهج',
+    labelEn: 'Neon Highlight',
+    descAr: 'حواف مضيئة متوهجة بألوان عصرية جذابة',
+    descEn: 'Luminous stroke and vivid outer glow',
+    defaultHighlight: '#C084FC',
+    defaultColor: '#FFFFFF',
+  },
+  {
+    id: 'modern-pill',
+    labelAr: 'البطاقة العصرية',
+    labelEn: 'Modern Pill',
+    descAr: 'خلفية شبه شفافة بحواف دائرية مع حركة نبض خفيفة',
+    descEn: 'Frosted rounded pill backdrop with gentle pulse',
+    defaultHighlight: '#E2C275',
+    defaultColor: '#FFFFFF',
+  },
+  {
+    id: 'lower-third',
+    labelAr: 'شريط تعريفي',
+    labelEn: 'Lower Third',
+    descAr: 'شريط إخباري أنيق بحد جانبي ذهبي',
+    descEn: 'Editorial broadcast bar with gold accent edge',
+    defaultHighlight: '#E2C275',
+    defaultColor: '#FFFFFF',
+  },
+  {
+    id: 'minimal',
+    labelAr: 'نص شفاف بسيط',
+    labelEn: 'Minimal',
+    descAr: 'نص نقي خفيف الظل بدون خلفية',
+    descEn: 'Clean shadowed text with no box',
+    defaultHighlight: '#FFFFFF',
+    defaultColor: '#F1F5F9',
+  },
+];
+
+export const CAPTION_ACCENT_SWATCHES: Record<'bold-pop' | 'neon-glow' | 'modern-pill', { color: string; labelAr: string }[]> = {
+  'bold-pop': [
+    { color: '#FFE500', labelAr: 'أصفر' },
+    { color: '#39FF14', labelAr: 'أخضر نيون' },
+    { color: '#FFFFFF', labelAr: 'أبيض' },
+    { color: '#E2C275', labelAr: 'ذهبي' },
+  ],
+  'neon-glow': [
+    { color: '#C084FC', labelAr: 'بنفسجي' },
+    { color: '#22D3EE', labelAr: 'سماوي' },
+    { color: '#E2C275', labelAr: 'ذهبي' },
+    { color: '#F472B6', labelAr: 'وردي' },
+  ],
+  'modern-pill': [
+    { color: '#E2C275', labelAr: 'ذهبي' },
+    { color: '#22D3EE', labelAr: 'سماوي' },
+    { color: '#C084FC', labelAr: 'بنفسجي' },
+    { color: '#FFFFFF', labelAr: 'أبيض' },
+  ],
+};
+
+export const CAPTION_SFX_OPTIONS: {
+  id: CaptionSfxType;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+}[] = [
+  {
+    id: 'soft-pop',
+    labelAr: 'صوت «تش» خفيف',
+    labelEn: 'Soft Pop',
+    descAr: 'نقرة ناعمة مثالية للريلز والكلمات',
+  },
+  {
+    id: 'whoosh',
+    labelAr: 'هواء سريع',
+    labelEn: 'Subtle Whoosh',
+    descAr: 'انسياب هوائي أنيق عند انتقال الجمل',
+  },
+  {
+    id: 'click',
+    labelAr: 'نقرة آلة كاتبة',
+    labelEn: 'Digital Click',
+    descAr: 'نقرة رقمية واضحة وخاطفة',
+  },
 ];
 
 export const AI_VOICES: { id: string; labelAr: string; labelEn: string; toneAr: string; toneEn: string }[] = [

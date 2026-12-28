@@ -17,6 +17,8 @@ import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal
 import { SettingsModal } from './components/SettingsModal';
 import {
   ASPECT_RATIOS,
+  CAPTION_STYLES,
+  DEFAULT_CAPTION_SFX,
   DEFAULT_CHROMA,
   DEFAULT_GRADE,
   DEFAULT_MOTION,
@@ -29,6 +31,7 @@ import {
   AspectRatio,
   AudioTrackState,
   CaptionItem,
+  CaptionSfxSettings,
   CaptionStyleId,
   ColorGrade,
   InspectorTab,
@@ -54,6 +57,7 @@ import {
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
+import { getActiveCaptionSfxCueKey, previewCaptionSfx } from './utils/captionSfx';
 import {
   exportCMX3600EDL,
   exportCurrentFramePNG,
@@ -172,6 +176,9 @@ export default function App() {
   const timeRef = useRef(0);
   const isPlayingRef = useRef(false);
   const playbackSpeedRef = useRef(1);
+  const lastSfxCueRef = useRef<string | null>(null);
+  const captionsRef = useRef<CaptionItem[]>(project.captions);
+  const captionSfxRef = useRef<CaptionSfxSettings | undefined>(project.captionSfx);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
@@ -423,6 +430,16 @@ export default function App() {
 
           const prevClipId = lastActiveClipIdBySrcRef.current.get(activeClip.src);
           const clipSwitched = prevClipId !== activeClip.id;
+          const prevClipObj =
+            clipSwitched && prevClipId ? project.clips.find((c) => c.id === prevClipId) ?? null : null;
+          const prevSpeed = prevClipObj ? Math.max(0.25, Math.min(4, prevClipObj.motion.speed || 1)) : 1;
+          const isContinuousFromPrev = Boolean(
+            prevClipObj &&
+              prevClipObj.kind === 'video' &&
+              prevClipObj.src === activeClip.src &&
+              Math.abs(activeClip.start - (prevClipObj.start + prevClipObj.duration)) < 0.15 &&
+              Math.abs((activeClip.sourceIn || 0) - ((prevClipObj.sourceIn || 0) + prevClipObj.duration * prevSpeed)) < 0.15
+          );
           lastActiveClipIdBySrcRef.current.set(activeClip.src, activeClip.id);
 
           // Single hardware decoder: when Track 1 video IS Track 1 audio, play sound directly from vid!
@@ -436,7 +453,7 @@ export default function App() {
             if (usesNativeVideoAudio) {
               vid.muted = false;
               vid.volume = Math.max(0, Math.min(1, project.audio.volume));
-            } else {
+            } else if (!isContinuousFromPrev) {
               vid.muted = true;
             }
             if (Math.abs(vid.playbackRate - clipRate) > 0.02) {
@@ -445,15 +462,15 @@ export default function App() {
             const explicitSeek = pendingSeekRef.current;
             if (vid.paused) {
               try {
-                if (explicitSeek || clipSwitched || Math.abs(vid.currentTime - safeTarget) > 0.35) {
+                if (explicitSeek || (clipSwitched && !isContinuousFromPrev) || Math.abs(vid.currentTime - safeTarget) > 0.35) {
                   vid.currentTime = safeTarget;
                 }
               } catch {
                 // ignore seek before metadata
               }
               vid.play().catch(() => undefined);
-            } else if (explicitSeek || (clipSwitched && Math.abs(vid.currentTime - safeTarget) > 0.35)) {
-              // Seek only on explicit scrub or actual clip cut transition (never mid-clip!)
+            } else if (explicitSeek || (clipSwitched && !isContinuousFromPrev && Math.abs(vid.currentTime - safeTarget) > 0.35)) {
+              // Seek only on explicit scrub or non-continuous cut (never interrupt direct same-source continuation!)
               try {
                 vid.currentTime = safeTarget;
               } catch {
@@ -521,9 +538,16 @@ export default function App() {
     }
   }, [currentTime, isPlaying, project, compareSplit, activeTab, drawFrame]);
 
-  // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, playbackSpeed, Solo & In/Out range)
+  // Keep live caption & SFX refs fresh without restarting the playback loop
+  useEffect(() => {
+    captionsRef.current = project.captions;
+    captionSfxRef.current = project.captionSfx;
+  }, [project.captions, project.captionSfx]);
+
+  // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
     if (!isPlaying) {
+      lastSfxCueRef.current = null;
       synthRef.current.stop();
       audioElRef.current?.pause();
       audio2ElRef.current?.pause();
@@ -631,6 +655,7 @@ export default function App() {
       if (next >= rangeEnd) {
         if (isLooping) {
           next = rangeStart;
+          lastSfxCueRef.current = null;
           pendingSeekRef.current = true;
           if (audioElRef.current) {
             audioElRef.current.pause();
@@ -692,6 +717,19 @@ export default function App() {
         } else if (!audio2ElRef.current.paused) {
           audio2ElRef.current.pause();
         }
+      }
+
+      const sfx = captionSfxRef.current;
+      if (sfx?.enabled && sfx.type !== 'none' && sfx.volume > 0.005) {
+        const cueKey = getActiveCaptionSfxCueKey(captionsRef.current, next, sfx.trigger);
+        if (cueKey !== lastSfxCueRef.current) {
+          lastSfxCueRef.current = cueKey;
+          if (cueKey) {
+            previewCaptionSfx(sfx.type, sfx.volume);
+          }
+        }
+      } else {
+        lastSfxCueRef.current = null;
       }
 
       timeRef.current = next;
@@ -1183,7 +1221,14 @@ export default function App() {
           : pacing === 'cinematic'
             ? ['hero-slow', 'slow-mo', 'ease-out']
             : ['ease-out', 'hero-slow', 'normal'];
-      const validStyles: CaptionStyleId[] = ['cinema', 'bold-pop', 'lower-third', 'minimal'];
+      const validStyles: CaptionStyleId[] = [
+        'cinema',
+        'bold-pop',
+        'neon-glow',
+        'modern-pill',
+        'lower-third',
+        'minimal',
+      ];
       const clamp = (n: unknown, min: number, max: number, fallback: number) => {
         const val = Number(n);
         return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
@@ -1440,19 +1485,33 @@ export default function App() {
                   : ((i + 1) * maxCaptionEnd) / rawCaptions.length - 0.05;
                 const start = Number(Math.max(0, Math.min(maxCaptionEnd - 0.2, mappedStart)).toFixed(3));
                 const end = Number(Math.max(start + 0.24, Math.min(maxCaptionEnd, mappedEnd)).toFixed(3));
+                const resolvedStyle = (
+                  features.captionStyle && features.captionStyle !== 'auto'
+                    ? features.captionStyle
+                    : c.style && validStyles.includes(c.style)
+                      ? c.style
+                      : features.wordByWord
+                        ? 'bold-pop'
+                        : 'cinema'
+                ) as CaptionStyleId;
+                const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
+                const resolvedHighlight =
+                  c.highlightColor ||
+                  (features.captionStyle && features.captionStyle !== 'auto'
+                    ? features.captionHighlight
+                    : undefined) ||
+                  styleMeta?.defaultHighlight ||
+                  '#FFE500';
                 return {
                   id: `ai-cap-${stamp}-${i}`,
                   text: c.text.trim(),
                   start,
                   end,
-                  style: (features.wordByWord
-                    ? 'bold-pop'
-                    : c.style && validStyles.includes(c.style)
-                      ? c.style
-                      : 'cinema') as CaptionStyleId,
+                  style: resolvedStyle,
                   positionY: 82,
                   fontScale: 1,
                   color: '#FFFFFF',
+                  highlightColor: resolvedHighlight,
                 };
               })
               .filter((c) => c.end > c.start + 0.05)
@@ -1604,6 +1663,16 @@ export default function App() {
         }
       }
 
+      const nextCaptionSfx: CaptionSfxSettings | undefined =
+        features.captionSfxEnabled !== undefined
+          ? {
+              enabled: Boolean(features.captionSfxEnabled),
+              type: features.captionSfxType || 'soft-pop',
+              volume: clamp(features.captionSfxVolume, 0, 1.5, DEFAULT_CAPTION_SFX.volume),
+              trigger: features.captionSfxTrigger || 'line',
+            }
+          : project.captionSfx;
+
       lastActiveClipIdBySrcRef.current.clear();
       setInPoint(null);
       setOutPoint(null);
@@ -1612,6 +1681,7 @@ export default function App() {
         title: plan.projectTitle?.trim() || prev.title,
         clips: [...updatedTrack1, ...overlayClips],
         captions: nextCaptions,
+        captionSfx: nextCaptionSfx,
         markers: nextMarkers,
         audio: nextAudio,
         audio2: nextAudio2,
@@ -3011,9 +3081,31 @@ export default function App() {
           currentTime={currentTime}
           selectedCaptionId={selectedCaptionId}
           locale={locale}
+          captionSfx={project.captionSfx}
           onSelectCaption={setSelectedCaptionId}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
+          onApplyTemplateAll={(style, highlightColor, color) => {
+            commitProject((prev) => ({
+              ...prev,
+              captions: prev.captions.map((c) => ({
+                ...c,
+                style,
+                ...(highlightColor ? { highlightColor } : {}),
+                ...(color ? { color } : {}),
+              })),
+            }));
+          }}
+          onUpdateCaptionSfx={(patch) => {
+            commitProject((prev) => ({
+              ...prev,
+              captionSfx: {
+                ...DEFAULT_CAPTION_SFX,
+                ...(prev.captionSfx || {}),
+                ...patch,
+              },
+            }));
+          }}
           onShiftAllCaptions={(updates) => {
             const byId = new Map(updates.map((u) => [u.id, u]));
             commitProject((prev) => ({

@@ -4,6 +4,7 @@ import { Share } from '@capacitor/share';
 import { ASPECT_RATIOS, formatTimecode } from '../data/presets';
 import { AudioTrackState, CaptionItem, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
+import { getActiveCaptionSfxCueKey, triggerCaptionSfx } from './captionSfx';
 
 export interface VideoExportResult {
   ok: boolean;
@@ -609,14 +610,32 @@ function computeAudioFadeMultiplier(track: AudioTrackState, t: number, totalDur:
   return Math.max(0, Math.min(fadeIn, fadeOut));
 }
 
+function isDirectContinuation(prevClip: VideoClip | null | undefined, nextClip: VideoClip | null | undefined): boolean {
+  if (!prevClip || !nextClip) return false;
+  if (prevClip.kind !== 'video' || nextClip.kind !== 'video') return false;
+  if (prevClip.src !== nextClip.src) return false;
+  const prevEnd = prevClip.start + prevClip.duration;
+  const timelineGap = Math.abs(nextClip.start - prevEnd);
+  if (timelineGap >= 0.15) return false;
+  const prevSpeed = Math.max(0.25, Math.min(4, prevClip.motion?.speed || 1));
+  const expectedNextSourceIn = (prevClip.sourceIn || 0) + prevClip.duration * prevSpeed;
+  const sourceGap = Math.abs((nextClip.sourceIn || 0) - expectedNextSourceIn);
+  return sourceGap < 0.15;
+}
+
 function hasOverlappingSameSrc(project: ProjectState, targetClip: VideoClip): boolean {
   const tStart = targetClip.start;
   const tEnd = targetClip.start + targetClip.duration;
   return project.clips.some((other) => {
     if (other.id === targetClip.id || other.src !== targetClip.src || other.kind !== 'video') return false;
+    // Direct continuations of the same speaker video MUST share the single <video> element
+    // and AudioContext node so audio never dips or restarts during visual transitions!
+    if (isDirectContinuation(other, targetClip) || isDirectContinuation(targetClip, other)) {
+      return false;
+    }
     const oStart = other.start;
     const oEnd = other.start + other.duration;
-    // Check direct overlap (e.g. Track 2 overlay) or adjacent transition seam
+    // Only duplicate for true timeline overlaps (e.g. Track 2 PiP) or non-continuous transitions
     if (Math.max(tStart, oStart) < Math.min(tEnd, oEnd)) return true;
     const adjacent =
       Math.abs(tEnd - oStart) < 0.08 && targetClip.transitionIn === 'none'
@@ -1068,22 +1087,24 @@ export async function exportTimelineWebM(
           if (el instanceof HTMLVideoElement) activeVidElements.add(el);
         }
 
-        // Pause unused video elements and silence their GainNodes
+        // Pause unused video elements and smoothly fade their GainNodes (0.03s anti-click ramp)
         for (const v of uniqueVideos) {
           if (!activeVidElements.has(v)) {
             if (!v.paused) v.pause();
             const gNode = videoGains.get(v);
-            if (gNode && audioCtx) gNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.015);
+            if (gNode && audioCtx) {
+              gNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.01);
+            }
           }
         }
 
-        // Activate & play current clip(s)
+        // Activate & play current clip(s) seamlessly
         for (const clip of project.clips) {
           if (!keepPlayingIds.has(clip.id) || clip.kind !== 'video') continue;
           const el = exportMap.get(clip.id);
           if (!(el instanceof HTMLVideoElement)) continue;
 
-          // Skip seeking previous transition clip if it shares the exact element with curClip
+          // Skip touching previous transition clip when it shares the exact element with curClip
           if (prevTransitionClip && clip.id === prevTransitionClip.id && curClip) {
             const curEl = exportMap.get(curClip.id);
             if (curEl === el) continue;
@@ -1091,20 +1112,48 @@ export async function exportTimelineWebM(
 
           const speed = Math.max(0.25, Math.min(4, clip.motion?.speed || 1));
           const target = getClipSourceTime(clip, t);
-          const vol = clip.id === prevTransitionClip?.id ? 0 : getEffectiveClipVolume(project, clip);
+
+          const isSameSpeakerTransition = Boolean(
+            prevTransitionClip &&
+              curClip &&
+              (clip.id === prevTransitionClip.id || clip.id === curClip.id) &&
+              prevTransitionClip.src === curClip.src
+          );
+
+          // Keep audio smooth across transitions: never hard-zero same-speaker speech;
+          // use a tiny 0.03s crossfade only when swapping between distinct clips.
+          let vol = getEffectiveClipVolume(project, clip);
+          if (prevTransitionClip && curClip && clip.id === prevTransitionClip.id && !isSameSpeakerTransition) {
+            const elapsedIn = Math.max(0, t - curClip.start);
+            vol = elapsedIn < 0.03 ? vol * (1 - elapsedIn / 0.03) : 0;
+          } else if (prevTransitionClip && curClip && clip.id === curClip.id && !isSameSpeakerTransition) {
+            const elapsedIn = Math.max(0, t - curClip.start);
+            if (elapsedIn < 0.03) vol = vol * (elapsedIn / 0.03);
+          }
 
           el.muted = false;
           if (Math.abs(el.playbackRate - speed) > 0.02) el.playbackRate = speed;
 
           const gNode = videoGains.get(el);
           if (gNode && audioCtx) {
-            gNode.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.02);
+            // Time constant 0.01s reaches ~95% in 0.03s -> silky pop-free micro crossfade
+            gNode.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.01);
           }
 
           const switchedClip = curClip && clip.id === curClip.id && activeClipId !== curClip.id;
           if (switchedClip) {
+            const prevClipObj = project.clips.find((c) => c.id === activeClipId) ?? null;
+            const continuousCut =
+              isDirectContinuation(prevClipObj, curClip) &&
+              exportMap.get(prevClipObj?.id || '') === el;
             activeClipId = curClip.id;
-            if (!seekBusy && Math.abs(el.currentTime - target) > 0.12) {
+
+            if (continuousCut) {
+              // Seamless continuation of the SAME source video: NEVER pause or seek currentTime!
+              if (el.paused) {
+                el.play().catch(() => undefined);
+              }
+            } else if (!seekBusy && Math.abs(el.currentTime - target) > 0.15) {
               seekBusy = true;
               waitForSeeked(el, target, 800).finally(() => {
                 seekBusy = false;
@@ -1114,7 +1163,7 @@ export async function exportTimelineWebM(
               el.play().catch(() => undefined);
             }
           } else if (el.paused && !seekBusy) {
-            if (Math.abs(el.currentTime - target) > 0.28 && !el.seeking) {
+            if (Math.abs(el.currentTime - target) > 0.35 && !el.seeking) {
               try {
                 el.currentTime = target;
               } catch {
@@ -1122,7 +1171,8 @@ export async function exportTimelineWebM(
               }
             }
             el.play().catch(() => undefined);
-          } else if (Math.abs(el.currentTime - target) > 0.6 && !el.seeking && !seekBusy) {
+          } else if (Math.abs(el.currentTime - target) > 1.5 && !el.seeking && !seekBusy) {
+            // Extreme desync guard only — prevents micro-seeks & audio drops mid-sentence
             try {
               el.currentTime = target;
             } catch {
@@ -1147,6 +1197,8 @@ export async function exportTimelineWebM(
           }
         }, 250);
       };
+
+      let lastSfxCueKey: string | null = null;
 
       const tick = (nowMs: number) => {
         if (stopped) return;
@@ -1185,6 +1237,18 @@ export async function exportTimelineWebM(
 
         syncVideoClips(timelineTime);
         syncAudioTracks(timelineTime);
+
+        // Bake Caption Motion SFX directly into the export AudioContext in exact sync
+        const sfx = project.captionSfx;
+        if (audioCtx && audioDest && sfx?.enabled && sfx.type !== 'none' && sfx.volume > 0.005) {
+          const cueKey = getActiveCaptionSfxCueKey(project.captions, timelineTime, sfx.trigger);
+          if (cueKey !== lastSfxCueKey) {
+            lastSfxCueKey = cueKey;
+            if (cueKey) {
+              triggerCaptionSfx(audioCtx, audioDest, sfx.type, sfx.volume);
+            }
+          }
+        }
 
         renderProjectFrame(ctx, project, Math.min(timelineTime, Math.max(0, totalDur - 0.005)), {
           mediaMap: exportMap,

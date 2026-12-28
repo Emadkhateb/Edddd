@@ -308,55 +308,55 @@ function drawCaptions(
   if (!active.length) return;
 
   for (const cap of active) {
-    const enterT = Math.min(1, (timelineTime - cap.start) / 0.22);
-    const exitT = Math.min(1, (cap.end - timelineTime) / 0.2);
-    const alpha = Math.max(0, Math.min(enterT, exitT));
-    const slideOffset = (1 - enterT) * 14;
+    const elapsed = Math.max(0, timelineTime - cap.start);
+    const enterT = Math.min(1, elapsed / 0.24);
+    const easedEnter = 1 - Math.pow(1 - enterT, 3);
+    const exitT = Math.min(1, (cap.end - timelineTime) / 0.18);
+    const alpha = Math.max(0, Math.min(easedEnter, exitT));
+    const slideOffset = (1 - easedEnter) * 20;
 
-    const baseFontSize = Math.round(Math.min(w, h) * 0.056 * cap.fontScale);
+    const baseFontSize = Math.round(Math.min(w, h) * 0.058 * cap.fontScale);
+    const isRtl = /[\u0600-\u06FF]/.test(cap.text);
+    const highlight = cap.highlightColor;
+
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.direction = /[\u0600-\u06FF]/.test(cap.text) ? 'rtl' : 'ltr';
+    ctx.direction = isRtl ? 'rtl' : 'ltr';
 
-    const y = (cap.positionY / 100) * h + slideOffset;
+    const y = (cap.positionY / 100) * h + (cap.style === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
     const x = w / 2;
 
     if (cap.style === 'bold-pop') {
-      // EditFast-style synchronized word-by-word animated captions
+      // EditFast Reels Word-by-Word with glowing bouncing highlight pill
+      const pillColor = highlight || '#FFE500';
       const fontSize = Math.round(baseFontSize * 1.18);
-      ctx.font = `800 ${fontSize}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
-      const isRtl = /[\u0600-\u06FF]/.test(cap.text);
+      ctx.font = `900 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const words = cap.text.trim().split(/\s+/).filter(Boolean);
       const totalDur = Math.max(0.2, cap.end - cap.start);
-      const progress = Math.max(0, Math.min(0.999, (timelineTime - cap.start) / totalDur));
+      const progress = Math.max(0, Math.min(0.999, elapsed / totalDur));
       const wordSlot = progress * Math.max(1, words.length);
       const activeIdx = Math.floor(wordSlot);
       const wordLocalT = wordSlot - activeIdx;
-      const popScale = 1 + Math.max(0, 1 - wordLocalT * 4.5) * 0.14;
+      // Elastic Scale Bounce overshoot (1.0 -> 1.24 -> 1.07)
+      const bounce =
+        wordLocalT < 0.22
+          ? 1 + (wordLocalT / 0.22) * 0.22
+          : Math.max(1.06, 1.22 - ((wordLocalT - 0.22) / 0.45) * 0.16);
 
-      const spaceW = ctx.measureText(' ').width * 1.4;
+      const spaceW = ctx.measureText(' ').width * 1.38;
       const widths = words.map((word) => ctx.measureText(word).width);
       const totalTextW = widths.reduce((sum, mw) => sum + mw, 0) + spaceW * Math.max(0, words.length - 1);
-      const padX = fontSize * 0.65;
-      const padY = fontSize * 0.42;
-      const boxW = Math.min(w * 0.94, totalTextW + padX * 2);
-      const boxH = fontSize * 1.72 + padY * 0.35;
+      const scaleX = totalTextW > w * 0.86 ? (w * 0.86) / totalTextW : 1;
 
-      ctx.fillStyle = 'rgba(11, 15, 22, 0.86)';
-      roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 11);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(232, 130, 36, 0.72)';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      const scaleX = totalTextW > w * 0.84 ? (w * 0.84) / totalTextW : 1;
       ctx.save();
-      ctx.translate(x, y + 1);
+      ctx.translate(x, y);
       ctx.scale(scaleX, scaleX);
       ctx.direction = isRtl ? 'rtl' : 'ltr';
       ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
 
       let cursor = isRtl ? totalTextW / 2 : -totalTextW / 2;
       for (let i = 0; i < words.length; i++) {
@@ -365,51 +365,131 @@ function drawCaptions(
         if (i === activeIdx) {
           ctx.save();
           ctx.translate(wordCenter, 0);
-          ctx.scale(popScale, popScale);
-          ctx.fillStyle = '#E88224';
-          roundRect(ctx, -mw / 2 - 8, -fontSize * 0.7, mw + 16, fontSize * 1.4, 7);
+          ctx.scale(bounce, bounce);
+          ctx.shadowColor = pillColor;
+          ctx.shadowBlur = Math.round(fontSize * 0.55);
+          ctx.fillStyle = pillColor;
+          roundRect(ctx, -mw / 2 - 12, -fontSize * 0.72, mw + 24, fontSize * 1.44, 11);
           ctx.fill();
-          ctx.fillStyle = '#111419';
-          ctx.fillText(words[i], 0, 0);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#090A0F';
+          ctx.fillText(words[i], 0, 1);
           ctx.restore();
         } else {
-          ctx.fillStyle = i < activeIdx ? '#FFFFFF' : 'rgba(226, 232, 240, 0.74)';
-          ctx.fillText(words[i], wordCenter, 0);
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.85)';
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 3;
+          ctx.strokeStyle = 'rgba(9, 10, 15, 0.92)';
+          ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.16));
+          ctx.strokeText(words[i], wordCenter, 1);
+          ctx.fillStyle = i < activeIdx ? '#FFFFFF' : 'rgba(241, 245, 249, 0.82)';
+          ctx.fillText(words[i], wordCenter, 1);
+          ctx.restore();
         }
         cursor = isRtl ? cursor - mw - spaceW : cursor + mw + spaceW;
       }
       ctx.restore();
-    } else if (cap.style === 'lower-third') {
-      ctx.font = `600 ${Math.round(baseFontSize * 0.95)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
+    } else if (cap.style === 'neon-glow') {
+      // Luminous stroke + vivid outer glow
+      const neonColor = highlight || '#C084FC';
+      const fontSize = Math.round(baseFontSize * 1.12);
+      const popIn = 0.86 + 0.14 * easedEnter;
+      const breath = 1 + Math.sin(elapsed * 5.2) * 0.018;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(popIn * breath, popIn * breath);
+      ctx.font = `900 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+
+      // Outer neon bloom pass
+      ctx.shadowColor = neonColor;
+      ctx.shadowBlur = Math.round(fontSize * 0.78);
+      ctx.strokeStyle = neonColor;
+      ctx.lineWidth = Math.max(5, Math.round(fontSize * 0.16));
+      ctx.strokeText(cap.text, 0, 0, w * 0.88);
+
+      // Crisp inner bloom pass
+      ctx.shadowBlur = Math.round(fontSize * 0.35);
+      ctx.strokeStyle = neonColor;
+      ctx.lineWidth = Math.max(2.5, Math.round(fontSize * 0.07));
+      ctx.strokeText(cap.text, 0, 0, w * 0.88);
+
+      // Pure bright core text
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = cap.color || '#FFFFFF';
+      ctx.fillText(cap.text, 0, 0, w * 0.88);
+      ctx.restore();
+    } else if (cap.style === 'modern-pill') {
+      // Semi-transparent rounded pill with subtle scale pulse
+      const accent = highlight || '#E2C275';
+      const fontSize = Math.round(baseFontSize * 0.98);
+      const pulse = 1 + Math.sin(elapsed * 4.2) * 0.022;
+      const enterScale = 0.92 + 0.08 * easedEnter;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(pulse * enterScale, pulse * enterScale);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const metrics = ctx.measureText(cap.text);
-      const padX = baseFontSize * 0.7;
+      const padX = fontSize * 0.92;
+      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
+      const boxH = fontSize * 1.72;
+      const radius = boxH / 2;
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      ctx.fillStyle = 'rgba(13, 15, 22, 0.78)';
+      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, radius);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = alpha * 0.55;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = cap.color || '#FFFFFF';
+      ctx.fillText(cap.text, 0, 1, w * 0.82);
+      ctx.restore();
+    } else if (cap.style === 'lower-third') {
+      ctx.font = `700 ${Math.round(baseFontSize * 0.95)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const metrics = ctx.measureText(cap.text);
+      const padX = baseFontSize * 0.75;
       const boxW = Math.min(w * 0.88, metrics.width + padX * 2);
-      const boxH = baseFontSize * 1.55;
-      ctx.fillStyle = 'rgba(16, 22, 31, 0.88)';
+      const boxH = baseFontSize * 1.58;
+      ctx.fillStyle = 'rgba(13, 15, 22, 0.86)';
       ctx.fillRect(x - boxW / 2, y - boxH / 2, boxW, boxH);
-      ctx.fillStyle = '#E59838';
+      ctx.fillStyle = highlight || '#E2C275';
       ctx.fillRect(x + boxW / 2 - 5, y - boxH / 2, 5, boxH);
       ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, x - 4, y + 1, w * 0.84);
     } else if (cap.style === 'minimal') {
-      ctx.font = `500 ${Math.round(baseFontSize * 0.9)}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
-      ctx.shadowColor = 'rgba(0,0,0,0.82)';
+      ctx.font = `600 ${Math.round(baseFontSize * 0.92)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
       ctx.shadowBlur = 12;
       ctx.shadowOffsetY = 2;
-      ctx.fillStyle = cap.color || '#E6EDF3';
+      ctx.fillStyle = cap.color || '#F1F5F9';
       ctx.fillText(cap.text, x, y, w * 0.88);
     } else {
-      // Cinema subtitle bar
-      ctx.font = `600 ${baseFontSize}px "IBM Plex Sans Arabic", "Manrope", sans-serif`;
-      const metrics = ctx.measureText(cap.text);
-      const padX = baseFontSize * 0.58;
-      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
-      const boxH = baseFontSize * 1.5;
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
-      roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 6);
-      ctx.fill();
+      // Cinematic Glow (Cairo Bold, soft multi-layer shadow, smooth Fade & Slide Up)
+      const glowColor = highlight || '#E2C275';
+      const fontSize = Math.round(baseFontSize * 1.06);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      // Subtle wide soft dark halo for crisp contrast on bright footage
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetY = 4;
       ctx.fillStyle = cap.color || '#FFFFFF';
-      ctx.fillText(cap.text, x, y + 1, w * 0.86);
+      ctx.fillText(cap.text, x, y, w * 0.9);
+      // Warm gentle secondary sheen
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 0;
+      ctx.globalAlpha = alpha * 0.25;
+      ctx.fillText(cap.text, x, y, w * 0.9);
     }
 
     ctx.restore();
