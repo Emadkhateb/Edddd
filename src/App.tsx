@@ -32,6 +32,7 @@ import {
   AudioTrackState,
   CaptionItem,
   CaptionSfxSettings,
+  CaptionSfxType,
   CaptionStyleId,
   ColorGrade,
   InspectorTab,
@@ -43,6 +44,7 @@ import {
   SilenceRegion,
   SpeedRampId,
   TimelineMarker,
+  TimelineSfxEvent,
   TransitionType,
   VideoClip,
   WorkspaceTab,
@@ -57,7 +59,9 @@ import {
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
-import { getActiveCaptionSfxCueKey, previewCaptionSfx } from './utils/captionSfx';
+import { previewCaptionSfx, resolveCaptionSfxCue } from './utils/captionSfx';
+import { buildVoiceoverCaptionLines } from './utils/geminiTts';
+import { previewLibrarySfx } from './utils/sfxLibrary';
 import {
   exportCMX3600EDL,
   exportCurrentFramePNG,
@@ -177,6 +181,8 @@ export default function App() {
   const isPlayingRef = useRef(false);
   const playbackSpeedRef = useRef(1);
   const lastSfxCueRef = useRef<string | null>(null);
+  const sfxEventsRef = useRef<TimelineSfxEvent[]>(project.sfxEvents || []);
+  const firedSfxIdsRef = useRef<Set<string>>(new Set());
   const captionsRef = useRef<CaptionItem[]>(project.captions);
   const captionSfxRef = useRef<CaptionSfxSettings | undefined>(project.captionSfx);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -542,12 +548,14 @@ export default function App() {
   useEffect(() => {
     captionsRef.current = project.captions;
     captionSfxRef.current = project.captionSfx;
-  }, [project.captions, project.captionSfx]);
+    sfxEventsRef.current = project.sfxEvents || [];
+  }, [project.captions, project.captionSfx, project.sfxEvents]);
 
-  // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, playbackSpeed, Solo & In/Out range)
+  // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, Timeline SFX, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
     if (!isPlaying) {
       lastSfxCueRef.current = null;
+      firedSfxIdsRef.current.clear();
       synthRef.current.stop();
       audioElRef.current?.pause();
       audio2ElRef.current?.pause();
@@ -656,6 +664,7 @@ export default function App() {
         if (isLooping) {
           next = rangeStart;
           lastSfxCueRef.current = null;
+          firedSfxIdsRef.current.clear();
           pendingSeekRef.current = true;
           if (audioElRef.current) {
             audioElRef.current.pause();
@@ -719,17 +728,26 @@ export default function App() {
         }
       }
 
-      const sfx = captionSfxRef.current;
-      if (sfx?.enabled && sfx.type !== 'none' && sfx.volume > 0.005) {
-        const cueKey = getActiveCaptionSfxCueKey(captionsRef.current, next, sfx.trigger);
-        if (cueKey !== lastSfxCueRef.current) {
-          lastSfxCueRef.current = cueKey;
-          if (cueKey) {
-            previewCaptionSfx(sfx.type, sfx.volume);
-          }
+      const resolvedSfx = resolveCaptionSfxCue(captionsRef.current, next, captionSfxRef.current);
+      if (resolvedSfx.cueKey !== lastSfxCueRef.current) {
+        lastSfxCueRef.current = resolvedSfx.cueKey;
+        if (resolvedSfx.cueKey && resolvedSfx.sfxType !== 'none') {
+          previewCaptionSfx(resolvedSfx.sfxType, resolvedSfx.volume);
         }
-      } else {
-        lastSfxCueRef.current = null;
+      }
+
+      // Fire standalone SFX library clips added to the timeline
+      const events = sfxEventsRef.current;
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (
+          !firedSfxIdsRef.current.has(ev.id) &&
+          next >= ev.start &&
+          next < ev.start + Math.max(0.25, ev.duration)
+        ) {
+          firedSfxIdsRef.current.add(ev.id);
+          previewLibrarySfx(ev.sfxId, ev.volume);
+        }
       }
 
       timeRef.current = next;
@@ -2011,6 +2029,129 @@ export default function App() {
     );
   }, [commitProject, locale, showToast]);
 
+  const handleAddSfxEvent = useCallback(
+    (sfxId: string, name: string, sfxDuration: number) => {
+      const startAt = Number(Math.max(0, timeRef.current).toFixed(2));
+      const newEv: TimelineSfxEvent = {
+        id: `sfx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sfxId,
+        name,
+        start: startAt,
+        duration: sfxDuration,
+        volume: 1.0,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        sfxEvents: [...(prev.sfxEvents || []), newEv],
+      }));
+      showToast(
+        locale === 'ar'
+          ? `تمت إضافة «${name}» عند ${startAt.toFixed(1)}ث`
+          : `Added "${name}" at ${startAt.toFixed(1)}s`
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleDeleteSfxEvent = useCallback(
+    (id: string) => {
+      commitProject((prev) => ({
+        ...prev,
+        sfxEvents: (prev.sfxEvents || []).filter((e) => e.id !== id),
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleUseMusicPreset = useCallback(
+    (label: string, bpm: number, presetDur: number) => {
+      const pacing: 'fast' | 'medium' | 'cinematic' =
+        bpm >= 120 ? 'fast' : bpm >= 95 ? 'medium' : 'cinematic';
+      const targetDur = Math.max(4, Math.min(90, Math.max(duration, presetDur)));
+      const wav = generateBackgroundMusicWav(targetDur, pacing);
+      commitProject((prev) => ({
+        ...prev,
+        audio2: {
+          id: `audio2-preset-${Date.now()}`,
+          name: locale === 'ar' ? `موسيقى ${label}` : `${label} Music`,
+          src: wav.url,
+          isAmbientSynth: false,
+          start: 0,
+          duration: wav.duration,
+          volume: 0.28,
+          fadeIn: 0.4,
+          fadeOut: 0.8,
+          muted: false,
+          peaks: wav.peaks,
+        },
+      }));
+      showToast(
+        locale === 'ar'
+          ? `تمت إضافة موسيقى «${label}» في الخلفية`
+          : `Added "${label}" background music`
+      );
+    },
+    [commitProject, duration, locale, showToast]
+  );
+
+  const handleVoiceoverGenerated = useCallback(
+    (payload: {
+      blobUrl: string;
+      duration: number;
+      peaks: number[];
+      text: string;
+      voiceLabel: string;
+    }) => {
+      const startAt = Number(Math.max(0, timeRef.current).toFixed(2));
+      const newLines = buildVoiceoverCaptionLines(payload.text, startAt, payload.duration, 5);
+
+      commitProject((prev) => {
+        const refCap = prev.captions[0];
+        const capStyle = refCap?.style || 'bold-pop';
+        const capMeta = CAPTION_STYLES.find((s) => s.id === capStyle) || CAPTION_STYLES[0];
+        const generatedCaptions: CaptionItem[] = newLines.map((ln, idx) => ({
+          id: `cap-vo-${Date.now()}-${idx}`,
+          text: ln.text,
+          start: ln.start,
+          end: ln.end,
+          style: capStyle,
+          positionY: refCap?.positionY ?? 82,
+          fontScale: refCap?.fontScale ?? 1,
+          color: refCap?.color || capMeta.defaultColor,
+          highlightColor: refCap?.highlightColor || capMeta.defaultHighlight,
+        }));
+
+        return {
+          ...prev,
+          audio2: {
+            id: `audio2-vo-${Date.now()}`,
+            name:
+              locale === 'ar'
+                ? `تعليق صوتي (${payload.voiceLabel})`
+                : `Voiceover (${payload.voiceLabel})`,
+            src: payload.blobUrl,
+            isAmbientSynth: false,
+            start: startAt,
+            duration: payload.duration,
+            volume: 1.0,
+            fadeIn: 0.04,
+            fadeOut: 0.08,
+            muted: false,
+            peaks: payload.peaks,
+          },
+          captions: [...prev.captions, ...generatedCaptions].sort((a, b) => a.start - b.start),
+        };
+      });
+
+      showToast(
+        locale === 'ar'
+          ? `تمت إضافة التعليق الصوتي و${newLines.length} جملة ترجمة متزامنة`
+          : `Added voiceover and ${newLines.length} synced caption lines`
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
   const handleReopenAudioTrack1 = useCallback(() => {
     commitProject((prev) => ({
       ...prev,
@@ -2275,6 +2416,42 @@ export default function App() {
     commitProject((prev) => ({ ...prev, captions: [...prev.captions, cap] }));
     setSelectedCaptionId(cap.id);
   }, [commitProject, locale]);
+
+  const handleAddCustomCaption = useCallback(
+    (payload: {
+      text: string;
+      style: CaptionStyleId;
+      color: string;
+      highlightColor: string;
+      positionY: number;
+      fontScale?: number;
+      sfxId?: CaptionSfxType;
+    }) => {
+      const start = Number(timeRef.current.toFixed(2));
+      const cap: CaptionItem = {
+        id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        text: payload.text,
+        start,
+        end: Number((start + 3.0).toFixed(2)),
+        style: payload.style,
+        templateId: payload.style,
+        positionY: payload.positionY,
+        fontScale: payload.fontScale ?? 1,
+        color: payload.color,
+        highlightColor: payload.highlightColor,
+        ...(payload.sfxId ? { sfxId: payload.sfxId } : {}),
+      };
+      commitProject((prev) => ({
+        ...prev,
+        captions: [...prev.captions, cap].sort((a, b) => a.start - b.start),
+      }));
+      setSelectedCaptionId(cap.id);
+      showToast(
+        locale === 'ar' ? 'تمت إضافة النص على الخط الزمني' : 'Text added to timeline'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
 
   const handleUpdateCaption = useCallback((id: string, patch: Partial<CaptionItem>) => {
     setProject((prev) => ({
@@ -2943,6 +3120,7 @@ export default function App() {
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             pendingSeekRef.current = true;
+            firedSfxIdsRef.current.clear();
             setCurrentTime(Math.max(0, Math.min(duration, t)));
           }}
           onUndo={handleUndo}
@@ -2970,12 +3148,13 @@ export default function App() {
               captions: prev.captions.map((c) => ({
                 ...c,
                 style,
+                templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
               })),
             }));
           }}
-          onUpdateCaptionSfx={(patch) => {
+          onUpdateCaptionSfx={(patch, applyAllLines) => {
             commitProject((prev) => ({
               ...prev,
               captionSfx: {
@@ -2983,6 +3162,14 @@ export default function App() {
                 ...(prev.captionSfx || {}),
                 ...patch,
               },
+              ...(applyAllLines
+                ? {
+                    captions: prev.captions.map((c) => ({
+                      ...c,
+                      sfxId: undefined,
+                    })),
+                  }
+                : {}),
             }));
           }}
           onDeleteCaption={handleDeleteCaption}
@@ -3017,6 +3204,11 @@ export default function App() {
           onClearAudioSlot={handleClearAudioSlot}
           onResizeClip={handleResizeClip}
           onDragClipStart={handleDragClipStart}
+          onAddSfxEvent={handleAddSfxEvent}
+          onDeleteSfxEvent={handleDeleteSfxEvent}
+          onUseMusicPreset={handleUseMusicPreset}
+          onVoiceoverGenerated={handleVoiceoverGenerated}
+          onAddCustomCaption={handleAddCustomCaption}
           onToolbarAction={(action) => {
             switch (action) {
               case 'bg-lines':
@@ -3127,12 +3319,13 @@ export default function App() {
               captions: prev.captions.map((c) => ({
                 ...c,
                 style,
+                templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
               })),
             }));
           }}
-          onUpdateCaptionSfx={(patch) => {
+          onUpdateCaptionSfx={(patch, applyAllLines) => {
             commitProject((prev) => ({
               ...prev,
               captionSfx: {
@@ -3140,6 +3333,14 @@ export default function App() {
                 ...(prev.captionSfx || {}),
                 ...patch,
               },
+              ...(applyAllLines
+                ? {
+                    captions: prev.captions.map((c) => ({
+                      ...c,
+                      sfxId: undefined,
+                    })),
+                  }
+                : {}),
             }));
           }}
           onShiftAllCaptions={(updates) => {

@@ -4,7 +4,8 @@ import { Share } from '@capacitor/share';
 import { ASPECT_RATIOS, formatTimecode } from '../data/presets';
 import { AudioTrackState, CaptionItem, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
-import { getActiveCaptionSfxCueKey, triggerCaptionSfx } from './captionSfx';
+import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
+import { triggerLibrarySfx } from './sfxLibrary';
 
 export interface VideoExportResult {
   ok: boolean;
@@ -1199,6 +1200,7 @@ export async function exportTimelineWebM(
       };
 
       let lastSfxCueKey: string | null = null;
+      const firedSfxEventIds = new Set<string>();
 
       const tick = (nowMs: number) => {
         if (stopped) return;
@@ -1238,14 +1240,30 @@ export async function exportTimelineWebM(
         syncVideoClips(timelineTime);
         syncAudioTracks(timelineTime);
 
-        // Bake Caption Motion SFX directly into the export AudioContext in exact sync
-        const sfx = project.captionSfx;
-        if (audioCtx && audioDest && sfx?.enabled && sfx.type !== 'none' && sfx.volume > 0.005) {
-          const cueKey = getActiveCaptionSfxCueKey(project.captions, timelineTime, sfx.trigger);
-          if (cueKey !== lastSfxCueKey) {
-            lastSfxCueKey = cueKey;
-            if (cueKey) {
-              triggerCaptionSfx(audioCtx, audioDest, sfx.type, sfx.volume);
+        // Bake Caption Motion SFX (honoring per-caption sfxId overrides) directly into export AudioContext
+        if (audioCtx && audioDest) {
+          const resolvedSfx = resolveCaptionSfxCue(
+            project.captions,
+            timelineTime,
+            project.captionSfx
+          );
+          if (resolvedSfx.cueKey !== lastSfxCueKey) {
+            lastSfxCueKey = resolvedSfx.cueKey;
+            if (resolvedSfx.cueKey && resolvedSfx.sfxType !== 'none') {
+              triggerCaptionSfx(audioCtx, audioDest, resolvedSfx.sfxType, resolvedSfx.volume);
+            }
+          }
+
+          // Bake standalone SFX Library events placed on the timeline
+          const sfxList = project.sfxEvents || [];
+          for (const ev of sfxList) {
+            if (
+              !firedSfxEventIds.has(ev.id) &&
+              timelineTime >= ev.start &&
+              timelineTime < ev.start + Math.max(0.25, ev.duration)
+            ) {
+              firedSfxEventIds.add(ev.id);
+              triggerLibrarySfx(audioCtx, audioDest, ev.sfxId, ev.volume);
             }
           }
         }

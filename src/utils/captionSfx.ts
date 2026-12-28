@@ -301,3 +301,49 @@ export function getActiveCaptionSfxCueKey(
   const idx = Math.floor(progress * words.length);
   return `word:${active.id}:${idx}`;
 }
+
+/**
+ * Resolves the active cue key, SFX sound type, and volume for the current timeline time.
+ * Per-caption `sfxId` takes full precedence over the global setting:
+ * - `sfxId: 'none'` explicitly mutes this specific sentence.
+ * - `sfxId: <type>` plays that sentence's chosen sound even if global SFX is disabled.
+ * - `sfxId: undefined` inherits the global `captionSfx` configuration.
+ */
+export function resolveCaptionSfxCue(
+  captions: CaptionItem[],
+  timelineTime: number,
+  globalSfx?: { enabled: boolean; type: CaptionSfxType; volume: number; trigger: 'line' | 'word' }
+): { cueKey: string | null; sfxType: CaptionSfxType; volume: number } {
+  const trigger = globalSfx?.trigger || 'line';
+  const active = captions.find((c) => timelineTime >= c.start && timelineTime <= c.end);
+  if (!active) {
+    return { cueKey: null, sfxType: 'none', volume: 0 };
+  }
+
+  let cueKey = `line:${active.id}`;
+  if (trigger === 'word') {
+    const words = active.text.trim().split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      cueKey = `word:${active.id}:0`;
+    } else {
+      const dur = Math.max(0.2, active.end - active.start);
+      const progress = Math.max(0, Math.min(0.999, (timelineTime - active.start) / dur));
+      cueKey = `word:${active.id}:${Math.floor(progress * words.length)}`;
+    }
+  }
+
+  const baseVolume = globalSfx?.volume ?? 1.0;
+
+  if (active.sfxId !== undefined) {
+    if (active.sfxId === 'none' || baseVolume <= 0.005) {
+      return { cueKey, sfxType: 'none', volume: 0 };
+    }
+    return { cueKey, sfxType: active.sfxId, volume: baseVolume };
+  }
+
+  if (globalSfx?.enabled && globalSfx.type !== 'none' && baseVolume > 0.005) {
+    return { cueKey, sfxType: globalSfx.type, volume: baseVolume };
+  }
+
+  return { cueKey, sfxType: 'none', volume: 0 };
+}

@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Play,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -47,7 +48,11 @@ interface CaptionsBottomSheetProps {
     highlightColor?: string,
     color?: string
   ) => void;
-  onUpdateCaptionSfx: (patch: Partial<CaptionSfxSettings>) => void;
+  onUpdateCaptionSfx: (
+    patch: Partial<CaptionSfxSettings>,
+    applyAllLines?: boolean
+  ) => void;
+  onOpenQuickEdit?: (id: string) => void;
   onDeleteCaption: (id: string) => void;
 }
 
@@ -76,6 +81,7 @@ export function CaptionsBottomSheet({
   onUpdateAllCaptions,
   onApplyTemplateAll,
   onUpdateCaptionSfx,
+  onOpenQuickEdit,
   onDeleteCaption,
 }: CaptionsBottomSheetProps) {
   const isAr = locale === 'ar';
@@ -547,6 +553,16 @@ export function CaptionsBottomSheet({
               {sorted.map((cap, idx) => {
                 const isActive =
                   currentTime >= cap.start && currentTime <= cap.end;
+                const effStyleId = cap.templateId || cap.style;
+                const effStyleMeta = CAPTION_STYLES.find((s) => s.id === effStyleId);
+                const customSfxLabel =
+                  cap.sfxId === 'none'
+                    ? isAr
+                      ? 'بدون صوت'
+                      : 'Muted'
+                    : cap.sfxId
+                      ? CAPTION_SFX_OPTIONS.find((o) => o.id === cap.sfxId)?.labelAr || cap.sfxId
+                      : null;
                 return (
                   <div
                     key={cap.id}
@@ -558,8 +574,8 @@ export function CaptionsBottomSheet({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span className="font-mono tabular-nums text-[#8B949E] w-5">
+                      <div className="flex items-center gap-1.5 text-[11px] min-w-0 flex-wrap">
+                        <span className="font-mono tabular-nums text-[#8B949E] w-5 shrink-0">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <button
@@ -570,26 +586,59 @@ export function CaptionsBottomSheet({
                             onSeek(cap.start + 0.05);
                           }}
                           dir="ltr"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#090A0F] text-[#E2C275] font-mono tabular-nums hover:bg-[#232838]"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#090A0F] text-[#E2C275] font-mono tabular-nums hover:bg-[#232838] shrink-0"
                         >
                           <Play className="w-2.5 h-2.5 fill-current" />
                           <span>{formatShortTime(cap.start)}</span>
                           <span className="text-white/30">–</span>
                           <span>{formatShortTime(cap.end)}</span>
                         </button>
+                        {cap.templateId && effStyleMeta && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#E2C275]/15 border border-[#E2C275]/35 text-[9.5px] font-bold text-[#E2C275] truncate max-w-[110px]">
+                            {isAr ? effStyleMeta.labelAr : effStyleMeta.labelEn}
+                          </span>
+                        )}
+                        {customSfxLabel && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold truncate max-w-[100px] ${
+                              cap.sfxId === 'none'
+                                ? 'bg-rose-500/15 border border-rose-400/35 text-rose-200'
+                                : 'bg-[#4FD1C5]/15 border border-[#4FD1C5]/35 text-[#4FD1C5]'
+                            }`}
+                          >
+                            {customSfxLabel}
+                          </span>
+                        )}
                       </div>
 
-                      <button
-                        type="button"
-                        aria-label={isAr ? 'حذف الجملة' : 'Delete line'}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCaption(cap.id);
-                        }}
-                        className="p-1 rounded-lg text-[#8B949E] hover:text-rose-400 hover:bg-rose-500/10"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onOpenQuickEdit && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectCaption(cap.id);
+                              onSeek(cap.start + 0.05);
+                              onOpenQuickEdit(cap.id);
+                            }}
+                            className="h-6 px-2 rounded-md bg-[#1D2230] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/35 text-[#E2C275] text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <SlidersHorizontal className="w-2.5 h-2.5" />
+                            <span>{isAr ? 'تخصيص' : 'Style'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={isAr ? 'حذف الجملة' : 'Delete line'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteCaption(cap.id);
+                          }}
+                          className="p-1 rounded-lg text-[#8B949E] hover:text-rose-400 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     <input

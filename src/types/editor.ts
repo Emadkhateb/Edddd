@@ -72,6 +72,26 @@ export interface CaptionSfxSettings {
   trigger: 'line' | 'word';
 }
 
+export type SfxCategoryId =
+  | 'all'
+  | 'whoosh'
+  | 'riser'
+  | 'hit'
+  | 'pop'
+  | 'click'
+  | 'alert'
+  | 'camera'
+  | 'comedy';
+
+export interface TimelineSfxEvent {
+  id: string;
+  sfxId: string;
+  name: string;
+  start: number; // timeline start time in seconds
+  duration: number; // duration in seconds
+  volume: number; // 0 to 1.5
+}
+
 export type MediaKind = 'image' | 'video' | 'audio';
 
 export interface ColorGrade {
@@ -153,6 +173,8 @@ export interface CaptionItem {
   start: number;
   end: number;
   style: CaptionStyleId;
+  templateId?: CaptionStyleId; // optional per-caption template override
+  sfxId?: CaptionSfxType; // optional per-caption SFX override ('none' silences this line)
   positionY: number; // 10 to 92 (%)
   fontScale: number; // 0.7 to 1.6
   color: string;
@@ -199,6 +221,7 @@ export interface ProjectState {
   secondaryVideoEnabled?: boolean;
   secondaryVideoVisible?: boolean;
   captionSfx?: CaptionSfxSettings;
+  sfxEvents?: TimelineSfxEvent[];
   markers: TimelineMarker[];
 }
 

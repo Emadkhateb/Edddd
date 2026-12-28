@@ -325,12 +325,13 @@ function drawCaptions(
     ctx.textBaseline = 'middle';
     ctx.direction = isRtl ? 'rtl' : 'ltr';
 
-    const y = (cap.positionY / 100) * h + (cap.style === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
+    const effectiveStyle = cap.templateId || cap.style;
+    const y = (cap.positionY / 100) * h + (effectiveStyle === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
     const x = w / 2;
 
-    if (cap.style === 'bold-pop' || cap.style === 'neon-green') {
+    if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
       // Word-by-word bouncing highlight pill (Yellow Reels #FACC15 or Neon Green #22C55E)
-      const isGreen = cap.style === 'neon-green';
+      const isGreen = effectiveStyle === 'neon-green';
       const pillColor = highlight || (isGreen ? '#22C55E' : '#FACC15');
       const fontSize = Math.round(baseFontSize * 1.18);
       ctx.font = `900 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
@@ -397,9 +398,9 @@ function drawCaptions(
         cursor = isRtl ? cursor - mw - spaceW : cursor + mw + spaceW;
       }
       ctx.restore();
-    } else if (cap.style === 'neon-glow' || cap.style === 'cyan-glow') {
+    } else if (effectiveStyle === 'neon-glow' || effectiveStyle === 'cyan-glow') {
       // Luminous stroke + vivid outer glow (Purple #A855F7 or Sky Cyan #0EA5E9)
-      const isCyan = cap.style === 'cyan-glow';
+      const isCyan = effectiveStyle === 'cyan-glow';
       const neonColor = highlight || (isCyan ? '#0EA5E9' : '#A855F7');
       const fontSize = Math.round(baseFontSize * 1.12);
       const popIn = 0.86 + 0.14 * easedEnter;
@@ -440,7 +441,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 0, w * 0.88);
       ctx.restore();
-    } else if (cap.style === 'modern-pill') {
+    } else if (effectiveStyle === 'modern-pill') {
       // Black Capsule (#000000CC) rounded pill with pure white text
       const fontSize = Math.round(baseFontSize * 0.98);
       const pulse = 1 + Math.sin(elapsed * 4.0) * 0.018;
@@ -466,7 +467,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
-    } else if (cap.style === 'white-pill') {
+    } else if (effectiveStyle === 'white-pill') {
       // Crisp White Capsule (#FFFFFF) with luxury black text
       const fontSize = Math.round(baseFontSize * 0.98);
       const enterScale = 0.9 + 0.1 * easedEnter;
@@ -491,7 +492,7 @@ function drawCaptions(
       ctx.fillStyle = '#090A0F';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
-    } else if (cap.style === 'luxury-gold') {
+    } else if (effectiveStyle === 'luxury-gold') {
       // Metallic gold gradient (#FFF3C4 -> #E2C275 -> #B8862D) with deep black shadow
       const fontSize = Math.round(baseFontSize * 1.12);
       ctx.save();
@@ -513,7 +514,7 @@ function drawCaptions(
       ctx.fillStyle = grad;
       ctx.fillText(cap.text, 0, 0, w * 0.9);
       ctx.restore();
-    } else if (cap.style === 'breaking-red') {
+    } else if (effectiveStyle === 'breaking-red') {
       // Urgent Breaking Red (#EF4444) box with crisp bold white text
       const fontSize = Math.round(baseFontSize * 1.02);
       const enterScale = 0.88 + 0.12 * easedEnter;
@@ -536,7 +537,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.86);
       ctx.restore();
-    } else if (cap.style === 'bold-stroke') {
+    } else if (effectiveStyle === 'bold-stroke') {
       // High-contrast crisp thick black outline (Stroke 4px+) with pure white text
       const fontSize = Math.round(baseFontSize * 1.14);
       ctx.save();
@@ -554,7 +555,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 0, w * 0.9);
       ctx.restore();
-    } else if (cap.style === 'fire-gradient') {
+    } else if (effectiveStyle === 'fire-gradient') {
       // Orange-to-Pink gradient pill with bold white text
       const fontSize = Math.round(baseFontSize * 1.0);
       const enterScale = 0.9 + 0.1 * easedEnter;
@@ -583,7 +584,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.84);
       ctx.restore();
-    } else if (cap.style === 'frosted-glass') {
+    } else if (effectiveStyle === 'frosted-glass') {
       // Translucent frosted glass capsule with crisp thin white border
       const fontSize = Math.round(baseFontSize * 0.98);
       const enterScale = 0.92 + 0.08 * easedEnter;
@@ -620,7 +621,7 @@ function drawCaptions(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
-    } else if (cap.style === 'lower-third') {
+    } else if (effectiveStyle === 'lower-third') {
       ctx.font = `700 ${Math.round(baseFontSize * 0.95)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const metrics = ctx.measureText(cap.text);
       const padX = baseFontSize * 0.75;
@@ -632,7 +633,7 @@ function drawCaptions(
       ctx.fillRect(x + boxW / 2 - 5, y - boxH / 2, 5, boxH);
       ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, x - 4, y + 1, w * 0.84);
-    } else if (cap.style === 'minimal') {
+    } else if (effectiveStyle === 'minimal') {
       ctx.font = `600 ${Math.round(baseFontSize * 0.92)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       ctx.shadowColor = 'rgba(0,0,0,0.85)';
       ctx.shadowBlur = 12;

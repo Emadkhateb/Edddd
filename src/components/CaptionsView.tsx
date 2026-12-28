@@ -5,6 +5,7 @@ import {
   Loader2,
   Play,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Subtitles,
   Trash2,
@@ -24,10 +25,12 @@ import {
 import {
   CaptionItem,
   CaptionSfxSettings,
+  CaptionSfxType,
   CaptionStyleId,
   Locale,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
+import { CaptionQuickEditSheet } from './CaptionQuickEditSheet';
 import { CaptionTemplatePreview } from './CaptionTemplatePreview';
 
 interface CaptionsViewProps {
@@ -40,7 +43,10 @@ interface CaptionsViewProps {
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
   onApplyTemplateAll?: (style: CaptionStyleId, highlightColor?: string, color?: string) => void;
-  onUpdateCaptionSfx?: (patch: Partial<CaptionSfxSettings>) => void;
+  onUpdateCaptionSfx?: (
+    patch: Partial<CaptionSfxSettings>,
+    applyAllLines?: boolean
+  ) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onDeleteCaption: (id: string) => void;
   onJumpTo: (time: number) => void;
@@ -76,6 +82,7 @@ export function CaptionsView({
   const [statusMsg, setStatusMsg] = useState('');
   const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
   const [offsetSec, setOffsetSec] = useState(0);
+  const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
   const baseTimingsRef = useRef<Map<string, { start: number; end: number }>>(new Map());
   const sorted = [...captions].sort((a, b) => a.start - b.start);
 
@@ -113,6 +120,7 @@ export function CaptionsView({
       captions.forEach((c) =>
         onUpdateCaption(c.id, {
           style: styleId,
+          templateId: undefined,
           highlightColor: nextHighlight,
           color: meta.defaultColor,
         })
@@ -659,14 +667,32 @@ export function CaptionsView({
                       />
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {cap.sfxId !== undefined && (
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            cap.sfxId === 'none'
+                              ? 'bg-rose-500/15 border border-rose-400/35 text-rose-200'
+                              : 'bg-[#4FD1C5]/15 border border-[#4FD1C5]/35 text-[#4FD1C5]'
+                          }`}
+                        >
+                          {cap.sfxId === 'none'
+                            ? isAr
+                              ? 'بدون صوت'
+                              : 'Muted'
+                            : CAPTION_SFX_OPTIONS.find((o) => o.id === cap.sfxId)?.labelAr ||
+                              cap.sfxId}
+                        </span>
+                      )}
+
                       <select
-                        value={cap.style}
+                        value={cap.templateId || cap.style}
                         onChange={(e) => {
                           const nextStyle = e.target.value as CaptionStyleId;
                           const meta = CAPTION_STYLES.find((s) => s.id === nextStyle);
                           onUpdateCaption(cap.id, {
                             style: nextStyle,
+                            templateId: nextStyle,
                             highlightColor: meta?.defaultHighlight || cap.highlightColor,
                           });
                         }}
@@ -687,26 +713,45 @@ export function CaptionsView({
                         className="w-8 h-7 rounded bg-[#090A0F] border border-[rgba(148,163,184,0.16)] p-0.5"
                       />
 
-                      {(cap.style === 'bold-pop' ||
-                        cap.style === 'neon-green' ||
-                        cap.style === 'neon-glow' ||
-                        cap.style === 'cyan-glow' ||
-                        cap.style === 'luxury-gold' ||
-                        cap.style === 'modern-pill') && (
-                        <input
-                          type="color"
-                          title={isAr ? 'لون التمييز / التوهج' : 'Highlight / Glow Color'}
-                          value={
-                            cap.highlightColor ||
-                            CAPTION_STYLES.find((s) => s.id === cap.style)?.defaultHighlight ||
-                            '#FACC15'
-                          }
-                          onChange={(e) =>
-                            onUpdateCaption(cap.id, { highlightColor: e.target.value })
-                          }
-                          className="w-8 h-7 rounded bg-[#090A0F] border border-[#E2C275]/45 p-0.5"
-                        />
-                      )}
+                      {(() => {
+                        const effStyle = cap.templateId || cap.style;
+                        return (
+                          (effStyle === 'bold-pop' ||
+                            effStyle === 'neon-green' ||
+                            effStyle === 'neon-glow' ||
+                            effStyle === 'cyan-glow' ||
+                            effStyle === 'luxury-gold' ||
+                            effStyle === 'modern-pill') && (
+                            <input
+                              type="color"
+                              title={isAr ? 'لون التمييز / التوهج' : 'Highlight / Glow Color'}
+                              value={
+                                cap.highlightColor ||
+                                CAPTION_STYLES.find((s) => s.id === effStyle)?.defaultHighlight ||
+                                '#FACC15'
+                              }
+                              onChange={(e) =>
+                                onUpdateCaption(cap.id, { highlightColor: e.target.value })
+                              }
+                              className="w-8 h-7 rounded bg-[#090A0F] border border-[#E2C275]/45 p-0.5"
+                            />
+                          )
+                        );
+                      })()}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectCaption(cap.id);
+                          onJumpTo(cap.start + 0.05);
+                          setQuickEditCaptionId(cap.id);
+                        }}
+                        className="h-7 px-2.5 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/45 text-[#E2C275] text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>{isAr ? 'تخصيص' : 'Customize'}</span>
+                      </button>
 
                       <button
                         type="button"
@@ -776,6 +821,45 @@ export function CaptionsView({
           </div>
         )}
       </div>
+
+      {/* Per-Caption Quick Edit Card */}
+      <CaptionQuickEditSheet
+        caption={
+          quickEditCaptionId
+            ? captions.find((c) => c.id === quickEditCaptionId) || null
+            : null
+        }
+        lineNumber={(() => {
+          if (!quickEditCaptionId) return undefined;
+          const idx = sorted.findIndex((c) => c.id === quickEditCaptionId);
+          return idx >= 0 ? idx + 1 : undefined;
+        })()}
+        globalSfx={captionSfx}
+        locale={locale}
+        onClose={() => setQuickEditCaptionId(null)}
+        onSeek={onJumpTo}
+        onApplySingle={onUpdateCaption}
+        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit') => {
+          if (onApplyTemplateAll) {
+            onApplyTemplateAll(style, highlightColor, color);
+          } else {
+            captions.forEach((c) =>
+              onUpdateCaption(c.id, {
+                style,
+                templateId: undefined,
+                ...(highlightColor ? { highlightColor } : {}),
+                ...(color ? { color } : {}),
+              })
+            );
+          }
+          if (sfxType === 'none') {
+            onUpdateCaptionSfx?.({ enabled: false, type: 'none' }, true);
+          } else if (sfxType !== 'inherit') {
+            onUpdateCaptionSfx?.({ enabled: true, type: sfxType }, true);
+          }
+        }}
+        onDelete={onDeleteCaption}
+      />
     </div>
   );
 }

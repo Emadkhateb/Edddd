@@ -22,6 +22,7 @@ import {
   AudioTrackState,
   CaptionItem,
   CaptionSfxSettings,
+  CaptionSfxType,
   CaptionStyleId,
   InspectorTab,
   Locale,
@@ -31,11 +32,15 @@ import {
   TransitionType,
   VideoClip,
 } from '../types/editor';
+import { AudioBottomSheet } from './AudioBottomSheet';
+import { CaptionQuickEditSheet } from './CaptionQuickEditSheet';
 import { CaptionsBottomSheet } from './CaptionsBottomSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
+import { TextPanelSheet } from './TextPanelSheet';
 import { Timeline } from './Timeline';
 import { extractVideoFilmstrip, getCachedFilmstrip } from '../utils/filmstrip';
+import { previewLibrarySfx } from '../utils/sfxLibrary';
 
 interface EditorWorkspaceProps {
   project: ProjectState;
@@ -88,7 +93,10 @@ interface EditorWorkspaceProps {
     highlightColor?: string,
     color?: string
   ) => void;
-  onUpdateCaptionSfx?: (patch: Partial<CaptionSfxSettings>) => void;
+  onUpdateCaptionSfx?: (
+    patch: Partial<CaptionSfxSettings>,
+    applyAllLines?: boolean
+  ) => void;
   onDeleteCaption?: (id: string) => void;
   onSelectClip: (id: string) => void;
   onSelectCaption: (id: string | null) => void;
@@ -118,6 +126,25 @@ interface EditorWorkspaceProps {
   onClearAudioSlot: (slot: 1 | 2) => void;
   onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
   onDragClipStart?: () => void;
+  onAddSfxEvent?: (sfxId: string, name: string, duration: number) => void;
+  onDeleteSfxEvent?: (id: string) => void;
+  onUseMusicPreset?: (label: string, bpm: number, duration: number) => void;
+  onVoiceoverGenerated?: (payload: {
+    blobUrl: string;
+    duration: number;
+    peaks: number[];
+    text: string;
+    voiceLabel: string;
+  }) => void;
+  onAddCustomCaption?: (payload: {
+    text: string;
+    style: CaptionStyleId;
+    color: string;
+    highlightColor: string;
+    positionY: number;
+    fontScale?: number;
+    sfxId?: CaptionSfxType;
+  }) => void;
   onToolbarAction?: (action: EditorToolbarAction) => void;
 }
 
@@ -220,16 +247,26 @@ export function EditorWorkspace({
   onClearAudioSlot,
   onResizeClip,
   onDragClipStart,
+  onAddSfxEvent,
+  onDeleteSfxEvent,
+  onUseMusicPreset,
+  onVoiceoverGenerated,
+  onAddCustomCaption,
   onToolbarAction,
 }: EditorWorkspaceProps) {
   const isAr = locale === 'ar';
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const videoForAudioInputRef = useRef<HTMLInputElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [proTimelineOpen, setProTimelineOpen] = useState(false);
   const [captionsSheetOpen, setCaptionsSheetOpen] = useState(false);
+  const [textSheetOpen, setTextSheetOpen] = useState(false);
+  const [audioSheetOpen, setAudioSheetOpen] = useState(false);
+  const [audioSheetTab, setAudioSheetTab] = useState<'music' | 'sfx' | 'voiceover' | 'studio'>('sfx');
+  const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
   const [quickPopover, setQuickPopover] = useState<'none' | 'aspect' | 'bg'>('none');
   const [stageBg, setStageBg] = useState<string>('#090A0F');
   const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
@@ -239,6 +276,8 @@ export function EditorWorkspace({
   useEffect(() => {
     if (autoOpenSheetNonce > 0) {
       setCaptionsSheetOpen(false);
+      setTextSheetOpen(false);
+      setAudioSheetOpen(false);
       setProTimelineOpen(false);
       setSheetOpen(true);
     }
@@ -398,14 +437,35 @@ export function EditorWorkspace({
   const openInspectorSheet = (tab: InspectorTab) => {
     onInspectorTabChange(tab);
     setCaptionsSheetOpen(false);
+    setTextSheetOpen(false);
+    setAudioSheetOpen(false);
     setProTimelineOpen(false);
     setSheetOpen(true);
   };
 
   const openCaptionsSheet = () => {
     setSheetOpen(false);
+    setTextSheetOpen(false);
+    setAudioSheetOpen(false);
     setProTimelineOpen(false);
     setCaptionsSheetOpen(true);
+  };
+
+  const openTextSheet = () => {
+    setSheetOpen(false);
+    setCaptionsSheetOpen(false);
+    setAudioSheetOpen(false);
+    setProTimelineOpen(false);
+    setTextSheetOpen(true);
+  };
+
+  const openAudioSheet = (initialTab: 'music' | 'sfx' | 'voiceover' | 'studio' = 'sfx') => {
+    setSheetOpen(false);
+    setCaptionsSheetOpen(false);
+    setTextSheetOpen(false);
+    setProTimelineOpen(false);
+    setAudioSheetTab(initialTab);
+    setAudioSheetOpen(true);
   };
 
   const handleAudioPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -420,11 +480,18 @@ export function EditorWorkspace({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#090A0F] text-[#F4F5F7] relative overflow-hidden">
-      {/* Hidden audio file picker for quick "أضف صوتاً" */}
+      {/* Hidden audio & video-to-audio file pickers */}
       <input
         ref={audioInputRef}
         type="file"
         accept="audio/*"
+        onChange={handleAudioPick}
+        className="hidden"
+      />
+      <input
+        ref={videoForAudioInputRef}
+        type="file"
+        accept="video/*"
         onChange={handleAudioPick}
         className="hidden"
       />
@@ -763,14 +830,53 @@ export function EditorWorkspace({
                 ))}
               </div>
 
-              {/* Caption Segment Indicators along top edge */}
+              {/* Caption Segment Indicators along top edge (clickable to quick-edit line) */}
               {project.captions.map((cap) => {
                 const leftPct = (cap.start / safeDuration) * 100;
-                const widthPct = Math.max(1.2, ((cap.end - cap.start) / safeDuration) * 100);
+                const widthPct = Math.max(1.8, ((cap.end - cap.start) / safeDuration) * 100);
+                const hasCustom = Boolean(cap.templateId) || cap.sfxId !== undefined;
+                const isSelectedCap = cap.id === selectedCaptionId;
                 return (
-                  <div
+                  <button
                     key={cap.id}
-                    className="absolute top-0 h-1.5 bg-[#4FD1C5] rounded-b-sm opacity-90 pointer-events-none"
+                    type="button"
+                    title={cap.text}
+                    aria-label={isAr ? `تعديل الجملة: ${cap.text}` : `Edit caption: ${cap.text}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCaption(cap.id);
+                      onSeek(cap.start + 0.05);
+                      setQuickEditCaptionId(cap.id);
+                    }}
+                    className={`absolute top-0 h-2.5 rounded-b-sm z-20 transition-all hover:h-3 ${
+                      isSelectedCap
+                        ? 'bg-[#E2C275] ring-1 ring-white/80'
+                        : hasCustom
+                          ? 'bg-[#FACC15] opacity-95'
+                          : 'bg-[#4FD1C5] opacity-90 hover:opacity-100'
+                    }`}
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                  />
+                );
+              })}
+
+              {/* Placed Timeline SFX markers along bottom edge */}
+              {(project.sfxEvents || []).map((ev) => {
+                const leftPct = (ev.start / safeDuration) * 100;
+                const widthPct = Math.max(1.2, (ev.duration / safeDuration) * 100);
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    title={`${ev.name} (${ev.duration.toFixed(1)}s)`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSeek(ev.start);
+                      previewLibrarySfx(ev.sfxId, ev.volume);
+                    }}
+                    className="absolute bottom-0 h-2 bg-[#E2C275] rounded-t-sm z-20 opacity-95 hover:opacity-100 hover:h-2.5 transition-all"
                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   />
                 );
@@ -807,7 +913,7 @@ export function EditorWorkspace({
         <div className="mt-1.5 flex items-center justify-center gap-2 px-16">
           <button
             type="button"
-            onClick={openCaptionsSheet}
+            onClick={openTextSheet}
             className="h-7.5 px-3.5 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-[11px] font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -821,11 +927,16 @@ export function EditorWorkspace({
 
           <button
             type="button"
-            onClick={() => audioInputRef.current?.click()}
+            onClick={() => openAudioSheet('sfx')}
             className="h-7.5 px-3.5 rounded-xl bg-[#24131A] hover:bg-[#311923] border border-[#EC4899]/35 text-[11px] font-semibold text-[#F9A8D4] flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Music2 className="w-3.5 h-3.5" />
             <span>{isAr ? 'أضف صوتاً' : 'Add Audio'}</span>
+            {(project.sfxEvents?.length || 0) > 0 && (
+              <span className="text-[10px] font-mono px-1.5 rounded-full bg-[#E2C275]/20 text-[#E2C275]">
+                {project.sfxEvents?.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -947,11 +1058,11 @@ export function EditorWorkspace({
         isRecordingVoice={isRecordingVoice}
         onAction={(action) => {
           if (action === 'add-audio') {
-            audioInputRef.current?.click();
+            openAudioSheet('sfx');
             return;
           }
           if (action === 'voiceover') {
-            onToggleRecordVoice();
+            openAudioSheet('voiceover');
             return;
           }
           if (action === 'trim-split') {
@@ -991,6 +1102,10 @@ export function EditorWorkspace({
             openInspectorSheet('motion');
             return;
           }
+          if (action === 'add-text') {
+            openTextSheet();
+            return;
+          }
           if (action === 'caption-styles' || action === 'edit-captions') {
             openCaptionsSheet();
             return;
@@ -1004,8 +1119,7 @@ export function EditorWorkspace({
             return;
           }
           // Sensible direct fallbacks
-          if (action === 'add-text') onAddCaption();
-          else if (action === 'auto-captions') {
+          if (action === 'auto-captions') {
             onOpenCaptions();
           } else {
             openInspectorSheet('color');
@@ -1109,7 +1223,10 @@ export function EditorWorkspace({
                 onSelectClip(id);
                 onSelectCaption(null);
               }}
-              onSelectCaption={(id) => onSelectCaption(id)}
+              onSelectCaption={(id) => {
+                onSelectCaption(id);
+                if (id) setQuickEditCaptionId(id);
+              }}
               onSplit={onSplit}
               onDuplicate={onDuplicate}
               onDeleteClip={onDeleteClip}
@@ -1179,8 +1296,110 @@ export function EditorWorkspace({
             );
           }
         }}
-        onUpdateCaptionSfx={(patch) => onUpdateCaptionSfx?.(patch)}
+        onUpdateCaptionSfx={(patch, applyAllLines) =>
+          onUpdateCaptionSfx?.(patch, applyAllLines)
+        }
+        onOpenQuickEdit={(id) => setQuickEditCaptionId(id)}
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
+      />
+
+      {/* Per-Caption Quick Edit Card (Text + 12 Templates + 8 SFX / Mute + Single vs All) */}
+      <CaptionQuickEditSheet
+        caption={
+          quickEditCaptionId
+            ? project.captions.find((c) => c.id === quickEditCaptionId) || null
+            : null
+        }
+        lineNumber={(() => {
+          if (!quickEditCaptionId) return undefined;
+          const ordered = [...project.captions].sort((a, b) => a.start - b.start);
+          const idx = ordered.findIndex((c) => c.id === quickEditCaptionId);
+          return idx >= 0 ? idx + 1 : undefined;
+        })()}
+        globalSfx={project.captionSfx}
+        locale={locale}
+        onClose={() => setQuickEditCaptionId(null)}
+        onSeek={onSeek}
+        onApplySingle={onUpdateCaption}
+        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit') => {
+          if (onApplyCaptionTemplateAll) {
+            onApplyCaptionTemplateAll(style, highlightColor, color);
+          } else {
+            project.captions.forEach((c) =>
+              onUpdateCaption(c.id, {
+                style,
+                templateId: undefined,
+                ...(highlightColor ? { highlightColor } : {}),
+                ...(color ? { color } : {}),
+              })
+            );
+          }
+          if (sfxType === 'none') {
+            onUpdateCaptionSfx?.({ enabled: false, type: 'none' }, true);
+          } else if (sfxType !== 'inherit') {
+            onUpdateCaptionSfx?.({ enabled: true, type: sfxType }, true);
+          }
+        }}
+        onDelete={(id) => onDeleteCaption?.(id)}
+      />
+      {/* Slide-Up Audio & Comprehensive SFX Library Bottom Sheet */}
+      <AudioBottomSheet
+        open={audioSheetOpen}
+        initialTab={audioSheetTab}
+        locale={locale}
+        currentTime={currentTime}
+        audio={project.audio}
+        audio2={project.audio2 ?? null}
+        sfxEvents={project.sfxEvents || []}
+        isRecordingVoice={isRecordingVoice}
+        recordingSeconds={recordingSeconds}
+        onClose={() => setAudioSheetOpen(false)}
+        onPickAudioFile={() => audioInputRef.current?.click()}
+        onPickVideoForAudio={() => videoForAudioInputRef.current?.click()}
+        onToggleRecordVoice={onToggleRecordVoice}
+        onOpenAudioMixer={() => openInspectorSheet('audio')}
+        onTogglePrimaryAudioMute={() => onToggleAudioMuteSlot(1)}
+        onUseAmbientPreset={(label, bpm, presetDur) =>
+          onUseMusicPreset?.(label, bpm, presetDur)
+        }
+        onAddSfxEvent={(sfxId, name, dur) => onAddSfxEvent?.(sfxId, name, dur)}
+        onDeleteSfxEvent={(id) => onDeleteSfxEvent?.(id)}
+        onVoiceoverGenerated={onVoiceoverGenerated}
+        onSeek={onSeek}
+      />
+
+      {/* Slide-Up Text & Motion Styles Bottom Sheet (EditFast Screenshot Match) */}
+      <TextPanelSheet
+        open={textSheetOpen}
+        locale={locale}
+        selectedCaption={
+          selectedCaptionId
+            ? project.captions.find((c) => c.id === selectedCaptionId) || null
+            : null
+        }
+        onClose={() => setTextSheetOpen(false)}
+        onAddCustomCaption={(payload) => {
+          if (onAddCustomCaption) {
+            onAddCustomCaption(payload);
+          } else {
+            onAddCaption();
+          }
+        }}
+        onUpdateCaption={onUpdateCaption}
+        onApplyStyleAll={(style, highlightColor, color, positionY) => {
+          if (onApplyCaptionTemplateAll) {
+            onApplyCaptionTemplateAll(style, highlightColor, color);
+          }
+          if (positionY !== undefined) {
+            if (onUpdateAllCaptions) {
+              onUpdateAllCaptions({ positionY });
+            } else {
+              project.captions.forEach((c) => onUpdateCaption(c.id, { positionY }));
+            }
+          }
+        }}
+        onOpenAutoCaptions={onOpenCaptions}
+        onOpenFullStyles={openCaptionsSheet}
       />
     </div>
   );

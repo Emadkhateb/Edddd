@@ -885,6 +885,7 @@ export function Timeline({
               {captionVisible &&
                 captions.map((cap) => {
                   const isSelected = cap.id === selectedCaptionId;
+                  const hasCustom = Boolean(cap.templateId) || cap.sfxId !== undefined;
                   const widthPx = Math.max(42, (cap.end - cap.start) * pxPerSec);
                   return (
                     <button
@@ -901,8 +902,16 @@ export function Timeline({
                       }`}
                       style={{ left: cap.start * pxPerSec, width: widthPx }}
                     >
-                      <span dir="auto" className="text-[11px] font-semibold truncate w-full">
-                        {cap.text}
+                      <span className="flex items-center gap-1 w-full min-w-0">
+                        {hasCustom && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#FACC15] shrink-0"
+                            title="تخصيص مستقل"
+                          />
+                        )}
+                        <span dir="auto" className="text-[11px] font-semibold truncate flex-1">
+                          {cap.text}
+                        </span>
                       </span>
                       <span className="h-[2px] w-full bg-[#244E9C]/80 mt-0.5 rounded-full" />
                     </button>
