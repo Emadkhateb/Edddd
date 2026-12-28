@@ -70,6 +70,7 @@ interface HomeScreenProps {
   assets: MediaAsset[];
   recentSnapshots: ProjectSnapshot[];
   onStartManual: () => void;
+  onContinueCurrentProject?: () => void;
   onOpenAiWithPrompt: (initialPrompt?: string) => void;
   onOpenProjects: () => void;
   onOpenChat: () => void;
@@ -318,6 +319,7 @@ export function HomeScreen({
   assets,
   recentSnapshots,
   onStartManual,
+  onContinueCurrentProject,
   onOpenAiWithPrompt,
   onOpenProjects,
   onOpenChat,
@@ -792,7 +794,9 @@ export function HomeScreen({
                     key={item.id}
                     type="button"
                     onClick={() =>
-                      item.isCurrent ? onStartManual() : onRestoreSnapshot(item.id)
+                      item.isCurrent
+                        ? (onContinueCurrentProject || onStartManual)()
+                        : onRestoreSnapshot(item.id)
                     }
                     className="relative w-[132px] sm:w-[148px] aspect-[9/14] shrink-0 rounded-2xl overflow-hidden bg-[#13151D] border border-white/10 hover:border-[#E2C275]/55 shadow-xl group transition-all text-start"
                   >

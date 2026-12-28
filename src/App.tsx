@@ -11,6 +11,7 @@ import { CaptionsView } from './components/CaptionsView';
 import { EditorWorkspace } from './components/EditorWorkspace';
 import { ExportView } from './components/ExportView';
 import { HomeScreen, QuickToolId } from './components/HomeScreen';
+import { ManualEditSheet } from './components/ManualEditSheet';
 import { MediaView } from './components/MediaView';
 import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -148,6 +149,7 @@ export default function App() {
   const [renderTick, setRenderTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [manualSheetOpen, setManualSheetOpen] = useState(false);
   const [autoEditOpen, setAutoEditOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
@@ -2798,7 +2800,8 @@ export default function App() {
           currentProject={project}
           assets={assets}
           recentSnapshots={snapshots}
-          onStartManual={() => setActiveTab('editor')}
+          onStartManual={() => setManualSheetOpen(true)}
+          onContinueCurrentProject={() => setActiveTab('editor')}
           onOpenAiWithPrompt={(prompt) => {
             setAiInitialPrompt(prompt);
             setAutoEditOpen(true);
@@ -3251,6 +3254,149 @@ export default function App() {
         onSaved={(msg) => {
           setHasApiKey(Boolean(getStoredGeminiApiKey()));
           showToast(msg);
+        }}
+      />
+
+      <ManualEditSheet
+        open={manualSheetOpen}
+        locale={locale}
+        initialAspectRatio="9:16"
+        onClose={() => setManualSheetOpen(false)}
+        onSelectMedia={async (files, chosenAspect) => {
+          setManualSheetOpen(false);
+          if (files.length === 0) return;
+
+          const newAssets: MediaAsset[] = [];
+          const newClips: VideoClip[] = [];
+          let cursor = 0;
+          let firstVideoAsset: MediaAsset | null = null;
+
+          for (const file of files) {
+            const url = URL.createObjectURL(file);
+            const isVideo = file.type.startsWith('video/');
+            let dur = 4.5;
+            let mediaW: number | undefined;
+            let mediaH: number | undefined;
+
+            if (isVideo) {
+              const meta = await new Promise<{ dur: number; w?: number; h?: number }>((resolve) => {
+                const el = document.createElement('video');
+                el.preload = 'metadata';
+                el.onloadedmetadata = () =>
+                  resolve({
+                    dur: Number((el.duration || 5).toFixed(2)),
+                    w: el.videoWidth > 0 ? el.videoWidth : undefined,
+                    h: el.videoHeight > 0 ? el.videoHeight : undefined,
+                  });
+                el.onerror = () => resolve({ dur: 5 });
+                el.src = url;
+              });
+              dur = Math.max(1.5, Math.min(180, meta.dur));
+              mediaW = meta.w;
+              mediaH = meta.h;
+            }
+
+            const assetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const asset: MediaAsset = {
+              id: assetId,
+              name: file.name.replace(/\.[^/.]+$/, ''),
+              kind: isVideo ? 'video' : 'image',
+              src: url,
+              duration: dur,
+              width: mediaW,
+              height: mediaH,
+              isBlob: true,
+            };
+            newAssets.push(asset);
+            if (isVideo && !firstVideoAsset) firstVideoAsset = asset;
+
+            newClips.push({
+              id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              assetId,
+              name: asset.name,
+              kind: isVideo ? 'video' : 'image',
+              src: asset.src,
+              start: Number(cursor.toFixed(2)),
+              duration: dur,
+              sourceIn: 0,
+              sourceDuration: dur,
+              opacity: 1,
+              blendMode: 'source-over',
+              transitionIn: newClips.length === 0 ? 'none' : 'crossfade',
+              transitionDuration: 0.6,
+              grade: { ...DEFAULT_GRADE },
+              chromaKey: { ...DEFAULT_CHROMA },
+              motion: { ...DEFAULT_MOTION },
+              volume: 1,
+              muted: false,
+            });
+            cursor += dur;
+          }
+
+          let audioTrack: AudioTrackState = {
+            id: `audio-manual-${Date.now()}`,
+            name: locale === 'ar' ? 'بدون صوت' : 'No audio',
+            src: null,
+            isAmbientSynth: false,
+            start: 0,
+            duration: 0,
+            volume: 1,
+            fadeIn: 0,
+            fadeOut: 0,
+            muted: true,
+            peaks: Array(72).fill(0.06),
+          };
+
+          if (firstVideoAsset) {
+            let peaks = Array(72)
+              .fill(0)
+              .map((_, idx) => 0.22 + Math.abs(Math.sin(idx * 0.43)) * 0.52);
+            let audioDur = firstVideoAsset.duration;
+            try {
+              const analysis = await analyzeAudioBuffer(firstVideoAsset.src, 108);
+              if (analysis.peaks.length > 0) peaks = analysis.peaks;
+              if (analysis.duration > 0.2) audioDur = Number(analysis.duration.toFixed(2));
+            } catch {
+              // keep native video audio playback with fallback waveform
+            }
+            audioTrack = {
+              id: `audio-vid-${Date.now()}`,
+              name: `${firstVideoAsset.name} (${locale === 'ar' ? 'صوت الفيديو' : 'Video Audio'})`,
+              src: firstVideoAsset.src,
+              isAmbientSynth: false,
+              start: 0,
+              duration: audioDur,
+              volume: 1,
+              fadeIn: 0,
+              fadeOut: 0,
+              muted: false,
+              peaks,
+            };
+          }
+
+          setAssets((prev) => [...newAssets, ...prev]);
+          setIsPlaying(false);
+          setCurrentTime(0);
+          commitProject((prev) => ({
+            ...prev,
+            title: newAssets[0]?.name || prev.title,
+            aspectRatio: chosenAspect,
+            safeZone: chosenAspect === '9:16' ? 'reels' : 'none',
+            clips: newClips,
+            captions: [],
+            markers: [],
+            audio: audioTrack,
+            audio2: null,
+            primaryAudioVisible: true,
+          }));
+          setSelectedClipId(newClips[0]?.id ?? null);
+          setSelectedCaptionId(null);
+          setActiveTab('editor');
+          showToast(
+            locale === 'ar'
+              ? `تم فتح ${newAssets.length} ملف في المحرر بمقاس ${chosenAspect}`
+              : `Opened ${newAssets.length} item(s) at ${chosenAspect}`
+          );
         }}
       />
 
