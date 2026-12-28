@@ -39,14 +39,31 @@ export type SpeedRampId =
   | 'montage';
 
 export type CaptionStyleId =
-  | 'cinema'
   | 'bold-pop'
-  | 'neon-glow'
+  | 'neon-green'
   | 'modern-pill'
+  | 'white-pill'
+  | 'neon-glow'
+  | 'luxury-gold'
+  | 'breaking-red'
+  | 'cyan-glow'
+  | 'cinema'
+  | 'bold-stroke'
+  | 'fire-gradient'
+  | 'frosted-glass'
   | 'lower-third'
   | 'minimal';
 
-export type CaptionSfxType = 'none' | 'soft-pop' | 'whoosh' | 'click';
+export type CaptionSfxType =
+  | 'none'
+  | 'soft-pop'
+  | 'bubble-pop'
+  | 'whoosh'
+  | 'click'
+  | 'swoosh'
+  | 'ding'
+  | 'typewriter'
+  | 'sub-thump';
 
 export interface CaptionSfxSettings {
   enabled: boolean;

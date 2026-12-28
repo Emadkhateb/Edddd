@@ -17,6 +17,7 @@ import {
   CAPTION_SFX_OPTIONS,
   CAPTION_STYLES,
   DEFAULT_CAPTION_SFX,
+  PRO_CAPTION_TEMPLATE_IDS,
   UI_COPY,
   formatShortTime,
 } from '../data/presets';
@@ -27,6 +28,7 @@ import {
   Locale,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
+import { CaptionTemplatePreview } from './CaptionTemplatePreview';
 
 interface CaptionsViewProps {
   captions: CaptionItem[];
@@ -90,19 +92,14 @@ export function CaptionsView({
   const activeHighlight =
     primaryCaption?.highlightColor || activeTemplateMeta.defaultHighlight;
 
-  const heroTemplates = CAPTION_STYLES.filter((st) =>
-    (['bold-pop', 'cinema', 'neon-glow', 'modern-pill'] as CaptionStyleId[]).includes(st.id)
-  );
+  const heroTemplates = PRO_CAPTION_TEMPLATE_IDS.map((id) =>
+    CAPTION_STYLES.find((st) => st.id === id)
+  ).filter((st): st is NonNullable<typeof st> => Boolean(st));
   const extraTemplates = CAPTION_STYLES.filter((st) =>
     (['lower-third', 'minimal'] as CaptionStyleId[]).includes(st.id)
   );
 
-  const swatchList =
-    activeTemplateId === 'bold-pop' ||
-    activeTemplateId === 'neon-glow' ||
-    activeTemplateId === 'modern-pill'
-      ? CAPTION_ACCENT_SWATCHES[activeTemplateId]
-      : null;
+  const swatchList = CAPTION_ACCENT_SWATCHES[activeTemplateId] || null;
 
   const applyTemplateToAll = (
     styleId: CaptionStyleId,
@@ -278,7 +275,7 @@ export function CaptionsView({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {heroTemplates.map((tpl) => {
               const isSelected = activeTemplateId === tpl.id;
               const previewAccent = isSelected ? activeHighlight : tpl.defaultHighlight;
@@ -287,7 +284,7 @@ export function CaptionsView({
                   key={tpl.id}
                   type="button"
                   onClick={() => applyTemplateToAll(tpl.id)}
-                  className={`group text-start rounded-xl border p-3 transition-all flex flex-col gap-2.5 ${
+                  className={`group text-start rounded-xl border p-2.5 transition-all flex flex-col gap-2 ${
                     isSelected
                       ? 'bg-[#1A212C] border-[#E2C275] shadow-[0_0_0_1px_rgba(226,194,117,0.35)]'
                       : 'bg-[#0D1017] border-[rgba(148,163,184,0.14)] hover:border-[rgba(226,194,117,0.45)]'
@@ -295,58 +292,11 @@ export function CaptionsView({
                 >
                   {/* Visual mini preview */}
                   <div className="h-14 w-full rounded-lg bg-[#090A0F] border border-white/5 flex items-center justify-center overflow-hidden px-2 relative">
-                    {tpl.id === 'bold-pop' && (
-                      <div className="flex items-center gap-1 font-extrabold text-[13px] tracking-tight" style={{ fontFamily: '"Cairo", sans-serif' }}>
-                        <span className="text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                          {isAr ? 'اصنع' : 'Make'}
-                        </span>
-                        <span
-                          className="px-1.5 py-0.5 rounded-md text-[#090A0F] scale-110 shadow-md"
-                          style={{
-                            backgroundColor: previewAccent,
-                            boxShadow: `0 0 12px ${previewAccent}88`,
-                          }}
-                        >
-                          {isAr ? 'فيديو' : 'Reels'}
-                        </span>
-                        <span className="text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                          {isAr ? 'مذهل' : 'Pop'}
-                        </span>
-                      </div>
-                    )}
-                    {tpl.id === 'cinema' && (
-                      <div
-                        className="font-bold text-[14px] text-white"
-                        style={{
-                          fontFamily: '"Cairo", sans-serif',
-                          textShadow: '0 2px 10px rgba(0,0,0,0.95), 0 0 16px rgba(226,194,117,0.32)',
-                        }}
-                      >
-                        {isAr ? 'سينمائي أنيق' : 'Cinematic Glow'}
-                      </div>
-                    )}
-                    {tpl.id === 'neon-glow' && (
-                      <div
-                        className="font-extrabold text-[14px] text-white"
-                        style={{
-                          fontFamily: '"Cairo", sans-serif',
-                          textShadow: `0 0 6px ${previewAccent}, 0 0 16px ${previewAccent}, 0 0 24px ${previewAccent}aa`,
-                        }}
-                      >
-                        {isAr ? 'نيون متوهج' : 'Neon Glow'}
-                      </div>
-                    )}
-                    {tpl.id === 'modern-pill' && (
-                      <div
-                        className="px-3 py-1 rounded-full bg-[#151822]/85 border text-[12px] font-bold text-white shadow-sm"
-                        style={{
-                          fontFamily: '"Cairo", sans-serif',
-                          borderColor: `${previewAccent}88`,
-                        }}
-                      >
-                        {isAr ? 'البطاقة العصرية' : 'Modern Pill'}
-                      </div>
-                    )}
+                    <CaptionTemplatePreview
+                      styleId={tpl.id}
+                      accent={previewAccent}
+                      isAr={isAr}
+                    />
                     {isSelected && (
                       <span className="absolute top-1.5 end-1.5 w-4 h-4 rounded-full bg-[#E2C275] text-[#090A0F] flex items-center justify-center">
                         <Check className="w-3 h-3 stroke-[3]" />
@@ -355,7 +305,7 @@ export function CaptionsView({
                   </div>
 
                   <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-[#E6EDF3]">
+                    <div className="text-xs font-bold text-[#E6EDF3] truncate">
                       {isAr ? tpl.labelAr : tpl.labelEn}
                     </div>
                     <div className="text-[11px] text-[#8B949E] leading-snug line-clamp-2">
@@ -467,7 +417,7 @@ export function CaptionsView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {CAPTION_SFX_OPTIONS.map((opt) => {
               const selected = sfx.type === opt.id;
               return (
@@ -500,14 +450,15 @@ export function CaptionsView({
                   </div>
                   <button
                     type="button"
-                    aria-label={isAr ? `معاينة ${opt.labelAr}` : `Preview ${opt.labelEn}`}
+                    aria-label={isAr ? `تجربة ${opt.labelAr}` : `Preview ${opt.labelEn}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       previewCaptionSfx(opt.id, sfx.volume);
                     }}
-                    className="w-8 h-8 rounded-md bg-[#090A0F] border border-white/10 hover:border-[#E2C275] text-[#E2C275] flex items-center justify-center shrink-0"
+                    className="h-8 px-2.5 rounded-md bg-[#090A0F] border border-white/12 hover:bg-[#E2C275] hover:text-[#090A0F] text-[#E2C275] text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>{isAr ? 'تجربة' : 'Test'}</span>
                   </button>
                 </div>
               );
@@ -737,7 +688,10 @@ export function CaptionsView({
                       />
 
                       {(cap.style === 'bold-pop' ||
+                        cap.style === 'neon-green' ||
                         cap.style === 'neon-glow' ||
+                        cap.style === 'cyan-glow' ||
+                        cap.style === 'luxury-gold' ||
                         cap.style === 'modern-pill') && (
                         <input
                           type="color"
@@ -745,7 +699,7 @@ export function CaptionsView({
                           value={
                             cap.highlightColor ||
                             CAPTION_STYLES.find((s) => s.id === cap.style)?.defaultHighlight ||
-                            '#FFE500'
+                            '#FACC15'
                           }
                           onChange={(e) =>
                             onUpdateCaption(cap.id, { highlightColor: e.target.value })

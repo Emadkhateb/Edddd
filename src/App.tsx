@@ -1222,10 +1222,18 @@ export default function App() {
             ? ['hero-slow', 'slow-mo', 'ease-out']
             : ['ease-out', 'hero-slow', 'normal'];
       const validStyles: CaptionStyleId[] = [
-        'cinema',
         'bold-pop',
-        'neon-glow',
+        'neon-green',
         'modern-pill',
+        'white-pill',
+        'neon-glow',
+        'luxury-gold',
+        'breaking-red',
+        'cyan-glow',
+        'cinema',
+        'bold-stroke',
+        'fire-gradient',
+        'frosted-glass',
         'lower-third',
         'minimal',
       ];
@@ -1501,7 +1509,7 @@ export default function App() {
                     ? features.captionHighlight
                     : undefined) ||
                   styleMeta?.defaultHighlight ||
-                  '#FFE500';
+                  '#FACC15';
                 return {
                   id: `ai-cap-${stamp}-${i}`,
                   text: c.text.trim(),
@@ -2950,6 +2958,34 @@ export default function App() {
           onDetectSilence={handleDetectSilence}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
+          onUpdateAllCaptions={(patch) => {
+            commitProject((prev) => ({
+              ...prev,
+              captions: prev.captions.map((c) => ({ ...c, ...patch })),
+            }));
+          }}
+          onApplyCaptionTemplateAll={(style, highlightColor, color) => {
+            commitProject((prev) => ({
+              ...prev,
+              captions: prev.captions.map((c) => ({
+                ...c,
+                style,
+                ...(highlightColor ? { highlightColor } : {}),
+                ...(color ? { color } : {}),
+              })),
+            }));
+          }}
+          onUpdateCaptionSfx={(patch) => {
+            commitProject((prev) => ({
+              ...prev,
+              captionSfx: {
+                ...DEFAULT_CAPTION_SFX,
+                ...(prev.captionSfx || {}),
+                ...patch,
+              },
+            }));
+          }}
+          onDeleteCaption={handleDeleteCaption}
           onSelectClip={(id) => {
             setSelectedClipId(id);
             setSelectedCaptionId(null);

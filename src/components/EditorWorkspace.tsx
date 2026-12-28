@@ -21,6 +21,8 @@ import {
   AspectRatio,
   AudioTrackState,
   CaptionItem,
+  CaptionSfxSettings,
+  CaptionStyleId,
   InspectorTab,
   Locale,
   MediaAsset,
@@ -29,6 +31,7 @@ import {
   TransitionType,
   VideoClip,
 } from '../types/editor';
+import { CaptionsBottomSheet } from './CaptionsBottomSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
 import { Timeline } from './Timeline';
@@ -79,6 +82,14 @@ interface EditorWorkspaceProps {
   onDetectSilence: () => void;
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
+  onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
+  onApplyCaptionTemplateAll?: (
+    style: CaptionStyleId,
+    highlightColor?: string,
+    color?: string
+  ) => void;
+  onUpdateCaptionSfx?: (patch: Partial<CaptionSfxSettings>) => void;
+  onDeleteCaption?: (id: string) => void;
   onSelectClip: (id: string) => void;
   onSelectCaption: (id: string | null) => void;
   onUpdateClip: (id: string, updater: (clip: VideoClip) => VideoClip) => void;
@@ -177,6 +188,10 @@ export function EditorWorkspace({
   onDetectSilence,
   onAddCaption,
   onUpdateCaption,
+  onUpdateAllCaptions,
+  onApplyCaptionTemplateAll,
+  onUpdateCaptionSfx,
+  onDeleteCaption,
   onSelectClip,
   onSelectCaption,
   onUpdateClip,
@@ -214,6 +229,7 @@ export function EditorWorkspace({
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [proTimelineOpen, setProTimelineOpen] = useState(false);
+  const [captionsSheetOpen, setCaptionsSheetOpen] = useState(false);
   const [quickPopover, setQuickPopover] = useState<'none' | 'aspect' | 'bg'>('none');
   const [stageBg, setStageBg] = useState<string>('#090A0F');
   const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
@@ -222,6 +238,8 @@ export function EditorWorkspace({
 
   useEffect(() => {
     if (autoOpenSheetNonce > 0) {
+      setCaptionsSheetOpen(false);
+      setProTimelineOpen(false);
       setSheetOpen(true);
     }
   }, [autoOpenSheetNonce]);
@@ -379,7 +397,15 @@ export function EditorWorkspace({
 
   const openInspectorSheet = (tab: InspectorTab) => {
     onInspectorTabChange(tab);
+    setCaptionsSheetOpen(false);
+    setProTimelineOpen(false);
     setSheetOpen(true);
+  };
+
+  const openCaptionsSheet = () => {
+    setSheetOpen(false);
+    setProTimelineOpen(false);
+    setCaptionsSheetOpen(true);
   };
 
   const handleAudioPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -432,7 +458,16 @@ export function EditorWorkspace({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setProTimelineOpen((v) => !v)}
+            onClick={() =>
+              setProTimelineOpen((v) => {
+                const next = !v;
+                if (next) {
+                  setSheetOpen(false);
+                  setCaptionsSheetOpen(false);
+                }
+                return next;
+              })
+            }
             className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors ${
               proTimelineOpen
                 ? 'bg-[#E2C275]/15 border-[#E2C275]/60 text-[#E2C275]'
@@ -772,7 +807,7 @@ export function EditorWorkspace({
         <div className="mt-1.5 flex items-center justify-center gap-2 px-16">
           <button
             type="button"
-            onClick={onOpenCaptions}
+            onClick={openCaptionsSheet}
             className="h-7.5 px-3.5 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-[11px] font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -956,6 +991,10 @@ export function EditorWorkspace({
             openInspectorSheet('motion');
             return;
           }
+          if (action === 'caption-styles' || action === 'edit-captions') {
+            openCaptionsSheet();
+            return;
+          }
           if (action === 'ai-auto') {
             onOpenAiModal();
             return;
@@ -966,11 +1005,7 @@ export function EditorWorkspace({
           }
           // Sensible direct fallbacks
           if (action === 'add-text') onAddCaption();
-          else if (
-            action === 'edit-captions' ||
-            action === 'caption-styles' ||
-            action === 'auto-captions'
-          ) {
+          else if (action === 'auto-captions') {
             onOpenCaptions();
           } else {
             openInspectorSheet('color');
@@ -1109,6 +1144,44 @@ export function EditorWorkspace({
           </div>
         </div>
       )}
+
+      {/* Slide-Up Captions & Templates Bottom Sheet */}
+      <CaptionsBottomSheet
+        open={captionsSheetOpen}
+        captions={project.captions}
+        currentTime={currentTime}
+        selectedCaptionId={selectedCaptionId}
+        captionSfx={project.captionSfx}
+        locale={locale}
+        onClose={() => setCaptionsSheetOpen(false)}
+        onOpenFullStudio={onOpenCaptions}
+        onSeek={onSeek}
+        onSelectCaption={(id) => onSelectCaption(id)}
+        onAddCaption={onAddCaption}
+        onUpdateCaption={onUpdateCaption}
+        onUpdateAllCaptions={(patch) => {
+          if (onUpdateAllCaptions) {
+            onUpdateAllCaptions(patch);
+          } else {
+            project.captions.forEach((c) => onUpdateCaption(c.id, patch));
+          }
+        }}
+        onApplyTemplateAll={(style, highlightColor, color) => {
+          if (onApplyCaptionTemplateAll) {
+            onApplyCaptionTemplateAll(style, highlightColor, color);
+          } else {
+            project.captions.forEach((c) =>
+              onUpdateCaption(c.id, {
+                style,
+                ...(highlightColor ? { highlightColor } : {}),
+                ...(color ? { color } : {}),
+              })
+            );
+          }
+        }}
+        onUpdateCaptionSfx={(patch) => onUpdateCaptionSfx?.(patch)}
+        onDeleteCaption={(id) => onDeleteCaption?.(id)}
+      />
     </div>
   );
 }

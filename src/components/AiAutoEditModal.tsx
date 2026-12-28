@@ -204,10 +204,10 @@ export function AiAutoEditModal({
     autoMarkers: true,
     addCtaCard: true,
     captionStyle: 'auto',
-    captionHighlight: '#FFE500',
+    captionHighlight: '#FACC15',
     captionSfxEnabled: true,
     captionSfxType: 'soft-pop',
-    captionSfxVolume: 0.45,
+    captionSfxVolume: 1.0,
     captionSfxTrigger: 'line',
   });
 
@@ -312,18 +312,18 @@ export function AiAutoEditModal({
       const meta = CAPTION_STYLES.find((s) => s.id === selected);
       return {
         style: selected,
-        highlightColor: features.captionHighlight || meta?.defaultHighlight || '#FFE500',
+        highlightColor: features.captionHighlight || meta?.defaultHighlight || '#FACC15',
       };
     }
     const lowerMood = mood.toLowerCase();
     if (mood.includes('حماسي') || lowerMood.includes('energetic')) {
-      return { style: 'bold-pop', highlightColor: '#FFE500' };
+      return { style: 'bold-pop', highlightColor: '#FACC15' };
     }
     if (mood.includes('سينمائي') || lowerMood.includes('cinematic')) {
-      return { style: 'cinema', highlightColor: '#E2C275' };
+      return { style: 'cinema', highlightColor: '#FFFFFF' };
     }
     if (mood.includes('عصري') || lowerMood.includes('modern') || lowerMood.includes('punchy')) {
-      return { style: 'neon-glow', highlightColor: '#C084FC' };
+      return { style: 'neon-glow', highlightColor: '#A855F7' };
     }
     if (
       mood.includes('دافئ') ||
@@ -332,11 +332,11 @@ export function AiAutoEditModal({
       lowerMood.includes('calm') ||
       lowerMood.includes('documentary')
     ) {
-      return { style: 'modern-pill', highlightColor: '#E2C275' };
+      return { style: 'modern-pill', highlightColor: '#FFFFFF' };
     }
     return {
       style: features.wordByWord ? 'bold-pop' : 'cinema',
-      highlightColor: features.wordByWord ? '#FFE500' : '#E2C275',
+      highlightColor: features.wordByWord ? '#FACC15' : '#FFFFFF',
     };
   };
 
@@ -1046,8 +1046,8 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                   >
                     {isAr ? 'تلقائي حسب المزاج' : 'Auto (Mood)'}
                   </button>
-                  {CAPTION_STYLES.filter((s) =>
-                    (['bold-pop', 'cinema', 'neon-glow', 'modern-pill'] as CaptionStyleId[]).includes(s.id)
+                  {CAPTION_STYLES.filter(
+                    (s) => s.id !== 'lower-third' && s.id !== 'minimal'
                   ).map((st) => {
                     const active = features.captionStyle === st.id;
                     return (
@@ -1073,11 +1073,11 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                     );
                   })}
                 </div>
-                {(features.captionStyle === 'bold-pop' ||
-                  features.captionStyle === 'neon-glow' ||
-                  features.captionStyle === 'modern-pill') && (
+                {features.captionStyle &&
+                  features.captionStyle !== 'auto' &&
+                  CAPTION_ACCENT_SWATCHES[features.captionStyle] && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {CAPTION_ACCENT_SWATCHES[features.captionStyle].map((sw) => {
+                    {(CAPTION_ACCENT_SWATCHES[features.captionStyle] || []).map((sw) => {
                       const active =
                         (features.captionHighlight || '').toLowerCase() === sw.color.toLowerCase();
                       return (
@@ -1121,7 +1121,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                       if (next) {
                         previewCaptionSfx(
                           features.captionSfxType || 'soft-pop',
-                          features.captionSfxVolume ?? 0.45
+                          features.captionSfxVolume ?? 1.0
                         );
                       }
                     }}
@@ -1151,7 +1151,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                                 captionSfxType: opt.id,
                                 captionSfxEnabled: true,
                               }));
-                              previewCaptionSfx(opt.id, features.captionSfxVolume ?? 0.45);
+                              previewCaptionSfx(opt.id, features.captionSfxVolume ?? 1.0);
                             }}
                             className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold ${
                               active
@@ -1197,7 +1197,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                           min={0}
                           max={1.5}
                           step={0.05}
-                          value={features.captionSfxVolume ?? 0.45}
+                          value={features.captionSfxVolume ?? 1.0}
                           onChange={(e) =>
                             setFeatures((prev) => ({
                               ...prev,
@@ -1206,8 +1206,8 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                           }
                           className="studio-range flex-1"
                         />
-                        <span dir="ltr" className="font-mono text-[11px] text-[#E2C275] w-9 text-end">
-                          {Math.round((features.captionSfxVolume ?? 0.45) * 100)}%
+                        <span dir="ltr" className="font-mono text-[11px] text-[#E2C275] w-10 text-end">
+                          {Math.round((features.captionSfxVolume ?? 1.0) * 100)}%
                         </span>
                       </label>
                     </div>

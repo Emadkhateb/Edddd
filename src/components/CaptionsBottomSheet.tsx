@@ -1,0 +1,614 @@
+import React, { useMemo, useRef } from 'react';
+import {
+  Check,
+  ExternalLink,
+  Play,
+  Plus,
+  Sparkles,
+  Trash2,
+  Type,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  CAPTION_ACCENT_SWATCHES,
+  CAPTION_SFX_OPTIONS,
+  CAPTION_STYLES,
+  DEFAULT_CAPTION_SFX,
+  PRO_CAPTION_TEMPLATE_IDS,
+  formatShortTime,
+} from '../data/presets';
+import {
+  CaptionItem,
+  CaptionSfxSettings,
+  CaptionStyleId,
+  Locale,
+} from '../types/editor';
+import { previewCaptionSfx } from '../utils/captionSfx';
+import { CaptionTemplatePreview } from './CaptionTemplatePreview';
+
+interface CaptionsBottomSheetProps {
+  open: boolean;
+  captions: CaptionItem[];
+  currentTime: number;
+  selectedCaptionId: string | null;
+  captionSfx?: CaptionSfxSettings;
+  locale: Locale;
+  onClose: () => void;
+  onOpenFullStudio: () => void;
+  onSeek: (time: number) => void;
+  onSelectCaption: (id: string) => void;
+  onAddCaption: () => void;
+  onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
+  onUpdateAllCaptions: (patch: Partial<CaptionItem>) => void;
+  onApplyTemplateAll: (
+    style: CaptionStyleId,
+    highlightColor?: string,
+    color?: string
+  ) => void;
+  onUpdateCaptionSfx: (patch: Partial<CaptionSfxSettings>) => void;
+  onDeleteCaption: (id: string) => void;
+}
+
+const EXTRA_TEMPLATES: {
+  id: CaptionStyleId;
+  titleAr: string;
+  titleEn: string;
+}[] = [
+  { id: 'lower-third', titleAr: 'شريط تعريفي', titleEn: 'Lower Third' },
+  { id: 'minimal', titleAr: 'نص بسيط', titleEn: 'Minimal' },
+];
+
+export function CaptionsBottomSheet({
+  open,
+  captions,
+  currentTime,
+  selectedCaptionId,
+  captionSfx,
+  locale,
+  onClose,
+  onOpenFullStudio,
+  onSeek,
+  onSelectCaption,
+  onAddCaption,
+  onUpdateCaption,
+  onUpdateAllCaptions,
+  onApplyTemplateAll,
+  onUpdateCaptionSfx,
+  onDeleteCaption,
+}: CaptionsBottomSheetProps) {
+  const isAr = locale === 'ar';
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const templatesRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
+
+  const sorted = useMemo(
+    () => [...captions].sort((a, b) => a.start - b.start),
+    [captions]
+  );
+
+  if (!open) return null;
+
+  const sfx: CaptionSfxSettings = {
+    ...DEFAULT_CAPTION_SFX,
+    ...(captionSfx || {}),
+  };
+
+  const primary =
+    captions.find((c) => c.id === selectedCaptionId) || sorted[0] || null;
+  const activeStyle: CaptionStyleId = primary?.style || 'bold-pop';
+  const activeStyleMeta =
+    CAPTION_STYLES.find((s) => s.id === activeStyle) || CAPTION_STYLES[0];
+  const activeHighlight =
+    primary?.highlightColor || activeStyleMeta.defaultHighlight;
+  const activeFontScale = primary?.fontScale ?? 1;
+  const activePosY = primary?.positionY ?? 82;
+
+  const proTemplates = PRO_CAPTION_TEMPLATE_IDS.map((id) =>
+    CAPTION_STYLES.find((st) => st.id === id)
+  ).filter((st): st is NonNullable<typeof st> => Boolean(st));
+
+  const swatchList = CAPTION_ACCENT_SWATCHES[activeStyle] || null;
+
+  const scrollToSection = (ref: React.RefObject<HTMLDivElement | null>) => {
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const positionPresets = [
+    { id: 'top', labelAr: 'أعلى', labelEn: 'Top', y: 22 },
+    { id: 'mid', labelAr: 'وسط', labelEn: 'Middle', y: 52 },
+    { id: 'bottom', labelAr: 'أسفل', labelEn: 'Bottom', y: 82 },
+  ];
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-40 h-[64dvh] max-h-[680px] bg-[#0F1118] border-t border-white/15 rounded-t-3xl shadow-[0_-12px_40px_rgba(0,0,0,0.78)] flex flex-col overflow-hidden"
+      role="dialog"
+      aria-modal="false"
+      aria-label={isAr ? 'أنماط الترجمة والنصوص' : 'Caption Styles & Lines'}
+    >
+      {/* Drag Handle + Header */}
+      <div className="shrink-0 pt-2 pb-2 px-4 border-b border-white/8 bg-[#12151E]">
+        <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-2" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-[#E2C275] shrink-0" />
+            <h2 className="text-sm font-extrabold text-white truncate">
+              {isAr ? 'أنماط الترجمة والأصوات' : 'Caption Styles & SFX'}
+            </h2>
+            <span className="px-2 py-0.5 rounded-full bg-[#4FD1C5]/15 border border-[#4FD1C5]/35 text-[10px] font-bold text-[#4FD1C5] font-mono tabular-nums shrink-0">
+              {isAr ? `${sorted.length} جملة` : `${sorted.length}`}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onAddCaption}
+              className="h-8 px-2.5 rounded-xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isAr ? 'جملة' : 'Add'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenFullStudio();
+              }}
+              title={isAr ? 'استوديو الترجمة الكامل (SRT / تفريغ تلقائي)' : 'Full Caption Studio'}
+              className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/12 flex items-center justify-center text-[#B8BFCE] hover:text-white"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+              className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/12 flex items-center justify-center text-[#B8BFCE] hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Quick Jump Chips */}
+        <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => scrollToSection(templatesRef)}
+            className="h-7 px-3 rounded-lg bg-[#1A1F2C] border border-white/10 text-[11px] font-semibold text-[#E6EDF3] hover:border-[#E2C275]/60 whitespace-nowrap"
+          >
+            {isAr ? `القوالب (${proTemplates.length})` : `Templates (${proTemplates.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection(controlsRef)}
+            className="h-7 px-3 rounded-lg bg-[#1A1F2C] border border-white/10 text-[11px] font-semibold text-[#E6EDF3] hover:border-[#E2C275]/60 whitespace-nowrap"
+          >
+            {isAr ? 'الأصوات الحركية (8) والحجم' : 'SFX (8) & Size'}
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection(linesRef)}
+            className="h-7 px-3 rounded-lg bg-[#1A1F2C] border border-white/10 text-[11px] font-semibold text-[#E6EDF3] hover:border-[#E2C275]/60 whitespace-nowrap"
+          >
+            {isAr ? `تعديل الجمل (${sorted.length})` : `Edit Lines (${sorted.length})`}
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div
+        ref={scrollRef}
+        className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3.5 space-y-4 pb-safe"
+      >
+        {/* 1) All 12 Pro Caption Templates */}
+        <section ref={templatesRef} className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-extrabold text-[#E2C275]">
+              {isAr
+                ? '1. قوالب الكتابة العصرية (12 قالباً — تطبيق فوري)'
+                : '1. Caption Templates (12 Styles — 1-Tap Apply)'}
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {proTemplates.map((tpl) => {
+              const selected = activeStyle === tpl.id;
+              const accent = selected ? activeHighlight : tpl.defaultHighlight;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() =>
+                    onApplyTemplateAll(tpl.id, tpl.defaultHighlight, tpl.defaultColor)
+                  }
+                  className={`relative text-start rounded-2xl border p-2 transition-all flex flex-col gap-1.5 ${
+                    selected
+                      ? 'bg-[#1B202E] border-[#E2C275] shadow-[0_0_0_1px_rgba(226,194,117,0.38)]'
+                      : 'bg-[#131620] border-white/10 hover:border-[#E2C275]/45'
+                  }`}
+                >
+                  <div className="h-11 w-full rounded-xl bg-[#090A0F] border border-white/5 flex items-center justify-center px-1.5 overflow-hidden relative">
+                    <CaptionTemplatePreview
+                      styleId={tpl.id}
+                      accent={accent}
+                      isAr={isAr}
+                      compact
+                    />
+                    {selected && (
+                      <span className="absolute top-1 end-1 w-4 h-4 rounded-full bg-[#E2C275] text-[#090A0F] flex items-center justify-center">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="px-0.5">
+                    <div className="text-[11px] font-extrabold text-[#F1F5F9] leading-tight truncate">
+                      {isAr ? tpl.labelAr : tpl.labelEn}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Accent color swatches + secondary templates */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {swatchList &&
+                swatchList.map((sw) => {
+                  const active =
+                    activeHighlight.toLowerCase() === sw.color.toLowerCase();
+                  return (
+                    <button
+                      key={sw.color}
+                      type="button"
+                      onClick={() => onApplyTemplateAll(activeStyle, sw.color)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#1D2230] border-[#E2C275] text-white'
+                          : 'bg-[#090A0F] border-white/10 text-[#98A0B3]'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/30"
+                        style={{ backgroundColor: sw.color }}
+                      />
+                      <span>{sw.labelAr}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {EXTRA_TEMPLATES.map((tpl) => {
+                const selected = activeStyle === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => onApplyTemplateAll(tpl.id)}
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+                      selected
+                        ? 'bg-[#E2C275]/15 border-[#E2C275] text-[#E2C275]'
+                        : 'bg-[#090A0F] border-white/10 text-[#8B949E]'
+                    }`}
+                  >
+                    {isAr ? tpl.titleAr : tpl.titleEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 2) 8 Loud & Crisp Caption Motion SFX + Font Size + Position */}
+        <section
+          ref={controlsRef}
+          className="p-3.5 rounded-2xl bg-[#131620] border border-white/10 space-y-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {sfx.enabled && sfx.type !== 'none' ? (
+                <Volume2 className="w-4 h-4 text-[#E2C275] shrink-0" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-[#8B949E] shrink-0" />
+              )}
+              <h3 className="text-xs font-extrabold text-[#E2C275] truncate">
+                {isAr ? '2. المؤثرات الصوتية الحركية (8 أصوات)' : '2. Motion SFX (8 Sounds)'}
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextEnabled = !sfx.enabled;
+                const nextType = sfx.type === 'none' ? 'soft-pop' : sfx.type;
+                onUpdateCaptionSfx({ enabled: nextEnabled, type: nextType });
+                if (nextEnabled) {
+                  previewCaptionSfx(nextType, sfx.volume);
+                }
+              }}
+              className={`h-8 px-3 rounded-xl border text-[11px] font-extrabold transition-colors shrink-0 ${
+                sfx.enabled
+                  ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                  : 'bg-[#090A0F] border-white/15 text-[#98A0B3]'
+              }`}
+            >
+              {sfx.enabled ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'معطّل' : 'OFF'}
+            </button>
+          </div>
+
+          {/* 8 Crisp SFX cards with explicit "تجربة الصوت" button */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {CAPTION_SFX_OPTIONS.map((opt) => {
+              const active = sfx.type === opt.id && sfx.enabled;
+              return (
+                <div
+                  key={opt.id}
+                  onClick={() => {
+                    onUpdateCaptionSfx({ enabled: true, type: opt.id });
+                    previewCaptionSfx(opt.id, sfx.volume);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onUpdateCaptionSfx({ enabled: true, type: opt.id });
+                      previewCaptionSfx(opt.id, sfx.volume);
+                    }
+                  }}
+                  className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#1D2230] border-[#E2C275]'
+                      : 'bg-[#090A0F] border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className={`text-[11px] font-bold truncate ${active ? 'text-[#E2C275]' : 'text-[#E6EDF3]'}`}>
+                      {isAr ? opt.labelAr : opt.labelEn}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      previewCaptionSfx(opt.id, sfx.volume);
+                    }}
+                    className="h-7 px-2 rounded-lg bg-[#161A26] hover:bg-[#E2C275] hover:text-[#090A0F] border border-white/12 text-[#E2C275] text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors"
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>{isAr ? 'تجربة الصوت' : 'Test'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <div className="inline-flex rounded-lg bg-[#090A0F] border border-white/10 p-0.5 shrink-0">
+              {(
+                [
+                  { id: 'line', label: isAr ? 'كل جملة' : 'Line' },
+                  { id: 'word', label: isAr ? 'كل كلمة' : 'Word' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => onUpdateCaptionSfx({ trigger: mode.id })}
+                  className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold ${
+                    sfx.trigger === mode.id
+                      ? 'bg-[#E2C275] text-[#090A0F]'
+                      : 'text-[#8B949E]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 flex-1 min-w-[160px]">
+              <span className="text-[#8B949E] whitespace-nowrap">
+                {isAr ? 'قوة الصوت' : 'SFX Vol'}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={sfx.volume}
+                onChange={(e) =>
+                  onUpdateCaptionSfx({ volume: Number(e.target.value) })
+                }
+                className="studio-range flex-1"
+              />
+              <span dir="ltr" className="font-mono text-[#E2C275] font-bold w-10 text-end">
+                {Math.round(sfx.volume * 100)}%
+              </span>
+            </label>
+          </div>
+
+          {/* Font Scale & Position */}
+          <div className="border-t border-white/8 pt-3 space-y-3">
+            <label className="flex items-center gap-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-[#D6DCE8] font-semibold whitespace-nowrap w-20">
+                <Type className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                <span>{isAr ? 'حجم الخط' : 'Font Size'}</span>
+              </span>
+              <input
+                type="range"
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                value={activeFontScale}
+                onChange={(e) =>
+                  onUpdateAllCaptions({ fontScale: Number(e.target.value) })
+                }
+                className="studio-range flex-1"
+              />
+              <span
+                dir="ltr"
+                className="font-mono tabular-nums text-[#E2C275] font-bold w-11 text-end"
+              >
+                {activeFontScale.toFixed(2)}x
+              </span>
+            </label>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#D6DCE8] font-semibold">
+                  {isAr ? 'مكان الترجمة' : 'Position'}
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {positionPresets.map((pos) => {
+                    const isNear = Math.abs(activePosY - pos.y) <= 6;
+                    return (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        onClick={() => onUpdateAllCaptions({ positionY: pos.y })}
+                        className={`h-7 px-3 rounded-lg border text-[11px] font-bold transition-colors ${
+                          isNear
+                            ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                            : 'bg-[#090A0F] border-white/10 text-[#B8BFCE] hover:border-white/25'
+                        }`}
+                      >
+                        {isAr ? pos.labelAr : pos.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="flex items-center gap-3 text-xs">
+                <span className="text-[#8B949E] text-[11px] whitespace-nowrap w-20">
+                  {isAr ? 'ضبط دقيق' : 'Fine Y'}
+                </span>
+                <input
+                  type="range"
+                  min={15}
+                  max={92}
+                  step={1}
+                  value={activePosY}
+                  onChange={(e) =>
+                    onUpdateAllCaptions({ positionY: Number(e.target.value) })
+                  }
+                  className="studio-range flex-1"
+                />
+                <span
+                  dir="ltr"
+                  className="font-mono tabular-nums text-[#E2C275] font-bold w-11 text-end"
+                >
+                  {activePosY}%
+                </span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        {/* 3) All Caption Lines List for Manual Editing */}
+        <section ref={linesRef} className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-extrabold text-[#E2C275]">
+              {isAr
+                ? `3. تعديل جمل الترجمة يدوياً (${sorted.length})`
+                : `3. Edit Captions Manually (${sorted.length})`}
+            </h3>
+            <button
+              type="button"
+              onClick={onAddCaption}
+              className="text-[11px] font-semibold text-[#4FD1C5] hover:underline inline-flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" />
+              <span>{isAr ? 'إضافة جملة' : 'Add line'}</span>
+            </button>
+          </div>
+
+          {sorted.length === 0 ? (
+            <div className="p-6 rounded-2xl bg-[#131620] border border-white/10 text-center space-y-2.5">
+              <p className="text-xs text-[#8B949E]">
+                {isAr
+                  ? 'لا توجد جمل ترجمة بعد. يمكنك إضافة جملة جديدة أو فتح الاستوديو لتفريغ كلام الفيديو تلقائياً.'
+                  : 'No caption lines yet. Add a line or open full studio to auto-transcribe.'}
+              </p>
+              <button
+                type="button"
+                onClick={onAddCaption}
+                className="h-8 px-4 rounded-xl bg-[#E2C275] text-[#090A0F] text-xs font-bold"
+              >
+                {isAr ? 'إضافة أول جملة' : 'Add first caption'}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {sorted.map((cap, idx) => {
+                const isActive =
+                  currentTime >= cap.start && currentTime <= cap.end;
+                return (
+                  <div
+                    key={cap.id}
+                    onClick={() => onSelectCaption(cap.id)}
+                    className={`p-2.5 rounded-xl border transition-colors flex flex-col gap-1.5 ${
+                      isActive
+                        ? 'bg-[#1B202E] border-[#E2C275]/70'
+                        : 'bg-[#131620] border-white/8 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span className="font-mono tabular-nums text-[#8B949E] w-5">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectCaption(cap.id);
+                            onSeek(cap.start + 0.05);
+                          }}
+                          dir="ltr"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#090A0F] text-[#E2C275] font-mono tabular-nums hover:bg-[#232838]"
+                        >
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                          <span>{formatShortTime(cap.start)}</span>
+                          <span className="text-white/30">–</span>
+                          <span>{formatShortTime(cap.end)}</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label={isAr ? 'حذف الجملة' : 'Delete line'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteCaption(cap.id);
+                        }}
+                        className="p-1 rounded-lg text-[#8B949E] hover:text-rose-400 hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={cap.text}
+                      onFocus={() => onSelectCaption(cap.id)}
+                      onChange={(e) =>
+                        onUpdateCaption(cap.id, { text: e.target.value })
+                      }
+                      className="w-full h-9 px-3 rounded-lg bg-[#090A0F] border border-white/10 text-xs text-white focus:outline-none focus:border-[#E2C275]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

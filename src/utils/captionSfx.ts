@@ -1,7 +1,7 @@
 import { CaptionItem, CaptionSfxType } from '../types/editor';
 
 let sharedPreviewCtx: AudioContext | null = null;
-let noiseBufferCache: WeakMap<BaseAudioContext, AudioBuffer> = new WeakMap();
+const noiseBufferCache: WeakMap<BaseAudioContext, AudioBuffer> = new WeakMap();
 
 function getPreviewAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -21,126 +21,259 @@ function getPreviewAudioContext(): AudioContext | null {
 function getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const existing = noiseBufferCache.get(ctx);
   if (existing) return existing;
-  const length = Math.max(1, Math.floor(ctx.sampleRate * 0.25));
+  const length = Math.max(1, Math.floor(ctx.sampleRate * 0.4));
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buffer.getChannelData(0);
-  // Subtle pink-ish noise for smoother whoosh/tick textures
+  // Crisp broadband + warm pink mix for energetic whoosh/click/typewriter textures
   let b0 = 0;
   let b1 = 0;
   for (let i = 0; i < length; i++) {
     const white = Math.random() * 2 - 1;
-    b0 = 0.96 * b0 + white * 0.08;
-    b1 = 0.85 * b1 + white * 0.16;
-    data[i] = Math.max(-1, Math.min(1, b0 + b1 + white * 0.28));
+    b0 = 0.94 * b0 + white * 0.1;
+    b1 = 0.8 * b1 + white * 0.2;
+    data[i] = Math.max(-1, Math.min(1, b0 + b1 + white * 0.45));
   }
   noiseBufferCache.set(ctx, buffer);
   return buffer;
 }
 
 /**
- * Plays a crisp, synthesized EditFast-style caption motion sound directly into any AudioContext destination.
- * Works identically during live Preview and inside MediaRecorder Export AudioContext!
+ * Plays 1 of 8 loud, crisp synthesized motion SFX directly into any AudioContext destination.
+ * Base Gain = 1.0 (0%..150% user slider maps cleanly with zero clipping).
  */
 export function triggerCaptionSfx(
   ctx: BaseAudioContext,
   destination: AudioNode,
   type: CaptionSfxType,
-  volume = 0.45,
+  volume = 1.0,
   when?: number
 ): void {
   if (type === 'none' || volume <= 0.005) return;
   const startAt = Math.max(ctx.currentTime, when ?? ctx.currentTime);
   const vol = Math.max(0, Math.min(1.5, volume));
 
+  // Route through a fast master gain (with mild soft ceiling at high slider settings)
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(Math.min(1.35, vol), startAt);
+  master.connect(destination);
+
   try {
     if (type === 'soft-pop') {
-      // Soft EditFast "tch / pop" bubble sound
+      // Loud & crisp "Tch / Pop"
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(590, startAt);
-      osc.frequency.exponentialRampToValueAtTime(165, startAt + 0.055);
-      gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.linearRampToValueAtTime(0.32 * vol, startAt + 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.068);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, startAt);
+      osc.frequency.exponentialRampToValueAtTime(165, startAt + 0.075);
+      gain.gain.setValueAtTime(0.001, startAt);
+      gain.gain.linearRampToValueAtTime(0.85, startAt + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.085);
       osc.connect(gain);
-      gain.connect(destination);
+      gain.connect(master);
       osc.start(startAt);
-      osc.stop(startAt + 0.075);
+      osc.stop(startAt + 0.095);
 
-      // Tiny airy "tch" transient on top
       const nSrc = ctx.createBufferSource();
       nSrc.buffer = getNoiseBuffer(ctx);
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.setValueAtTime(3400, startAt);
+      hp.frequency.setValueAtTime(2800, startAt);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.0001, startAt);
-      nGain.gain.linearRampToValueAtTime(0.14 * vol, startAt + 0.003);
-      nGain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.022);
+      nGain.gain.setValueAtTime(0.001, startAt);
+      nGain.gain.linearRampToValueAtTime(0.75, startAt + 0.002);
+      nGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.04);
       nSrc.connect(hp);
       hp.connect(nGain);
-      nGain.connect(destination);
+      nGain.connect(master);
       nSrc.start(startAt);
-      nSrc.stop(startAt + 0.03);
+      nSrc.stop(startAt + 0.048);
+    } else if (type === 'bubble-pop') {
+      // Bouncy hollow upward pitch bubble pop
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(230, startAt);
+      osc.frequency.exponentialRampToValueAtTime(1080, startAt + 0.085);
+      gain.gain.setValueAtTime(0.001, startAt);
+      gain.gain.linearRampToValueAtTime(0.95, startAt + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.11);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(startAt);
+      osc.stop(startAt + 0.12);
+
+      // Little harmonic overtone sparkle
+      const over = ctx.createOscillator();
+      const oGain = ctx.createGain();
+      over.type = 'sine';
+      over.frequency.setValueAtTime(460, startAt);
+      over.frequency.exponentialRampToValueAtTime(1850, startAt + 0.07);
+      oGain.gain.setValueAtTime(0.001, startAt);
+      oGain.gain.linearRampToValueAtTime(0.38, startAt + 0.006);
+      oGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.075);
+      over.connect(oGain);
+      oGain.connect(master);
+      over.start(startAt);
+      over.stop(startAt + 0.085);
     } else if (type === 'whoosh') {
-      // Quick airy whoosh sweep for sentence transitions
+      // Strong fast air whoosh sweep
       const nSrc = ctx.createBufferSource();
       nSrc.buffer = getNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.setValueAtTime(1.4, startAt);
-      bp.frequency.setValueAtTime(360, startAt);
-      bp.frequency.exponentialRampToValueAtTime(2500, startAt + 0.065);
-      bp.frequency.exponentialRampToValueAtTime(720, startAt + 0.16);
+      bp.Q.setValueAtTime(1.15, startAt);
+      bp.frequency.setValueAtTime(260, startAt);
+      bp.frequency.exponentialRampToValueAtTime(3200, startAt + 0.085);
+      bp.frequency.exponentialRampToValueAtTime(480, startAt + 0.22);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.linearRampToValueAtTime(0.36 * vol, startAt + 0.055);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.17);
+      gain.gain.setValueAtTime(0.001, startAt);
+      gain.gain.linearRampToValueAtTime(1.0, startAt + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.24);
 
       nSrc.connect(bp);
       bp.connect(gain);
-      gain.connect(destination);
+      gain.connect(master);
       nSrc.start(startAt);
-      nSrc.stop(startAt + 0.185);
+      nSrc.stop(startAt + 0.26);
     } else if (type === 'click') {
-      // Crisp digital typewriter tick
+      // Sharp crisp digital UI click
       const nSrc = ctx.createBufferSource();
       nSrc.buffer = getNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.setValueAtTime(3.2, startAt);
-      bp.frequency.setValueAtTime(2400, startAt);
+      bp.Q.setValueAtTime(2.6, startAt);
+      bp.frequency.setValueAtTime(3400, startAt);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.0001, startAt);
-      nGain.gain.linearRampToValueAtTime(0.42 * vol, startAt + 0.002);
-      nGain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.022);
+      nGain.gain.setValueAtTime(0.001, startAt);
+      nGain.gain.linearRampToValueAtTime(1.0, startAt + 0.0015);
+      nGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.028);
       nSrc.connect(bp);
       bp.connect(nGain);
-      nGain.connect(destination);
+      nGain.connect(master);
       nSrc.start(startAt);
-      nSrc.stop(startAt + 0.028);
+      nSrc.stop(startAt + 0.036);
 
       const body = ctx.createOscillator();
       const bGain = ctx.createGain();
-      body.type = 'triangle';
-      body.frequency.setValueAtTime(220, startAt);
-      body.frequency.exponentialRampToValueAtTime(95, startAt + 0.018);
-      bGain.gain.setValueAtTime(0.0001, startAt);
-      bGain.gain.linearRampToValueAtTime(0.18 * vol, startAt + 0.002);
-      bGain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.024);
+      body.type = 'square';
+      body.frequency.setValueAtTime(1450, startAt);
+      body.frequency.exponentialRampToValueAtTime(210, startAt + 0.022);
+      bGain.gain.setValueAtTime(0.001, startAt);
+      bGain.gain.linearRampToValueAtTime(0.45, startAt + 0.0015);
+      bGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.026);
       body.connect(bGain);
-      bGain.connect(destination);
+      bGain.connect(master);
       body.start(startAt);
-      body.stop(startAt + 0.028);
+      body.stop(startAt + 0.034);
+    } else if (type === 'swoosh') {
+      // Silky high-speed slide swoosh
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = getNoiseBuffer(ctx);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.Q.setValueAtTime(1.6, startAt);
+      hp.frequency.setValueAtTime(850, startAt);
+      hp.frequency.exponentialRampToValueAtTime(4600, startAt + 0.14);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, startAt);
+      gain.gain.linearRampToValueAtTime(0.92, startAt + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.165);
+      nSrc.connect(hp);
+      hp.connect(gain);
+      gain.connect(master);
+      nSrc.start(startAt);
+      nSrc.stop(startAt + 0.19);
+    } else if (type === 'ding') {
+      // Clean bright confirmation chime
+      const f1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      f1.type = 'sine';
+      f1.frequency.setValueAtTime(1318.5, startAt); // E6
+      g1.gain.setValueAtTime(0.001, startAt);
+      g1.gain.linearRampToValueAtTime(0.68, startAt + 0.005);
+      g1.gain.exponentialRampToValueAtTime(0.001, startAt + 0.34);
+      f1.connect(g1);
+      g1.connect(master);
+      f1.start(startAt);
+      f1.stop(startAt + 0.36);
+
+      const f2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      f2.type = 'sine';
+      f2.frequency.setValueAtTime(2637, startAt); // E7
+      g2.gain.setValueAtTime(0.001, startAt);
+      g2.gain.linearRampToValueAtTime(0.32, startAt + 0.004);
+      g2.gain.exponentialRampToValueAtTime(0.001, startAt + 0.2);
+      f2.connect(g2);
+      g2.connect(master);
+      f2.start(startAt);
+      f2.stop(startAt + 0.22);
+    } else if (type === 'typewriter') {
+      // Mechanical typewriter clack + metallic snap
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.8, startAt);
+      bp.frequency.setValueAtTime(1950, startAt);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, startAt);
+      nGain.gain.linearRampToValueAtTime(0.95, startAt + 0.002);
+      nGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.036);
+      nSrc.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(master);
+      nSrc.start(startAt);
+      nSrc.stop(startAt + 0.045);
+
+      const clack = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      clack.type = 'triangle';
+      clack.frequency.setValueAtTime(420, startAt + 0.003);
+      clack.frequency.exponentialRampToValueAtTime(115, startAt + 0.038);
+      cGain.gain.setValueAtTime(0.001, startAt + 0.003);
+      cGain.gain.linearRampToValueAtTime(0.7, startAt + 0.006);
+      cGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.042);
+      clack.connect(cGain);
+      cGain.connect(master);
+      clack.start(startAt + 0.003);
+      clack.stop(startAt + 0.048);
+    } else if (type === 'sub-thump') {
+      // Punchy deep bass thump
+      const sub = ctx.createOscillator();
+      const sGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(155, startAt);
+      sub.frequency.exponentialRampToValueAtTime(42, startAt + 0.16);
+      sGain.gain.setValueAtTime(0.001, startAt);
+      sGain.gain.linearRampToValueAtTime(1.0, startAt + 0.006);
+      sGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.22);
+      sub.connect(sGain);
+      sGain.connect(master);
+      sub.start(startAt);
+      sub.stop(startAt + 0.24);
+
+      // Tiny punch transient on top
+      const kick = ctx.createOscillator();
+      const kGain = ctx.createGain();
+      kick.type = 'triangle';
+      kick.frequency.setValueAtTime(280, startAt);
+      kick.frequency.exponentialRampToValueAtTime(70, startAt + 0.035);
+      kGain.gain.setValueAtTime(0.001, startAt);
+      kGain.gain.linearRampToValueAtTime(0.55, startAt + 0.003);
+      kGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.04);
+      kick.connect(kGain);
+      kGain.connect(master);
+      kick.start(startAt);
+      kick.stop(startAt + 0.048);
     }
   } catch {
     // ignore Web Audio scheduling errors
   }
 }
 
-export function previewCaptionSfx(type: CaptionSfxType, volume = 0.45): void {
+export function previewCaptionSfx(type: CaptionSfxType, volume = 1.0): void {
   if (type === 'none') return;
   const ctx = getPreviewAudioContext();
   if (!ctx) return;
