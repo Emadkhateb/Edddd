@@ -247,23 +247,40 @@ export function EditorWorkspace({
     };
   }, []);
 
+  const [liveCanvasSize, setLiveCanvasSize] = useState<{ w: number; h: number } | null>(null);
+
   const ratioObj = ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
-  const displayWidth = canvasSize.width || ratioObj.width;
-  const displayHeight = canvasSize.height || ratioObj.height;
+  const propWidth = canvasSize.width || ratioObj.width;
+  const propHeight = canvasSize.height || ratioObj.height;
+
+  // Keep container aspect ratio synced to the actual rendered canvas dimensions
+  // (drawFrame updates canvas.width/height directly once video metadata loads)
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || c.width <= 0 || c.height <= 0) return;
+    setLiveCanvasSize((prev) =>
+      prev && prev.w === c.width && prev.h === c.height ? prev : { w: c.width, h: c.height }
+    );
+  }, [canvasRef, propWidth, propHeight, renderTick, project.aspectRatio, project.clips, currentTime]);
+
+  const displayWidth = liveCanvasSize?.w || propWidth;
+  const displayHeight = liveCanvasSize?.h || propHeight;
 
   const fittedFrameSize = useMemo(() => {
     const mediaRatio = Math.max(0.1, displayWidth / Math.max(1, displayHeight));
     if (stageSize.w <= 0 || stageSize.h <= 0) return null;
     const stageRatio = stageSize.w / Math.max(1, stageSize.h);
     if (mediaRatio > stageRatio) {
+      const w = Math.floor(stageSize.w);
       return {
-        width: Math.floor(stageSize.w),
-        height: Math.floor(stageSize.w / mediaRatio),
+        width: w,
+        height: Math.floor(w / mediaRatio),
       };
     }
+    const h = Math.floor(stageSize.h);
     return {
-      width: Math.floor(stageSize.h * mediaRatio),
-      height: Math.floor(stageSize.h),
+      width: Math.floor(h * mediaRatio),
+      height: h,
     };
   }, [displayWidth, displayHeight, stageSize.w, stageSize.h]);
 
@@ -464,7 +481,7 @@ export function EditorWorkspace({
             }
           }}
           aria-label={isPlaying ? (isAr ? 'إيقاف مؤقت' : 'Pause') : isAr ? 'تشغيل' : 'Play'}
-          className={`relative z-10 flex items-center justify-center rounded-2xl overflow-hidden bg-black shadow-2xl shadow-black/70 border border-white/10 ${
+          className={`relative z-10 inline-flex w-fit h-fit max-w-full max-h-full items-center justify-center rounded-2xl overflow-hidden bg-black shadow-2xl shadow-black/70 border border-white/10 ${
             fittedFrameSize ? '' : ASPECT_CLASS_MAP[project.aspectRatio]
           }`}
           style={
@@ -472,15 +489,18 @@ export function EditorWorkspace({
               ? {
                   width: `${fittedFrameSize.width}px`,
                   height: `${fittedFrameSize.height}px`,
+                  aspectRatio: `${displayWidth} / ${displayHeight}`,
                 }
-              : undefined
+              : {
+                  aspectRatio: `${displayWidth} / ${displayHeight}`,
+                }
           }
         >
           <canvas
             ref={canvasRef}
-            width={displayWidth}
-            height={displayHeight}
-            className="w-full h-full object-contain block"
+            width={propWidth}
+            height={propHeight}
+            className="w-full h-full block"
           />
 
           {project.clips.length === 0 && (
@@ -500,18 +520,22 @@ export function EditorWorkspace({
               </span>
             </button>
           )}
-        </div>
 
-        {/* Floating Fullscreen Toggle (bottom-left of preview like Screenshot 1) */}
-        <button
-          type="button"
-          onClick={onToggleFullscreen}
-          className="absolute left-3 bottom-3 z-20 w-9 h-9 rounded-xl bg-[#13151D]/85 backdrop-blur border border-white/10 flex items-center justify-center text-[#F4F5F7] hover:border-[#E2C275]/50 transition-colors"
-          aria-label={isAr ? 'ملء الشاشة' : 'Fullscreen'}
-          title={isAr ? 'ملء الشاشة' : 'Fullscreen'}
-        >
-          <Maximize2 className="w-4 h-4" />
-        </button>
+          {/* Floating Fullscreen Toggle anchored to bottom-left corner of the video frame itself */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFullscreen();
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="absolute left-2.5 bottom-2.5 z-20 w-9 h-9 rounded-xl bg-[#13151D]/80 backdrop-blur border border-white/15 flex items-center justify-center text-[#F4F5F7] hover:border-[#E2C275]/60 transition-colors"
+            aria-label={isAr ? 'ملء الشاشة' : 'Fullscreen'}
+            title={isAr ? 'ملء الشاشة' : 'Fullscreen'}
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
 
         {/* Compact Recording Live Pill */}
         {isRecordingVoice && (
