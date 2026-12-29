@@ -1,4 +1,5 @@
 import { CaptionItem, ProjectState, SafeZoneMode, SpeedRampId, VideoClip } from '../types/editor';
+import { drawMotionGraphics } from './motionGraphicsRenderer';
 
 export interface RenderOptions {
   showSafeZone?: boolean;
@@ -933,6 +934,9 @@ export function renderProjectFrame(
   // Captions layer
   drawCaptions(ctx, project.captions, time, w, h);
 
+  // Ready-made Motion Graphics overlays layer
+  drawMotionGraphics(ctx, project.motionGraphics, time, w, h);
+
   // Platform Safe Zones overlay
   if (options.showSafeZone && project.safeZone !== 'none') {
     drawSafeZoneOverlay(ctx, w, h, project.safeZone, options.safeZoneLabel);
@@ -942,7 +946,11 @@ export function renderProjectFrame(
 export function getProjectDuration(project: ProjectState): number {
   const maxClip = project.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
   const maxCap = project.captions.reduce((m, c) => Math.max(m, c.end), 0);
-  return Math.max(1, Number(Math.max(maxClip, maxCap).toFixed(2)));
+  const maxMotion = (project.motionGraphics || []).reduce(
+    (m, g) => Math.max(m, g.start + g.duration),
+    0
+  );
+  return Math.max(1, Number(Math.max(maxClip, maxCap, maxMotion).toFixed(2)));
 }
 
 export function getMediaNaturalSize(

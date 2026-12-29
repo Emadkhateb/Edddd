@@ -1201,6 +1201,7 @@ export async function exportTimelineWebM(
 
       let lastSfxCueKey: string | null = null;
       const firedSfxEventIds = new Set<string>();
+      const firedMotionIds = new Set<string>();
 
       const tick = (nowMs: number) => {
         if (stopped) return;
@@ -1264,6 +1265,21 @@ export async function exportTimelineWebM(
             ) {
               firedSfxEventIds.add(ev.id);
               triggerLibrarySfx(audioCtx, audioDest, ev.sfxId, ev.volume);
+            }
+          }
+
+          // Bake Motion Graphics paired entrance SFX
+          const mgList = project.motionGraphics || [];
+          for (const mg of mgList) {
+            if (
+              !firedMotionIds.has(mg.id) &&
+              timelineTime >= mg.start &&
+              timelineTime < mg.start + Math.max(0.25, mg.duration)
+            ) {
+              firedMotionIds.add(mg.id);
+              if (mg.sfxId) {
+                triggerCaptionSfx(audioCtx, audioDest, mg.sfxId, 0.95);
+              }
             }
           }
         }

@@ -27,6 +27,7 @@ import {
   InspectorTab,
   Locale,
   MediaAsset,
+  MotionTemplateId,
   ProjectState,
   SafeZoneMode,
   TransitionType,
@@ -37,9 +38,11 @@ import { CaptionQuickEditSheet } from './CaptionQuickEditSheet';
 import { CaptionsBottomSheet } from './CaptionsBottomSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
+import { MotionTemplatesSheet } from './MotionTemplatesSheet';
 import { TextPanelSheet } from './TextPanelSheet';
 import { Timeline } from './Timeline';
 import { extractVideoFilmstrip, getCachedFilmstrip } from '../utils/filmstrip';
+import { previewCaptionSfx } from '../utils/captionSfx';
 import { previewLibrarySfx } from '../utils/sfxLibrary';
 
 interface EditorWorkspaceProps {
@@ -145,6 +148,16 @@ interface EditorWorkspaceProps {
     fontScale?: number;
     sfxId?: CaptionSfxType;
   }) => void;
+  onAddMotionGraphic?: (payload: {
+    templateId: MotionTemplateId;
+    text: string;
+    subText?: string;
+    extraLines?: string[];
+    accentColor: string;
+    duration: number;
+    sfxId: CaptionSfxType;
+  }) => void;
+  onDeleteMotionGraphic?: (id: string) => void;
   onToolbarAction?: (action: EditorToolbarAction) => void;
 }
 
@@ -252,6 +265,8 @@ export function EditorWorkspace({
   onUseMusicPreset,
   onVoiceoverGenerated,
   onAddCustomCaption,
+  onAddMotionGraphic,
+  onDeleteMotionGraphic,
   onToolbarAction,
 }: EditorWorkspaceProps) {
   const isAr = locale === 'ar';
@@ -264,6 +279,7 @@ export function EditorWorkspace({
   const [proTimelineOpen, setProTimelineOpen] = useState(false);
   const [captionsSheetOpen, setCaptionsSheetOpen] = useState(false);
   const [textSheetOpen, setTextSheetOpen] = useState(false);
+  const [motionSheetOpen, setMotionSheetOpen] = useState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
   const [audioSheetTab, setAudioSheetTab] = useState<'music' | 'sfx' | 'voiceover' | 'studio'>('sfx');
   const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
@@ -277,6 +293,7 @@ export function EditorWorkspace({
     if (autoOpenSheetNonce > 0) {
       setCaptionsSheetOpen(false);
       setTextSheetOpen(false);
+      setMotionSheetOpen(false);
       setAudioSheetOpen(false);
       setProTimelineOpen(false);
       setSheetOpen(true);
@@ -438,6 +455,7 @@ export function EditorWorkspace({
     onInspectorTabChange(tab);
     setCaptionsSheetOpen(false);
     setTextSheetOpen(false);
+    setMotionSheetOpen(false);
     setAudioSheetOpen(false);
     setProTimelineOpen(false);
     setSheetOpen(true);
@@ -446,6 +464,7 @@ export function EditorWorkspace({
   const openCaptionsSheet = () => {
     setSheetOpen(false);
     setTextSheetOpen(false);
+    setMotionSheetOpen(false);
     setAudioSheetOpen(false);
     setProTimelineOpen(false);
     setCaptionsSheetOpen(true);
@@ -454,15 +473,26 @@ export function EditorWorkspace({
   const openTextSheet = () => {
     setSheetOpen(false);
     setCaptionsSheetOpen(false);
+    setMotionSheetOpen(false);
     setAudioSheetOpen(false);
     setProTimelineOpen(false);
     setTextSheetOpen(true);
+  };
+
+  const openMotionSheet = () => {
+    setSheetOpen(false);
+    setCaptionsSheetOpen(false);
+    setTextSheetOpen(false);
+    setAudioSheetOpen(false);
+    setProTimelineOpen(false);
+    setMotionSheetOpen(true);
   };
 
   const openAudioSheet = (initialTab: 'music' | 'sfx' | 'voiceover' | 'studio' = 'sfx') => {
     setSheetOpen(false);
     setCaptionsSheetOpen(false);
     setTextSheetOpen(false);
+    setMotionSheetOpen(false);
     setProTimelineOpen(false);
     setAudioSheetTab(initialTab);
     setAudioSheetOpen(true);
@@ -861,6 +891,32 @@ export function EditorWorkspace({
                 );
               })}
 
+              {/* Motion Graphics Segment Indicators */}
+              {(project.motionGraphics || []).map((mg) => {
+                const leftPct = (mg.start / safeDuration) * 100;
+                const widthPct = Math.max(2, (mg.duration / safeDuration) * 100);
+                return (
+                  <button
+                    key={mg.id}
+                    type="button"
+                    title={mg.text}
+                    aria-label={isAr ? `قالب موشن: ${mg.text}` : `Motion graphic: ${mg.text}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSeek(mg.start + 0.05);
+                      if (mg.sfxId) previewCaptionSfx(mg.sfxId, 0.85);
+                    }}
+                    className="absolute top-3 h-2 rounded-sm z-20 opacity-90 hover:opacity-100 hover:h-2.5 transition-all"
+                    style={{
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                      backgroundColor: mg.accentColor || '#4FD1C5',
+                    }}
+                  />
+                );
+              })}
+
               {/* Placed Timeline SFX markers along bottom edge */}
               {(project.sfxEvents || []).map((ev) => {
                 const leftPct = (ev.start / safeDuration) * 100;
@@ -1104,6 +1160,10 @@ export function EditorWorkspace({
           }
           if (action === 'add-text') {
             openTextSheet();
+            return;
+          }
+          if (action === 'templates') {
+            openMotionSheet();
             return;
           }
           if (action === 'caption-styles' || action === 'edit-captions') {
@@ -1400,6 +1460,19 @@ export function EditorWorkspace({
         }}
         onOpenAutoCaptions={onOpenCaptions}
         onOpenFullStyles={openCaptionsSheet}
+        onOpenMotionTemplates={openMotionSheet}
+      />
+
+      {/* Slide-Up Ready-Made Motion Graphics Templates Bottom Sheet */}
+      <MotionTemplatesSheet
+        open={motionSheetOpen}
+        locale={locale}
+        currentTime={currentTime}
+        motionGraphics={project.motionGraphics || []}
+        onClose={() => setMotionSheetOpen(false)}
+        onAddMotionGraphic={(payload) => onAddMotionGraphic?.(payload)}
+        onDeleteMotionGraphic={(id) => onDeleteMotionGraphic?.(id)}
+        onSeek={onSeek}
       />
     </div>
   );

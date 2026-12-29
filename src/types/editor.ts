@@ -92,6 +92,39 @@ export interface TimelineSfxEvent {
   volume: number; // 0 to 1.5
 }
 
+export type MotionTemplateCategoryId =
+  | 'all'
+  | 'titles'
+  | 'social'
+  | 'callouts'
+  | 'stickers'
+  | 'numbers'
+  | 'lists'
+  | 'chats';
+
+export type MotionTemplateId =
+  | 'word-by-word'
+  | 'marker-word'
+  | 'chapter-start'
+  | 'stamp-badge'
+  | 'full-title-card'
+  | 'follow-button'
+  | 'number-counter'
+  | 'check-list'
+  | 'chat-bubble';
+
+export interface MotionGraphicItem {
+  id: string;
+  templateId: MotionTemplateId;
+  text: string;
+  subText?: string; // secondary line / handle / label / chapter #
+  extraLines?: string[]; // e.g., 3 checklist items
+  accentColor: string;
+  start: number;
+  duration: number;
+  sfxId?: CaptionSfxType;
+}
+
 export type MediaKind = 'image' | 'video' | 'audio';
 
 export interface ColorGrade {
@@ -222,6 +255,7 @@ export interface ProjectState {
   secondaryVideoVisible?: boolean;
   captionSfx?: CaptionSfxSettings;
   sfxEvents?: TimelineSfxEvent[];
+  motionGraphics?: MotionGraphicItem[];
   markers: TimelineMarker[];
 }
 

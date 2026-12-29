@@ -210,6 +210,7 @@ interface TextPanelSheetProps {
   ) => void;
   onOpenAutoCaptions: () => void;
   onOpenFullStyles: () => void;
+  onOpenMotionTemplates?: () => void;
 }
 
 export function TextPanelSheet({
@@ -222,6 +223,7 @@ export function TextPanelSheet({
   onApplyStyleAll,
   onOpenAutoCaptions,
   onOpenFullStyles,
+  onOpenMotionTemplates,
 }: TextPanelSheetProps) {
   const isAr = locale === 'ar';
   const [text, setText] = useState('');
@@ -685,7 +687,14 @@ export function TextPanelSheet({
           {/* 5. Bottom Full-Width "عناوين متحركة" Card */}
           <button
             type="button"
-            onClick={() => setShowMotionLibrary(true)}
+            onClick={() => {
+              if (onOpenMotionTemplates) {
+                onClose();
+                onOpenMotionTemplates();
+              } else {
+                setShowMotionLibrary(true);
+              }
+            }}
             className="w-full px-3.5 py-2.5 rounded-2xl bg-[#15171F] hover:bg-[#1B1E28] border border-white/8 hover:border-[#EC4899]/40 flex items-center justify-between gap-3 transition-colors"
           >
             <div className="flex items-center gap-3 min-w-0">

@@ -38,6 +38,8 @@ import {
   InspectorTab,
   Locale,
   MediaAsset,
+  MotionGraphicItem,
+  MotionTemplateId,
   ProjectSnapshot,
   ProjectState,
   SafeZoneMode,
@@ -183,6 +185,8 @@ export default function App() {
   const lastSfxCueRef = useRef<string | null>(null);
   const sfxEventsRef = useRef<TimelineSfxEvent[]>(project.sfxEvents || []);
   const firedSfxIdsRef = useRef<Set<string>>(new Set());
+  const motionGraphicsRef = useRef<MotionGraphicItem[]>(project.motionGraphics || []);
+  const firedMotionIdsRef = useRef<Set<string>>(new Set());
   const captionsRef = useRef<CaptionItem[]>(project.captions);
   const captionSfxRef = useRef<CaptionSfxSettings | undefined>(project.captionSfx);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -549,13 +553,15 @@ export default function App() {
     captionsRef.current = project.captions;
     captionSfxRef.current = project.captionSfx;
     sfxEventsRef.current = project.sfxEvents || [];
-  }, [project.captions, project.captionSfx, project.sfxEvents]);
+    motionGraphicsRef.current = project.motionGraphics || [];
+  }, [project.captions, project.captionSfx, project.sfxEvents, project.motionGraphics]);
 
   // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, Timeline SFX, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
     if (!isPlaying) {
       lastSfxCueRef.current = null;
       firedSfxIdsRef.current.clear();
+      firedMotionIdsRef.current.clear();
       synthRef.current.stop();
       audioElRef.current?.pause();
       audio2ElRef.current?.pause();
@@ -665,6 +671,7 @@ export default function App() {
           next = rangeStart;
           lastSfxCueRef.current = null;
           firedSfxIdsRef.current.clear();
+          firedMotionIdsRef.current.clear();
           pendingSeekRef.current = true;
           if (audioElRef.current) {
             audioElRef.current.pause();
@@ -747,6 +754,22 @@ export default function App() {
         ) {
           firedSfxIdsRef.current.add(ev.id);
           previewLibrarySfx(ev.sfxId, ev.volume);
+        }
+      }
+
+      // Fire paired entrance SFX for ready-made Motion Graphics overlays
+      const motions = motionGraphicsRef.current;
+      for (let i = 0; i < motions.length; i++) {
+        const mg = motions[i];
+        if (
+          !firedMotionIdsRef.current.has(mg.id) &&
+          next >= mg.start &&
+          next < mg.start + Math.max(0.25, mg.duration)
+        ) {
+          firedMotionIdsRef.current.add(mg.id);
+          if (mg.sfxId) {
+            previewCaptionSfx(mg.sfxId, 0.95);
+          }
         }
       }
 
@@ -2470,6 +2493,56 @@ export default function App() {
     [commitProject]
   );
 
+  const handleAddMotionGraphic = useCallback(
+    (payload: {
+      templateId: MotionTemplateId;
+      text: string;
+      subText?: string;
+      extraLines?: string[];
+      accentColor: string;
+      duration: number;
+      sfxId: CaptionSfxType;
+    }) => {
+      const start = Number(timeRef.current.toFixed(2));
+      const item: MotionGraphicItem = {
+        id: `mg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        templateId: payload.templateId,
+        text: payload.text,
+        subText: payload.subText,
+        extraLines: payload.extraLines,
+        accentColor: payload.accentColor,
+        start,
+        duration: Math.max(0.8, Number(payload.duration.toFixed(2))),
+        sfxId: payload.sfxId,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        motionGraphics: [...(prev.motionGraphics || []), item].sort((a, b) => a.start - b.start),
+      }));
+      firedMotionIdsRef.current.delete(item.id);
+      showToast(
+        locale === 'ar'
+          ? 'تمت إضافة قالب الموشن جرافيكس إلى الفيديو'
+          : 'Motion graphic added to timeline'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
+  const handleDeleteMotionGraphic = useCallback(
+    (id: string) => {
+      commitProject((prev) => ({
+        ...prev,
+        motionGraphics: (prev.motionGraphics || []).filter((g) => g.id !== id),
+      }));
+      firedMotionIdsRef.current.delete(id);
+      showToast(
+        locale === 'ar' ? 'تم حذف قالب الموشن جرافيكس' : 'Motion graphic removed'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
   const handleImportSRT = useCallback(
     (raw: string) => {
       const items = importSRTText(raw);
@@ -3121,6 +3194,7 @@ export default function App() {
           onSeek={(t) => {
             pendingSeekRef.current = true;
             firedSfxIdsRef.current.clear();
+            firedMotionIdsRef.current.clear();
             setCurrentTime(Math.max(0, Math.min(duration, t)));
           }}
           onUndo={handleUndo}
@@ -3209,6 +3283,8 @@ export default function App() {
           onUseMusicPreset={handleUseMusicPreset}
           onVoiceoverGenerated={handleVoiceoverGenerated}
           onAddCustomCaption={handleAddCustomCaption}
+          onAddMotionGraphic={handleAddMotionGraphic}
+          onDeleteMotionGraphic={handleDeleteMotionGraphic}
           onToolbarAction={(action) => {
             switch (action) {
               case 'bg-lines':
