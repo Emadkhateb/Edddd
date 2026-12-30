@@ -39,6 +39,7 @@ import {
   InspectorTab,
   Locale,
   MediaAsset,
+  MotionEffectId,
   MotionGraphicItem,
   MotionTemplateId,
   ProjectSnapshot,
@@ -1510,7 +1511,30 @@ export default function App() {
           ? Number(clamp(edit?.transitionDuration, 0.25, 1.0, trDefaultDur).toFixed(2))
           : clip.transitionDuration;
 
-        // Strong alternating punch-in / pull-out framing so every scene visibly moves
+        // Assign genuine 60fps Ken Burns camera motion presets automatically across clips
+        const validMotionEffects: MotionEffectId[] = [
+          'zoom-in',
+          'zoom-out',
+          'punch-zoom',
+          'pan-left',
+          'pan-right',
+          'handheld',
+        ];
+        const pacingMotionCycle: MotionEffectId[] =
+          pacing === 'fast'
+            ? ['punch-zoom', 'zoom-in', 'handheld', 'zoom-out', 'pan-right', 'pan-left']
+            : pacing === 'cinematic'
+              ? ['zoom-in', 'pan-right', 'zoom-out', 'pan-left']
+              : ['zoom-in', 'zoom-out', 'punch-zoom', 'pan-right', 'pan-left'];
+        const aiMotionEffect =
+          edit?.motionEffect && validMotionEffects.includes(edit.motionEffect)
+            ? edit.motionEffect
+            : null;
+        const chosenMotionEffect: MotionEffectId = features.autoMotion
+          ? idx === 0 && aiMotionEffect
+            ? aiMotionEffect
+            : pacingMotionCycle[idx % pacingMotionCycle.length]
+          : 'none';
         const zoomInScene = idx % 2 === 0;
         const rawPanStart = Number(edit?.panXStart);
         const rawPanEnd = Number(edit?.panXEnd);
@@ -1519,8 +1543,10 @@ export default function App() {
           ? {
               ...clip.motion,
               speed: 1, // Keep native 1x decoding smooth & audio-synced
+              motionEffect: chosenMotionEffect,
+              motionIntensity: pacing === 'fast' ? 1.1 : pacing === 'cinematic' ? 0.9 : 1.0,
               scaleStart: zoomInScene ? 1.0 : 1.25,
-              scaleEnd: zoomInScene ? 1.24 : 1.03,
+              scaleEnd: zoomInScene ? 1.25 : 1.0,
               panXStart: hasRealPan
                 ? Math.round(clamp(rawPanStart, -8, 8, zoomInScene ? -5 : 5))
                 : zoomInScene
@@ -1538,7 +1564,16 @@ export default function App() {
                   ? edit.speedRamp
                   : defaultRamps[idx % defaultRamps.length],
             }
-          : clip.motion;
+          : {
+              ...clip.motion,
+              motionEffect: 'none' as MotionEffectId,
+              scaleStart: 1,
+              scaleEnd: 1,
+              panXStart: 0,
+              panXEnd: 0,
+              panYStart: 0,
+              panYEnd: 0,
+            };
 
         const grade = features.autoColor
           ? {
@@ -1805,20 +1840,54 @@ export default function App() {
             }
           : project.captionSfx;
 
+      // Strictly avoid injecting transition SFX unless the user enabled "أصوات انتقالات (SFX)" or requested it in the prompt
+      const existingNonTransitionSfx = (prevSfx: TimelineSfxEvent[]) =>
+        prevSfx.filter((ev) => ev.kind !== 'transition');
+      let nextSfxEvents: TimelineSfxEvent[] | undefined = undefined;
+      if (features.autoTransitionSfx) {
+        const cutPoints = getTimelineCutPoints(updatedTrack1);
+        if (cutPoints.length > 0) {
+          const sfxChoice =
+            pacing === 'cinematic'
+              ? { sfxId: 'air-soft', name: locale === 'ar' ? 'سحب هواء ناعم' : 'Soft Air', duration: 0.5 }
+              : { sfxId: 'whoosh-fast', name: locale === 'ar' ? 'ووش سريع' : 'Fast Whoosh', duration: 0.45 };
+          const generated: TimelineSfxEvent[] = cutPoints.map((cutTime, idx) => ({
+            id: `sfx-ai-tr-${stamp}-${idx}`,
+            sfxId: sfxChoice.sfxId,
+            name: sfxChoice.name,
+            start: Math.max(0, Number((cutTime - sfxChoice.duration / 2).toFixed(2))),
+            duration: sfxChoice.duration,
+            volume: 0.55,
+            kind: 'transition',
+            cutTime,
+          }));
+          nextSfxEvents = generated;
+        }
+      }
+
       lastActiveClipIdBySrcRef.current.clear();
       setInPoint(null);
       setOutPoint(null);
-      commitProject((prev) => ({
-        ...prev,
-        title: plan.projectTitle?.trim() || prev.title,
-        clips: [...updatedTrack1, ...overlayClips],
-        captions: nextCaptions,
-        captionSfx: nextCaptionSfx,
-        markers: nextMarkers,
-        audio: nextAudio,
-        audio2: nextAudio2,
-        primaryAudioVisible: nextPrimaryAudioVisible,
-      }));
+      commitProject((prev) => {
+        const mergedSfx = nextSfxEvents
+          ? [...existingNonTransitionSfx(prev.sfxEvents || []), ...nextSfxEvents].sort(
+              (a, b) => a.start - b.start
+            )
+          : prev.sfxEvents;
+        sfxEventsRef.current = mergedSfx || [];
+        return {
+          ...prev,
+          title: plan.projectTitle?.trim() || prev.title,
+          clips: [...updatedTrack1, ...overlayClips],
+          captions: nextCaptions,
+          captionSfx: nextCaptionSfx,
+          markers: nextMarkers,
+          audio: nextAudio,
+          audio2: nextAudio2,
+          sfxEvents: mergedSfx,
+          primaryAudioVisible: nextPrimaryAudioVisible,
+        };
+      });
       setSelectedClipId(updatedTrack1[0]?.id ?? null);
       setCurrentTime(0);
       timeRef.current = 0;
@@ -2857,6 +2926,53 @@ export default function App() {
     [commitProject, locale, showToast]
   );
 
+  const handleApplyMotionToAll = useCallback(
+    (effect: MotionEffectId | 'auto-variety', intensity: number) => {
+      const varietyCycle: MotionEffectId[] = [
+        'zoom-in',
+        'pan-right',
+        'punch-zoom',
+        'zoom-out',
+        'pan-left',
+        'handheld',
+      ];
+      commitProject((prev) => {
+        const sortedIds = prev.clips
+          .filter((c) => (c.track ?? 1) === 1)
+          .sort((a, b) => a.start - b.start)
+          .map((c) => c.id);
+        const indexMap = new Map(sortedIds.map((id, i) => [id, i]));
+        return {
+          ...prev,
+          clips: prev.clips.map((c) => {
+            if ((c.track ?? 1) !== 1) return c;
+            const i = indexMap.get(c.id) ?? 0;
+            const chosen: MotionEffectId =
+              effect === 'auto-variety' ? varietyCycle[i % varietyCycle.length] : effect;
+            return {
+              ...c,
+              motion: {
+                ...c.motion,
+                motionEffect: chosen,
+                motionIntensity: intensity,
+                scaleStart: chosen === 'zoom-out' ? 1.25 : 1.0,
+                scaleEnd: chosen === 'zoom-in' ? 1.25 : chosen === 'punch-zoom' ? 1.28 : 1.0,
+              },
+            };
+          }),
+        };
+      });
+      showToast(
+        locale === 'ar'
+          ? effect === 'auto-variety'
+            ? 'تم توزيع حركات كاميرا متنوعة على جميع اللقطات'
+            : 'تم تطبيق الحركة على جميع اللقطات'
+          : 'Applied motion to all clips'
+      );
+    },
+    [commitProject, locale, showToast]
+  );
+
   const handleToggleSoloAudioSlot = useCallback((slot: 1 | 2) => {
     setSoloAudioSlot((curr) => (curr === slot ? null : slot));
   }, []);
@@ -3530,6 +3646,7 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onUpdateClip={handleUpdateClip}
           onApplyTransitionToAll={handleApplyTransitionToAll}
+          onApplyMotionToAll={handleApplyMotionToAll}
           onAttachAutoSfxAtCut={handleAttachAutoSfxAtCut}
           onUpdateAudio={handleUpdateAudio}
           onUpdateAudio2={handleUpdateAudio2}

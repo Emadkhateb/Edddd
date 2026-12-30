@@ -30,6 +30,7 @@ import {
   InspectorTab,
   Locale,
   MediaAsset,
+  MotionEffectId,
   SpeedRampId,
   TransitionType,
   VideoClip,
@@ -621,6 +622,34 @@ export function InspectorPanel({
             </div>
           ) : panelMode === 'motion' ? (
             <div className="space-y-2.5">
+              <div className="px-2 py-1 bg-[#2D333F] rounded-sm text-[11px] font-semibold text-[#E2E8F0]">
+                {isAr ? 'حركة الكاميرا والتكبير (Ken Burns)' : 'Camera Motion & Zoom'}
+              </div>
+              <label className="block space-y-1 text-[11px]">
+                <span className="text-[#98A3B3]">{isAr ? 'نوع الحركة' : 'Motion Effect'}</span>
+                <select
+                  value={clip.motion.motionEffect || 'none'}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, (c) => ({
+                      ...c,
+                      motion: {
+                        ...c.motion,
+                        motionEffect: e.target.value as MotionEffectId,
+                        motionIntensity: c.motion.motionIntensity ?? 1.0,
+                      },
+                    }))
+                  }
+                  className="w-full h-7 bg-[#191C22] text-[#E2E8F0] px-1.5 rounded-sm border border-[rgba(180,194,214,0.18)]"
+                >
+                  <option value="none">{isAr ? 'بدون حركة (ثابت)' : 'None (Static)'}</option>
+                  <option value="zoom-in">{isAr ? 'تكبير تدريجي بطيء (Zoom In)' : 'Slow Zoom In'}</option>
+                  <option value="zoom-out">{isAr ? 'تصغير تدريجي بطيء (Zoom Out)' : 'Slow Zoom Out'}</option>
+                  <option value="punch-zoom">{isAr ? 'تكبير مفاجئ حماسي (Punch Zoom)' : 'Punch Zoom'}</option>
+                  <option value="pan-right">{isAr ? 'تحريك أفقي لليمين (Pan Right)' : 'Pan Right'}</option>
+                  <option value="pan-left">{isAr ? 'تحريك أفقي لليسار (Pan Left)' : 'Pan Left'}</option>
+                  <option value="handheld">{isAr ? 'اهتزاز كاميرا يدوي (Handheld)' : 'Handheld Shake'}</option>
+                </select>
+              </label>
               <div className="px-2 py-1 bg-[#2D333F] rounded-sm text-[11px] font-semibold text-[#E2E8F0]">
                 {isAr ? 'الموضع والحجم والسرعة' : 'Position, Scale & Speed'}
               </div>

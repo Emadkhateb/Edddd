@@ -32,6 +32,7 @@ import {
   InspectorTab,
   Locale,
   MediaAsset,
+  MotionEffectId,
   MotionTemplateId,
   ProjectState,
   SafeZoneMode,
@@ -46,6 +47,7 @@ import { CaptionsBottomSheet } from './CaptionsBottomSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
 import { MotionTemplatesSheet } from './MotionTemplatesSheet';
+import { MotionZoomSheet } from './MotionZoomSheet';
 import { TextPanelSheet } from './TextPanelSheet';
 import { Timeline } from './Timeline';
 import { TransitionsSheet } from './TransitionsSheet';
@@ -124,6 +126,7 @@ interface EditorWorkspaceProps {
     transitionDuration: number,
     autoSfx?: { sfxId: string; name: string; duration: number } | null
   ) => void;
+  onApplyMotionToAll?: (effect: MotionEffectId | 'auto-variety', intensity: number) => void;
   onAttachAutoSfxAtCut?: (
     cutTime: number,
     sfxId: string,
@@ -275,6 +278,7 @@ export function EditorWorkspace({
   onSelectCaption,
   onUpdateClip,
   onApplyTransitionToAll,
+  onApplyMotionToAll,
   onAttachAutoSfxAtCut,
   onUpdateAudio,
   onUpdateAudio2,
@@ -324,6 +328,7 @@ export function EditorWorkspace({
   const [textSheetOpen, setTextSheetOpen] = useState(false);
   const [motionSheetOpen, setMotionSheetOpen] = useState(false);
   const [transitionsSheetOpen, setTransitionsSheetOpen] = useState(false);
+  const [motionZoomSheetOpen, setMotionZoomSheetOpen] = useState(false);
   const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
   const [singleClipPromptOpen, setSingleClipPromptOpen] = useState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
@@ -1806,7 +1811,18 @@ export function EditorWorkspace({
             openTransitionsSheet();
             return;
           }
-          if (action === 'speed-ramp' || action === 'motion') {
+          if (action === 'camera-motion' || action === 'motion') {
+            setSheetOpen(false);
+            setCaptionsSheetOpen(false);
+            setTextSheetOpen(false);
+            setMotionSheetOpen(false);
+            setTransitionsSheetOpen(false);
+            setAudioSheetOpen(false);
+            setProTimelineOpen(false);
+            setMotionZoomSheetOpen(true);
+            return;
+          }
+          if (action === 'speed-ramp') {
             openInspectorSheet('motion');
             return;
           }
@@ -2179,6 +2195,40 @@ export function EditorWorkspace({
             onUpdateClip={onUpdateClip}
             onApplyTransitionToAll={onApplyTransitionToAll}
             onAttachAutoSfxAtCut={onAttachAutoSfxAtCut}
+          />
+        );
+      })()}
+
+      {/* Slide-Up Camera Zoom & Motion (Ken Burns) Bottom Sheet */}
+      {(() => {
+        const activeClip = selectedClip || track1Clips[0] || null;
+        const activeIdx = activeClip
+          ? track1Clips.findIndex((c) => c.id === activeClip.id)
+          : -1;
+        return (
+          <MotionZoomSheet
+            open={motionZoomSheetOpen}
+            locale={locale}
+            clip={activeClip}
+            clipNumber={activeIdx >= 0 ? activeIdx + 1 : undefined}
+            clipsCount={track1Clips.length}
+            onClose={() => setMotionZoomSheetOpen(false)}
+            onUpdateClip={onUpdateClip}
+            onApplyMotionAll={(effect, intensity) => {
+              if (onApplyMotionToAll) {
+                onApplyMotionToAll(effect, intensity);
+              } else {
+                const variety: MotionEffectId[] = ['zoom-in', 'pan-right', 'punch-zoom', 'zoom-out', 'pan-left', 'handheld'];
+                track1Clips.forEach((c, idx) => {
+                  const chosen = effect === 'auto-variety' ? variety[idx % variety.length] : effect;
+                  onUpdateClip(c.id, (prev) => ({
+                    ...prev,
+                    motion: { ...prev.motion, motionEffect: chosen, motionIntensity: intensity },
+                  }));
+                });
+              }
+            }}
+            onSeekToClipStart={(target) => onSeek(target.start)}
           />
         );
       })()}

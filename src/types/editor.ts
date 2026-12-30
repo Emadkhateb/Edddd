@@ -204,6 +204,15 @@ export interface ChromaKeySettings {
   backdropColor: string;
 }
 
+export type MotionEffectId =
+  | 'none'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'punch-zoom'
+  | 'pan-left'
+  | 'pan-right'
+  | 'handheld';
+
 export interface MotionSettings {
   scaleStart: number; // 0.5 to 2.2
   scaleEnd: number;
@@ -215,6 +224,8 @@ export interface MotionSettings {
   fitMode: 'cover' | 'contain';
   speed: number; // 0.25 to 4
   speedRamp: SpeedRampId;
+  motionEffect?: MotionEffectId;
+  motionIntensity?: number; // 0.4 to 1.6 (default 1.0)
 }
 
 export interface VideoClip {

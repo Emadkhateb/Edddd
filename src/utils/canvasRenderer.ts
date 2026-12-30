@@ -116,10 +116,71 @@ function drawTransformedMedia(
   const mh = media instanceof HTMLVideoElement ? media.videoHeight || h : media.naturalHeight || h;
   if (mw <= 0 || mh <= 0) return;
 
-  const eased = applySpeedRamp(localProgress, clip.motion.speedRamp);
-  const scale = clip.motion.scaleStart + (clip.motion.scaleEnd - clip.motion.scaleStart) * eased;
-  const panX = (clip.motion.panXStart + (clip.motion.panXEnd - clip.motion.panXStart) * eased) * 0.01 * w;
-  const panY = (clip.motion.panYStart + (clip.motion.panYEnd - clip.motion.panYStart) * eased) * 0.01 * h;
+  const t = Math.max(0, Math.min(1, localProgress));
+  const eased = applySpeedRamp(t, clip.motion.speedRamp);
+  const smoothInOut = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const effect = clip.motion.motionEffect;
+  const intensity = Math.max(0.4, Math.min(1.6, clip.motion.motionIntensity ?? 1.0));
+
+  let scale = clip.motion.scaleStart + (clip.motion.scaleEnd - clip.motion.scaleStart) * eased;
+  let panX = (clip.motion.panXStart + (clip.motion.panXEnd - clip.motion.panXStart) * eased) * 0.01 * w;
+  let panY = (clip.motion.panYStart + (clip.motion.panYEnd - clip.motion.panYStart) * eased) * 0.01 * h;
+  let rotDeg = clip.motion.rotation || 0;
+
+  if (effect === 'none') {
+    scale = 1.0;
+    panX = 0;
+    panY = 0;
+  } else if (effect === 'zoom-in') {
+    // Smooth Ken Burns gradual zoom-in from 1.0 to 1.25 (scaled by intensity)
+    scale = 1.0 + 0.25 * intensity * smoothInOut;
+    panX = 0;
+    panY = -0.015 * intensity * h * smoothInOut;
+  } else if (effect === 'zoom-out') {
+    // Smooth Ken Burns gradual zoom-out from 1.25 to 1.0 (scaled by intensity)
+    scale = 1.0 + 0.25 * intensity * (1 - smoothInOut);
+    panX = 0;
+    panY = -0.015 * intensity * h * (1 - smoothInOut);
+  } else if (effect === 'punch-zoom') {
+    // Rapid snappy punch-in near the start of the clip, holding subtly with gentle drift
+    const punchPhase = Math.min(1, t / 0.16);
+    const punchEase = 1 - Math.pow(1 - punchPhase, 3.2);
+    const punchBoost = 0.28 * intensity;
+    const holdDrift = t > 0.16 ? (t - 0.16) * 0.04 * intensity : 0;
+    scale = 1.0 + punchBoost * punchEase + holdDrift;
+    panX = 0;
+    panY = -0.01 * intensity * h * punchEase;
+  } else if (effect === 'pan-right') {
+    // Slow horizontal camera move rightward with guaranteed overscan to prevent black edges
+    const overscan = 1.0 + 0.18 * intensity;
+    const maxShift = ((overscan - 1) / 2) * w * 0.92;
+    scale = overscan;
+    panX = -maxShift + maxShift * 2 * smoothInOut;
+    panY = 0;
+  } else if (effect === 'pan-left') {
+    // Slow horizontal camera move leftward with guaranteed overscan to prevent black edges
+    const overscan = 1.0 + 0.18 * intensity;
+    const maxShift = ((overscan - 1) / 2) * w * 0.92;
+    scale = overscan;
+    panX = maxShift - maxShift * 2 * smoothInOut;
+    panY = 0;
+  } else if (effect === 'handheld') {
+    // Organic dual-frequency handheld breathing / micro-shake with safe overscan
+    const dur = Math.max(0.5, clip.duration || 3);
+    const sec = t * dur;
+    const overscan = 1.0 + 0.12 * intensity;
+    scale = overscan + Math.sin(sec * 1.4) * 0.018 * intensity;
+    panX = (Math.sin(sec * 2.7) * 0.012 + Math.sin(sec * 5.3) * 0.005) * w * intensity;
+    panY = (Math.cos(sec * 2.2) * 0.01 + Math.sin(sec * 4.1) * 0.004) * h * intensity;
+    rotDeg += Math.sin(sec * 1.9) * 0.85 * intensity;
+  }
+
+  // Ensure overscan covers panning offsets so no black gap ever appears when zooming/panning
+  if (clip.motion.fitMode === 'cover' && (Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5)) {
+    const minScaleX = 1 + (Math.abs(panX) * 2) / Math.max(1, w);
+    const minScaleY = 1 + (Math.abs(panY) * 2) / Math.max(1, h);
+    scale = Math.max(scale, minScaleX, minScaleY);
+  }
 
   const ratio =
     clip.motion.fitMode === 'cover' ? Math.max(w / mw, h / mh) : Math.min(w / mw, h / mh);
@@ -128,8 +189,8 @@ function drawTransformedMedia(
 
   ctx.save();
   ctx.translate(w / 2 + panX, h / 2 + panY);
-  if (clip.motion.rotation !== 0) {
-    ctx.rotate((clip.motion.rotation * Math.PI) / 180);
+  if (rotDeg !== 0) {
+    ctx.rotate((rotDeg * Math.PI) / 180);
   }
   ctx.scale(scale, scale);
   ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);

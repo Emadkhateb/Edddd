@@ -67,6 +67,7 @@ export type EditorToolbarAction =
   | 'filters'
   | 'adjust-color'
   | 'motion'
+  | 'camera-motion'
   | 'templates'
   | 'pixel'
   | 'text-path'
@@ -110,6 +111,14 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
     isNew: true,
     frameClass: 'border-[#EC4899]/50 bg-[#1B1218] text-[#F472B6]',
     icon: Music2,
+  },
+  {
+    id: 'camera-motion',
+    labelAr: 'حركة وتكبير',
+    labelEn: 'Zoom & Motion',
+    isNew: true,
+    frameClass: 'border-[#E2C275]/70 bg-[#1D1911] text-[#E2C275]',
+    icon: Maximize,
   },
   {
     id: 'cut-repeat',

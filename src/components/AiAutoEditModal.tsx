@@ -35,6 +35,7 @@ import {
   CaptionSfxType,
   CaptionStyleId,
   Locale,
+  MotionEffectId,
   ProjectState,
   SilenceRegion,
   SpeedRampId,
@@ -57,6 +58,7 @@ export interface AutoEditFeatures {
   autoPacing: boolean;
   autoCutSilence: boolean;
   autoTransitions: boolean;
+  autoTransitionSfx: boolean;
   autoMotion: boolean;
   autoColor: boolean;
   autoCaptions: boolean;
@@ -81,6 +83,7 @@ export interface AutoEditPlan {
     duration?: number;
     transitionIn?: TransitionType;
     transitionDuration?: number;
+    motionEffect?: MotionEffectId;
     scaleStart?: number;
     scaleEnd?: number;
     panXStart?: number;
@@ -195,6 +198,7 @@ export function AiAutoEditModal({
     autoPacing: true,
     autoCutSilence: true,
     autoTransitions: true,
+    autoTransitionSfx: false,
     autoMotion: true,
     autoColor: true,
     autoCaptions: true,
@@ -205,7 +209,7 @@ export function AiAutoEditModal({
     addCtaCard: true,
     captionStyle: 'auto',
     captionHighlight: '#FACC15',
-    captionSfxEnabled: true,
+    captionSfxEnabled: false,
     captionSfxType: 'soft-pop',
     captionSfxVolume: 1.0,
     captionSfxTrigger: 'line',
@@ -389,11 +393,18 @@ export function AiAutoEditModal({
     const isWarm = mood.includes('دافئ') || mood.toLowerCase().includes('warm');
     const isEnergetic = mood.includes('حماسي') || mood.toLowerCase().includes('energetic') || mood.includes('عصري');
 
+    const motionVariety: MotionEffectId[] = isFast
+      ? ['punch-zoom', 'zoom-in', 'handheld', 'zoom-out', 'pan-right', 'pan-left']
+      : isCalm
+        ? ['zoom-in', 'pan-right', 'zoom-out', 'pan-left']
+        : ['zoom-in', 'zoom-out', 'punch-zoom', 'pan-right', 'pan-left'];
+
     const clipEdits = track1Clips.map((c, idx) => ({
       clipId: c.id,
       duration: c.duration,
       transitionIn: idx === 0 ? ('none' as TransitionType) : transitions[idx % transitions.length],
       transitionDuration: isFast ? 0.34 : isCalm ? 0.6 : 0.46,
+      motionEffect: motionVariety[idx % motionVariety.length],
       scaleStart: idx % 2 === 0 ? 1.0 : 1.24,
       scaleEnd: idx % 2 === 0 ? 1.22 : 1.03,
       panXStart: idx % 2 === 0 ? -5 : 5,
@@ -531,6 +542,7 @@ export function AiAutoEditModal({
           model: 'gemini-3.5-flash-lite',
           system_instruction: `You are an elite film editor performing an automatic full montage. Return STRICTLY valid JSON matching the schema. Language: ${langLabel}.
 Allowed transitionIn: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
+Allowed motionEffect: "zoom-in", "zoom-out", "punch-zoom", "pan-left", "pan-right", "handheld". Vary motionEffect dynamically across scenes (slow zoom-in/pan for calm shots, punch-zoom/handheld for energetic or opening shots).
 Allowed speedRamp: "normal", "slow-mo", "hyper", "flash-in", "hero-slow", "ease-out", "montage".
 Use noticeable panXStart/panXEnd (-6..6), scaleStart (1.0..1.04), scaleEnd (1.18..1.26), and visible color grading (contrast 18..30, saturation 14..28, vignette 18..30).
 ${transcriptInstruction}
@@ -557,6 +569,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                       duration: { type: 'number' },
                       transitionIn: { type: 'string' },
                       transitionDuration: { type: 'number' },
+                      motionEffect: { type: 'string' },
                       scaleStart: { type: 'number' },
                       scaleEnd: { type: 'number' },
                       panXStart: { type: 'number' },
@@ -698,12 +711,22 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
         }
       }
 
+      const lowerPrompt = prompt.trim().toLowerCase();
+      const promptRequestsTransitionSfx =
+        /(ووش|whoosh|مؤثرات صوتي|مؤثر صوتي|أصوات انتقال|صوت انتقال|اصوات انتقال|sfx|transition sound|sound effect)/i.test(
+          lowerPrompt
+        );
+      const effectiveFeatures: AutoEditFeatures = {
+        ...features,
+        autoTransitionSfx: Boolean(features.autoTransitionSfx || promptRequestsTransitionSfx),
+      };
+
       setStepText(
         isAr
           ? '4/4 — جاري تطبيق المونتاج والترجمات والموسيقى على الخط الزمني…'
           : '4/4 — Applying cuts, captions, color and music onto timeline…'
       );
-      await onApplyAutoEdit(finalPlan, features, voiceoverResult, pacing, detectedSilences);
+      await onApplyAutoEdit(finalPlan, effectiveFeatures, voiceoverResult, pacing, detectedSilences);
       onClose();
     } catch (err) {
       setError((err as Error).message || (isAr ? 'حدث خطأ غير متوقع.' : 'Unexpected error.'));
@@ -720,7 +743,8 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
     { key: 'autoCutSilence', label: isAr ? 'حذف الصمت والتكرار' : 'Cut Silence', icon: <Zap className="w-3.5 h-3.5 text-[#E2C275]" /> },
     { key: 'wordByWord', label: isAr ? 'ترجمة كلمة بكلمة' : 'Word Highlight', icon: <Subtitles className="w-3.5 h-3.5 text-[#4FD1C5]" /> },
     { key: 'autoPacing', label: isAr ? 'تقطيع حسب الإيقاع' : 'Smart Pacing', icon: <Scissors className="w-3.5 h-3.5 text-[#EC4899]" /> },
-    { key: 'autoTransitions', label: isAr ? 'انتقالات سينمائية' : 'Transitions', icon: <Clapperboard className="w-3.5 h-3.5 text-[#60A5FA]" /> },
+    { key: 'autoTransitions', label: isAr ? 'انتقالات بصرية (بدون صوت)' : 'Visual Transitions', icon: <Clapperboard className="w-3.5 h-3.5 text-[#60A5FA]" /> },
+    { key: 'autoTransitionSfx', label: isAr ? 'أصوات انتقالات (SFX)' : 'Transition SFX', icon: <Volume2 className="w-3.5 h-3.5 text-[#FDE68A]" /> },
     { key: 'autoMotion', label: isAr ? 'حركة وتكبير' : 'Motion & Zoom', icon: <Sparkles className="w-3.5 h-3.5 text-[#A855F7]" /> },
     { key: 'autoColor', label: isAr ? 'تنسيق الألوان' : 'Color Grade', icon: <Palette className="w-3.5 h-3.5 text-[#F472B6]" /> },
     { key: 'autoCaptions', label: isAr ? 'إدراج النصوص تلقائياً' : 'Auto Captions', icon: <Type className="w-3.5 h-3.5 text-[#4FD1C5]" /> },
