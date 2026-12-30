@@ -53,6 +53,14 @@ interface AudioBottomSheetProps {
   onTogglePrimaryAudioMute: () => void;
   onUseAmbientPreset: (label: string, bpm: number, duration: number) => void;
   onAddSfxEvent: (sfxId: string, name: string, duration: number) => void;
+  onApplyTransitionSfxToAll?: (
+    sfxId: string,
+    name: string,
+    duration: number,
+    replaceExisting: boolean
+  ) => void;
+  cutCount?: number;
+  existingTransitionSfxCount?: number;
   onDeleteSfxEvent: (id: string) => void;
   onVoiceoverGenerated?: (payload: {
     blobUrl: string;
@@ -121,6 +129,9 @@ export function AudioBottomSheet({
   onTogglePrimaryAudioMute,
   onUseAmbientPreset,
   onAddSfxEvent,
+  onApplyTransitionSfxToAll,
+  cutCount = 0,
+  existingTransitionSfxCount = 0,
   onDeleteSfxEvent,
   onVoiceoverGenerated,
   onSeek,
@@ -131,6 +142,8 @@ export function AudioBottomSheet({
   const [query, setQuery] = useState('');
   const [selectedSfxId, setSelectedSfxId] = useState<string>(SFX_LIBRARY[0].id);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const [justAppliedAll, setJustAppliedAll] = useState(false);
+  const [replaceExistingTransitions, setReplaceExistingTransitions] = useState(true);
   const [voText, setVoText] = useState('');
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(VOICEOVER_PERSONAS[0].id);
   const [voGenerating, setVoGenerating] = useState(false);
@@ -171,6 +184,26 @@ export function AudioBottomSheet({
       setJustAddedId((curr) => (curr === selectedSfx.id ? null : curr));
     }, 1100);
   };
+
+  const handleApplyToAllCuts = () => {
+    if (!onApplyTransitionSfxToAll) return;
+    onApplyTransitionSfxToAll(
+      selectedSfx.id,
+      selectedSfx.nameAr,
+      selectedSfx.duration,
+      replaceExistingTransitions
+    );
+    if (cutCount > 0) {
+      previewLibrarySfx(selectedSfx.id, 1.0);
+      setJustAppliedAll(true);
+      window.setTimeout(() => {
+        setJustAppliedAll(false);
+      }, 1600);
+    }
+  };
+
+  const showApplyAllTransitions =
+    category === 'whoosh' || selectedSfx.category === 'whoosh';
 
   const selectedPersona =
     VOICEOVER_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICEOVER_PERSONAS[0];
@@ -416,7 +449,18 @@ export function AudioBottomSheet({
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => setCategory(cat.id)}
+                    onClick={() => {
+                      setCategory(cat.id);
+                      if (cat.id !== 'all') {
+                        const currentInCat = SFX_LIBRARY.find(
+                          (item) => item.id === selectedSfxId && item.category === cat.id
+                        );
+                        if (!currentInCat) {
+                          const firstInCat = SFX_LIBRARY.find((item) => item.category === cat.id);
+                          if (firstInCat) setSelectedSfxId(firstInCat.id);
+                        }
+                      }
+                    }}
                     className={`h-7.5 px-3 rounded-full border text-[11px] font-bold whitespace-nowrap transition-colors shrink-0 ${
                       active
                         ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
@@ -523,6 +567,11 @@ export function AudioBottomSheet({
                           <span className="font-semibold truncate max-w-[90px]">
                             {ev.name}
                           </span>
+                          {ev.kind === 'transition' && (
+                            <span className="px-1 rounded bg-[#E2C275]/15 text-[#E2C275] text-[9px] font-bold shrink-0">
+                              {isAr ? 'انتقال' : 'Cut'}
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"
@@ -752,13 +801,13 @@ export function AudioBottomSheet({
         )}
       </div>
 
-      {/* 4. Sticky Bottom Wide Gold Button for SFX Tab: + أضف «اسم الصوت المختار» */}
+      {/* 4. Sticky Bottom Wide Gold Button(s) for SFX Tab */}
       {tab === 'sfx' && (
-        <div className="shrink-0 px-4 pt-2.5 pb-3.5 pb-safe bg-[#11131A] border-t border-white/8">
+        <div className="shrink-0 px-4 pt-2.5 pb-3.5 pb-safe bg-[#11131A] border-t border-white/8 space-y-2">
           <button
             type="button"
             onClick={handleInsertSelected}
-            className={`w-full h-11.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.99] ${
+            className={`w-full h-11 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.99] ${
               justAddedId === selectedSfx.id
                 ? 'bg-[#22C55E] text-[#090A0F] shadow-[#22C55E]/25'
                 : 'bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] shadow-[#E2C275]/20'
@@ -784,6 +833,66 @@ export function AudioBottomSheet({
               </>
             )}
           </button>
+
+          {showApplyAllTransitions && onApplyTransitionSfxToAll && (
+            <div className="space-y-1.5">
+              {existingTransitionSfxCount > 0 && (
+                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#161822] border border-white/8 cursor-pointer select-none">
+                  <span className="flex items-center gap-2 text-[11px] font-bold text-[#D6DCE8]">
+                    <input
+                      type="checkbox"
+                      checked={replaceExistingTransitions}
+                      onChange={(e) => setReplaceExistingTransitions(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-[#E2C275]"
+                    />
+                    <span>
+                      {isAr
+                        ? `استبدال أصوات الانتقال الحالية (${existingTransitionSfxCount})`
+                        : `Replace existing transition SFX (${existingTransitionSfxCount})`}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-mono text-[#E2C275]">
+                    {isAr ? `${cutCount} نقاط قص` : `${cutCount} cuts`}
+                  </span>
+                </label>
+              )}
+
+              <button
+                type="button"
+                onClick={handleApplyToAllCuts}
+                className={`w-full h-10.5 rounded-2xl border font-extrabold text-[13px] flex items-center justify-center gap-2 transition-all active:scale-[0.99] ${
+                  justAppliedAll
+                    ? 'bg-[#22C55E]/20 border-[#22C55E] text-[#86EFAC]'
+                    : 'bg-[#1F1B12] hover:bg-[#2B2516] border-[#E2C275]/60 text-[#F4E6BE]'
+                }`}
+              >
+                {justAppliedAll ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[2.6]" />
+                    <span>
+                      {isAr
+                        ? `تم التطبيق على ${cutCount} نقاط قص بنجاح`
+                        : `Applied to ${cutCount} cuts`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 text-[#E2C275] shrink-0" />
+                    <span className="truncate">
+                      {isAr
+                        ? `تطبيق «${selectedSfx.nameAr}» على كل اللقطات`
+                        : `Apply "${selectedSfx.nameAr}" to all cuts`}
+                    </span>
+                    {cutCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#E2C275]/20 text-[#E2C275] text-[10px] font-mono shrink-0">
+                        {cutCount}
+                      </span>
+                    )}
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

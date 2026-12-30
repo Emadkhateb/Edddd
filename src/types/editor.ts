@@ -90,6 +90,8 @@ export interface TimelineSfxEvent {
   start: number; // timeline start time in seconds
   duration: number; // duration in seconds
   volume: number; // 0 to 1.5
+  kind?: 'manual' | 'transition';
+  cutTime?: number; // exact clip boundary time when applied to a transition cut
 }
 
 export type MotionTemplateCategoryId =

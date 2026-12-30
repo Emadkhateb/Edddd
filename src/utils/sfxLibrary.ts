@@ -1,4 +1,4 @@
-import { SfxCategoryId } from '../types/editor';
+import { SfxCategoryId, TimelineSfxEvent, VideoClip } from '../types/editor';
 
 export interface SfxLibraryItem {
   id: string;
@@ -424,4 +424,47 @@ export function previewLibrarySfx(sfxId: string, volume = 1.0): void {
   const ctx = getPreviewCtx();
   if (!ctx) return;
   triggerLibrarySfx(ctx, ctx.destination, sfxId, volume);
+}
+
+/**
+ * Finds all cut/transition boundary timestamps between consecutive clips on primary Track 1.
+ */
+export function getTimelineCutPoints(clips: VideoClip[]): number[] {
+  const track1 = clips
+    .filter((c) => (c.track ?? 1) === 1)
+    .sort((a, b) => a.start - b.start);
+  if (track1.length < 2) return [];
+
+  const cuts: number[] = [];
+  for (let i = 1; i < track1.length; i++) {
+    const prev = track1[i - 1];
+    const curr = track1[i];
+    const prevEnd = prev.start + prev.duration;
+    // Midpoint handles contiguous cuts (prevEnd === curr.start), tiny gaps, or overlaps cleanly
+    const boundary = Number(((prevEnd + curr.start) / 2).toFixed(2));
+    if (boundary <= 0.05) continue;
+    if (cuts.length === 0 || Math.abs(boundary - cuts[cuts.length - 1]) > 0.12) {
+      cuts.push(boundary);
+    }
+  }
+  return cuts;
+}
+
+const WHOOSH_IDS = new Set(
+  SFX_LIBRARY.filter((item) => item.category === 'whoosh').map((item) => item.id)
+);
+
+/**
+ * Returns true if an existing TimelineSfxEvent is a transition SFX positioned at one of the cut points.
+ */
+export function isSfxAtCutPoint(ev: TimelineSfxEvent, cutPoints: number[]): boolean {
+  if (ev.kind === 'transition') return true;
+  if (cutPoints.length === 0) return false;
+  const center = ev.start + Math.max(0.05, ev.duration) / 2;
+  const nearCut = cutPoints.some(
+    (cut) =>
+      Math.abs(center - cut) <= Math.max(0.45, ev.duration * 0.75) ||
+      Math.abs(ev.start - cut) <= 0.35
+  );
+  return nearCut && WHOOSH_IDS.has(ev.sfxId);
 }

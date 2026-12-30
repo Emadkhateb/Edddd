@@ -63,7 +63,11 @@ import { generateBackgroundMusicWav } from './utils/musicGenerator';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
 import { previewCaptionSfx, resolveCaptionSfxCue } from './utils/captionSfx';
 import { buildVoiceoverCaptionLines } from './utils/geminiTts';
-import { previewLibrarySfx } from './utils/sfxLibrary';
+import {
+  getTimelineCutPoints,
+  isSfxAtCutPoint,
+  previewLibrarySfx,
+} from './utils/sfxLibrary';
 import {
   exportCMX3600EDL,
   exportCurrentFramePNG,
@@ -2086,6 +2090,52 @@ export default function App() {
     [commitProject]
   );
 
+  const handleApplyTransitionSfxToAll = useCallback(
+    (sfxId: string, name: string, sfxDuration: number, replaceExisting: boolean) => {
+      const cutPoints = getTimelineCutPoints(project.clips);
+      if (cutPoints.length === 0) {
+        showToast(
+          locale === 'ar'
+            ? 'لا توجد نقاط قص أو انتقال بين اللقطات حالياً — قسّم اللقطة أو أضف مقاطع أخرى أولاً.'
+            : 'No cuts found between clips yet — split a clip or add more clips first.'
+        );
+        return;
+      }
+
+      const now = Date.now();
+      const transitionEvents: TimelineSfxEvent[] = cutPoints.map((cutTime, idx) => ({
+        id: `sfx-tr-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        sfxId,
+        name,
+        // Center the sound effect precisely between end of previous clip and start of next clip
+        start: Math.max(0, Number((cutTime - sfxDuration / 2).toFixed(2))),
+        duration: sfxDuration,
+        volume: 1.0,
+        kind: 'transition',
+        cutTime,
+      }));
+
+      commitProject((prev) => {
+        const existing = prev.sfxEvents || [];
+        const kept = replaceExisting
+          ? existing.filter((ev) => !isSfxAtCutPoint(ev, cutPoints))
+          : existing;
+        return {
+          ...prev,
+          sfxEvents: [...kept, ...transitionEvents].sort((a, b) => a.start - b.start),
+        };
+      });
+
+      firedSfxIdsRef.current.clear();
+      showToast(
+        locale === 'ar'
+          ? `تم تطبيق صوت الانتقال «${name}» على جميع اللقطات (${cutPoints.length}) بنجاح`
+          : `Applied transition SFX "${name}" across all ${cutPoints.length} cuts`
+      );
+    },
+    [project.clips, commitProject, locale, showToast]
+  );
+
   const handleUseMusicPreset = useCallback(
     (label: string, bpm: number, presetDur: number) => {
       const pacing: 'fast' | 'medium' | 'cinematic' =
@@ -3279,6 +3329,7 @@ export default function App() {
           onResizeClip={handleResizeClip}
           onDragClipStart={handleDragClipStart}
           onAddSfxEvent={handleAddSfxEvent}
+          onApplyTransitionSfxToAll={handleApplyTransitionSfxToAll}
           onDeleteSfxEvent={handleDeleteSfxEvent}
           onUseMusicPreset={handleUseMusicPreset}
           onVoiceoverGenerated={handleVoiceoverGenerated}

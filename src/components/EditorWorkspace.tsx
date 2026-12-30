@@ -43,7 +43,11 @@ import { TextPanelSheet } from './TextPanelSheet';
 import { Timeline } from './Timeline';
 import { extractVideoFilmstrip, getCachedFilmstrip } from '../utils/filmstrip';
 import { previewCaptionSfx } from '../utils/captionSfx';
-import { previewLibrarySfx } from '../utils/sfxLibrary';
+import {
+  getTimelineCutPoints,
+  isSfxAtCutPoint,
+  previewLibrarySfx,
+} from '../utils/sfxLibrary';
 
 interface EditorWorkspaceProps {
   project: ProjectState;
@@ -130,6 +134,12 @@ interface EditorWorkspaceProps {
   onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
   onDragClipStart?: () => void;
   onAddSfxEvent?: (sfxId: string, name: string, duration: number) => void;
+  onApplyTransitionSfxToAll?: (
+    sfxId: string,
+    name: string,
+    duration: number,
+    replaceExisting: boolean
+  ) => void;
   onDeleteSfxEvent?: (id: string) => void;
   onUseMusicPreset?: (label: string, bpm: number, duration: number) => void;
   onVoiceoverGenerated?: (payload: {
@@ -261,6 +271,7 @@ export function EditorWorkspace({
   onResizeClip,
   onDragClipStart,
   onAddSfxEvent,
+  onApplyTransitionSfxToAll,
   onDeleteSfxEvent,
   onUseMusicPreset,
   onVoiceoverGenerated,
@@ -1423,6 +1434,12 @@ export function EditorWorkspace({
           onUseMusicPreset?.(label, bpm, presetDur)
         }
         onAddSfxEvent={(sfxId, name, dur) => onAddSfxEvent?.(sfxId, name, dur)}
+        onApplyTransitionSfxToAll={onApplyTransitionSfxToAll}
+        cutCount={getTimelineCutPoints(project.clips).length}
+        existingTransitionSfxCount={(() => {
+          const cuts = getTimelineCutPoints(project.clips);
+          return (project.sfxEvents || []).filter((ev) => isSfxAtCutPoint(ev, cuts)).length;
+        })()}
         onDeleteSfxEvent={(id) => onDeleteSfxEvent?.(id)}
         onVoiceoverGenerated={onVoiceoverGenerated}
         onSeek={onSeek}
