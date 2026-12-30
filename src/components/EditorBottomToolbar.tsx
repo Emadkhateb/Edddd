@@ -104,6 +104,14 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
     icon: Music2,
   },
   {
+    id: 'transitions',
+    labelAr: 'انتقالات',
+    labelEn: 'Transitions',
+    isNew: true,
+    frameClass: 'border-[#E2C275]/65 bg-[#1D1911] text-[#E2C275]',
+    icon: Film,
+  },
+  {
     id: 'cut-repeat',
     labelAr: 'حذف التكرار',
     labelEn: 'Cut Repeat',
@@ -296,13 +304,6 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
     labelEn: 'Auto Caption',
     frameClass: 'border-[#4ADE80]/50 bg-[#111E15] text-[#86EFAC]',
     icon: Sparkles,
-  },
-  {
-    id: 'transitions',
-    labelAr: 'انتقالات',
-    labelEn: 'Transitions',
-    frameClass: 'border-[#F59E0B]/50 bg-[#1E1710] text-[#FBBF24]',
-    icon: Film,
   },
   {
     id: 'filters',

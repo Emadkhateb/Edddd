@@ -30,6 +30,10 @@ import {
   Locale,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
+import {
+  CAPTION_DIALECT_OPTIONS,
+  CaptionDialectMode,
+} from '../utils/audioAnalysis';
 import { CaptionQuickEditSheet } from './CaptionQuickEditSheet';
 import { CaptionTemplatePreview } from './CaptionTemplatePreview';
 
@@ -53,7 +57,13 @@ interface CaptionsViewProps {
   onImportSRT: (text: string) => void;
   onExportSRT: () => void;
   onExportVTT: () => void;
-  onAutoTranscribeVideo?: (onStatus: (msg: string) => void) => Promise<{ count: number; error: string | null }>;
+  onAutoTranscribeVideo?: (
+    onStatus: (msg: string) => void,
+    dialect: CaptionDialectMode
+  ) => Promise<{ count: number; error: string | null }>;
+  onProofreadCaptions?: (
+    dialect: CaptionDialectMode
+  ) => Promise<{ changedCount: number; error: string | null }>;
 }
 
 export function CaptionsView({
@@ -74,13 +84,20 @@ export function CaptionsView({
   onExportSRT,
   onExportVTT,
   onAutoTranscribeVideo,
+  onProofreadCaptions,
 }: CaptionsViewProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
   const fileRef = useRef<HTMLInputElement>(null);
+  const [dialect, setDialect] = useState<CaptionDialectMode>('auto');
   const [transcribing, setTranscribing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
+  const [proofreading, setProofreading] = useState(false);
+  const [proofreadNotice, setProofreadNotice] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [offsetSec, setOffsetSec] = useState(0);
   const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
   const baseTimingsRef = useRef<Map<string, { start: number; end: number }>>(new Map());
@@ -160,9 +177,14 @@ export function CaptionsView({
     if (!onAutoTranscribeVideo || transcribing) return;
     setTranscribing(true);
     setTranscribeErr(null);
-    setStatusMsg(locale === 'ar' ? 'جاري تحليل صوت الفيديو…' : 'Analyzing video audio…');
+    setProofreadNotice(null);
+    setStatusMsg(
+      locale === 'ar'
+        ? 'جاري استخراج الصوت وإرساله إلى Gemini 2.5 Flash…'
+        : 'Extracting audio for Gemini 2.5 Flash…'
+    );
     try {
-      const res = await onAutoTranscribeVideo((m) => setStatusMsg(m));
+      const res = await onAutoTranscribeVideo((m) => setStatusMsg(m), dialect);
       if (res.error) {
         setTranscribeErr(res.error);
       } else {
@@ -170,6 +192,34 @@ export function CaptionsView({
       }
     } finally {
       setTranscribing(false);
+    }
+  };
+
+  const handleProofread = async () => {
+    if (!onProofreadCaptions || proofreading || sorted.length === 0) return;
+    setProofreading(true);
+    setProofreadNotice(null);
+    try {
+      const res = await onProofreadCaptions(dialect);
+      if (res.error) {
+        setProofreadNotice({ kind: 'err', text: res.error });
+      } else if (res.changedCount > 0) {
+        setProofreadNotice({
+          kind: 'ok',
+          text: isAr
+            ? `تم تصحيح ${res.changedCount} جملة بنجاح مع الحفاظ الكامل على التوقيت.`
+            : `Corrected ${res.changedCount} caption lines while preserving all timestamps.`,
+        });
+      } else {
+        setProofreadNotice({
+          kind: 'ok',
+          text: isAr
+            ? 'جميع النصوص سليمة إملائياً بالفعل ولم تحتج إلى تعديل.'
+            : 'All caption lines already look accurate.',
+        });
+      }
+    } finally {
+      setProofreading(false);
     }
   };
 
@@ -255,6 +305,48 @@ export function CaptionsView({
             </button>
           </div>
         </div>
+
+        {/* Audio Type / Dialect Selector for Gemini 2.5 Flash Auto-Transcription */}
+        {onAutoTranscribeVideo && (
+          <div className="p-3.5 sm:p-4 rounded-xl bg-[#13151D] border border-[#E2C275]/25 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Subtitles className="w-4 h-4 text-[#E2C275]" />
+                <span className="text-xs font-bold text-[#E6EDF3]">
+                  {isAr ? 'نوع الصوت / اللهجة' : 'Audio Type / Dialect'}
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E2C275]/15 border border-[#E2C275]/35 text-[#E2C275] font-semibold">
+                  Gemini 2.5 Flash
+                </span>
+              </div>
+              <span className="text-[11px] text-[#8B949E]">
+                {isAr
+                  ? 'اختر اللهجة أو نوع الصوت قبل التفريغ للحصول على أعلى دقة ممكنة'
+                  : 'Select the dialect or audio type before transcribing'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              {CAPTION_DIALECT_OPTIONS.map((opt) => {
+                const active = dialect === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDialect(opt.id)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                        : 'bg-[#15171F] border-[rgba(148,163,184,0.16)] text-[#C5CDD9] hover:border-[#E2C275]/50 hover:text-white'
+                    }`}
+                  >
+                    {isAr ? opt.labelAr : opt.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {transcribing && statusMsg && (
           <div className="p-3 rounded-md bg-[#E2C275]/12 border border-[#E2C275]/40 text-xs text-[#F5D08A] flex items-center gap-2">
@@ -613,9 +705,53 @@ export function CaptionsView({
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#13151D]">
-            {sorted.map((cap, idx) => {
-              const active = cap.id === selectedCaptionId || (currentTime >= cap.start && currentTime <= cap.end);
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-[#E6EDF3]">
+                  {isAr ? `قائمة الجمل (${sorted.length})` : `Caption Lines (${sorted.length})`}
+                </h2>
+              </div>
+              {onProofreadCaptions && (
+                <button
+                  type="button"
+                  disabled={proofreading}
+                  onClick={handleProofread}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#E2C275] hover:text-[#090A0F] text-xs font-bold transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  {proofreading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {proofreading
+                      ? isAr
+                        ? 'جاري التصحيح الإملائي…'
+                        : 'Proofreading…'
+                      : isAr
+                        ? 'تصحيح النصوص تلقائياً بالذكاء الاصطناعي'
+                        : 'AI Proofread All Lines'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {proofreadNotice && (
+              <div
+                className={`p-3 rounded-lg border text-xs ${
+                  proofreadNotice.kind === 'ok'
+                    ? 'bg-[#E2C275]/12 border-[#E2C275]/40 text-[#F5D08A]'
+                    : 'bg-rose-500/12 border-rose-500/40 text-rose-200'
+                }`}
+              >
+                {proofreadNotice.text}
+              </div>
+            )}
+
+            <div className="divide-y divide-[rgba(148,163,184,0.14)] border border-[rgba(148,163,184,0.14)] rounded-md bg-[#13151D]">
+              {sorted.map((cap, idx) => {
+                const active = cap.id === selectedCaptionId || (currentTime >= cap.start && currentTime <= cap.end);
               return (
                 <div
                   key={cap.id}
@@ -818,6 +954,7 @@ export function CaptionsView({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>

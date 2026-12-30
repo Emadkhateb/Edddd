@@ -24,7 +24,16 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { UI_COPY, formatShortTime, formatTimecode } from '../data/presets';
-import { AudioTrackState, CaptionItem, Locale, TimelineMarker, VideoClip } from '../types/editor';
+import { getTransitionMeta } from '../data/transitions';
+import { previewLibrarySfx } from '../utils/sfxLibrary';
+import {
+  AudioTrackState,
+  CaptionItem,
+  Locale,
+  TimelineMarker,
+  TimelineSfxEvent,
+  VideoClip,
+} from '../types/editor';
 
 interface TimelineProps {
   clips: VideoClip[];
@@ -77,6 +86,13 @@ interface TimelineProps {
   onClearAudioSlot: (slot: 1 | 2) => void;
   onResizeClip: (id: string, newStart: number, newDuration: number, newSourceIn?: number) => void;
   onDragClipStart?: () => void;
+  onOpenTransitionAtClip?: (clipId: string) => void;
+  sfxEvents?: TimelineSfxEvent[];
+  onUpdateSfxEvent?: (id: string, patch: Partial<TimelineSfxEvent>) => void;
+  onDeleteSfxEvent?: (id: string) => void;
+  onToggleMuteVideoTrack?: () => void;
+  onUpdateAudio?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onUpdateAudio2?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
 }
 
 type DragState = {
@@ -140,6 +156,13 @@ export function Timeline({
   onClearAudioSlot,
   onResizeClip,
   onDragClipStart,
+  onOpenTransitionAtClip,
+  sfxEvents = [],
+  onUpdateSfxEvent,
+  onDeleteSfxEvent,
+  onToggleMuteVideoTrack,
+  onUpdateAudio,
+  onUpdateAudio2,
 }: TimelineProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
@@ -149,11 +172,69 @@ export function Timeline({
   const audio2FileInputRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+  const [selectedSfxId, setSelectedSfxId] = useState<string | null>(null);
+  const audioDragRef = useRef<{
+    kind: 'audio1' | 'audio2' | 'sfx';
+    id?: string;
+    pointerId: number;
+    originX: number;
+    originStart: number;
+  } | null>(null);
   const hasAudio = Boolean(audio.src || audio.isAmbientSynth);
   const hasAudio2 = Boolean(audio2 && (audio2.src || audio2.isAmbientSynth));
 
   const primaryClips = useMemo(() => clips.filter((c) => (c.track ?? 1) === 1), [clips]);
   const secondaryClips = useMemo(() => clips.filter((c) => c.track === 2), [clips]);
+  const isVideoTrackMuted =
+    primaryClips.length > 0 && primaryClips.every((c) => Boolean(c.muted));
+
+  const startAudioOrSfxDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    kind: 'audio1' | 'audio2' | 'sfx',
+    originStart: number,
+    id?: string
+  ) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    audioDragRef.current = {
+      kind,
+      id,
+      pointerId: e.pointerId,
+      originX: e.clientX,
+      originStart,
+    };
+    setSelectedSfxId(kind === 'sfx' && id ? id : null);
+  };
+
+  const moveAudioOrSfxDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const d = audioDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - d.originX;
+    const nextStart = Math.max(
+      0,
+      Number(Math.min(duration + 5, d.originStart + dx / Math.max(8, pxPerSec)).toFixed(2))
+    );
+    if (d.kind === 'audio1') {
+      onUpdateAudio?.((a) => ({ ...a, start: nextStart }));
+    } else if (d.kind === 'audio2') {
+      onUpdateAudio2?.((a) => ({ ...a, start: nextStart }));
+    } else if (d.kind === 'sfx' && d.id) {
+      onUpdateSfxEvent?.(d.id, { start: nextStart, cutTime: undefined });
+    }
+  };
+
+  const endAudioOrSfxDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const d = audioDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    audioDragRef.current = null;
+  };
 
   // Auto-follow playhead smoothly while playing
   useEffect(() => {
@@ -622,7 +703,7 @@ export function Timeline({
             </div>
           )}
 
-          {/* Track 2 (Primary): Video (Orange-Highlighted Lane) */}
+          {/* Track 2 (Primary): Video (with mute toggle) */}
           <div className="h-[46px] lg:h-[62px] px-2 border-b border-[#181C22] bg-[#2D333F] flex items-center justify-between gap-1">
             <div className="flex items-center gap-1 min-w-0">
               <button
@@ -637,6 +718,32 @@ export function Timeline({
                 {isAr ? 'الفيديو (1)' : 'A/V Track (1)'}
               </span>
             </div>
+            {onToggleMuteVideoTrack && (
+              <button
+                type="button"
+                onClick={onToggleMuteVideoTrack}
+                title={
+                  isVideoTrackMuted
+                    ? isAr
+                      ? 'إظهار صوت الفيديو الأصلي'
+                      : 'Unmute video audio'
+                    : isAr
+                      ? 'كتم صوت الفيديو الأصلي'
+                      : 'Mute video audio'
+                }
+                className={`p-0.5 rounded transition-colors ${
+                  isVideoTrackMuted
+                    ? 'text-rose-400 hover:text-rose-300'
+                    : 'text-[#E2C275] hover:text-[#FDE68A]'
+                }`}
+              >
+                {isVideoTrackMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
 
           {/* Audio Track 1 (Closable) */}
@@ -809,6 +916,19 @@ export function Timeline({
             </div>
           )}
 
+          {/* SFX & Transition Sounds Track Header (Warm Gold) */}
+          {sfxEvents.length > 0 && (
+            <div className="h-[32px] lg:h-[38px] px-2 border-b border-[#181C22] bg-[#1F1A0D] flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <Volume2 className="w-3 h-3 text-[#E2C275] shrink-0" />
+                <span className="truncate font-semibold text-[#FDE68A] text-[10px]">
+                  {isAr ? 'المؤثرات' : 'SFX'}
+                </span>
+              </div>
+              <span className="text-[9px] font-mono text-[#E2C275]/80">{sfxEvents.length}</span>
+            </div>
+          )}
+
           {/* Live dB Audio Level Meter in Footer Corner matching screenshot */}
           <div className="h-6 lg:h-7 px-2 bg-[#1D2129] flex flex-col justify-center gap-0.5" dir="ltr">
             <div className="flex justify-between text-[7px] font-mono text-[#8B949E] leading-none">
@@ -829,13 +949,13 @@ export function Timeline({
           </div>
         </div>
 
-        {/* Scrollable Tracks Area (LTR internally for natural media time flow) */}
+        {/* Scrollable Tracks Area (both horizontal & vertical scroll with full-height playhead) */}
         <div
           ref={scrollRef}
           dir="ltr"
-          className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll bg-[#1A1E25] relative"
+          className="flex-1 overflow-x-auto overflow-y-auto studio-scroll bg-[#1A1E25] relative"
         >
-          <div className="relative" style={{ width: timelineWidth }}>
+          <div className="relative min-h-full" style={{ width: timelineWidth }}>
             {/* Top Interactive Playhead Scrubber Rail (smooth touch & mouse dragging) */}
             <div
               onPointerDown={(e) => {
@@ -1020,13 +1140,15 @@ export function Timeline({
               onPointerUp={() => setScrubbing(false)}
               className="h-[46px] lg:h-[62px] border-b border-[#252A34] relative bg-[#20242D] cursor-pointer"
             >
-              {primaryClips.map((clip) => {
+              {primaryClips.map((clip, clipIdx) => {
                 const isSelected = clip.id === selectedClipId;
                 const isDraggingThis = drag?.clipId === clip.id;
                 const widthPx = Math.max(44, clip.duration * pxPerSec);
+                const hasCutBefore = clipIdx > 0;
+                const hasTransition = clip.transitionIn !== 'none';
                 return (
+                  <React.Fragment key={clip.id}>
                   <div
-                    key={clip.id}
                     onPointerDown={(e) => startClipDrag(e, clip, 'move')}
                     className={`absolute top-1.5 bottom-1.5 rounded-sm overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing border ${
                       isSelected
@@ -1077,9 +1199,30 @@ export function Timeline({
                       )}
                     </div>
 
-                    {/* Subtle green/blue horizontal rubberband volume/opacity guides */}
-                    <div className="absolute inset-x-0 bottom-3 h-[1.5px] bg-[#6FE04F]/80 pointer-events-none" />
-                    <div className="absolute inset-x-0 bottom-2 h-[1.5px] bg-[#1D54D8]/80 pointer-events-none" />
+                    {/* Embedded video audio waveform (gold/cyan) */}
+                    <div
+                      className={`absolute inset-x-1 bottom-0.5 h-3.5 flex items-end gap-[1.5px] pointer-events-none transition-opacity ${
+                        clip.muted ? 'opacity-20' : 'opacity-85'
+                      }`}
+                    >
+                      {Array.from({ length: Math.min(48, Math.max(8, Math.floor(widthPx / 6))) }, (_, i) => {
+                        const peak =
+                          audio.peaks?.length > 0
+                            ? audio.peaks[i % audio.peaks.length]
+                            : Math.abs(Math.sin(i * 0.65 + clipIdx)) * 0.6 + 0.25;
+                        return (
+                          <span
+                            key={i}
+                            className={`flex-1 rounded-t-[1px] ${
+                              i % 2 === 0 ? 'bg-[#E2C275]/70' : 'bg-[#4FD1C5]/60'
+                            }`}
+                            style={{
+                              height: clip.muted ? '12%' : `${Math.max(15, Math.round(peak * 100))}%`,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
 
                     {/* Left / Right trim handles */}
                     <div
@@ -1091,6 +1234,46 @@ export function Timeline({
                       className="absolute inset-y-0 right-0 w-3 cursor-ew-resize touch-none hover:bg-[#E88224]/80"
                     />
                   </div>
+                  {hasCutBefore && onOpenTransitionAtClip && (() => {
+                    const trMeta = hasTransition ? getTransitionMeta(clip.transitionIn) : null;
+                    return (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectClip(clip.id);
+                          onOpenTransitionAtClip(clip.id);
+                        }}
+                        title={
+                          hasTransition && trMeta
+                            ? `${isAr ? trMeta.labelAr : trMeta.labelEn} · ${clip.transitionDuration.toFixed(1)}s`
+                            : isAr
+                              ? 'اختر انتقالاً لهذه النقطة'
+                              : 'Choose transition'
+                        }
+                        style={{ left: Math.max(2, clip.start * pxPerSec) }}
+                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 border flex items-center gap-1 shadow-lg transition-transform hover:scale-105 active:scale-95 ${
+                          hasTransition && trMeta
+                            ? 'h-6 px-1.5 rounded-md bg-[#E2C275] border-[#FDE68A] text-[#090A0F] text-[9px] font-black whitespace-nowrap'
+                            : 'w-[22px] h-[22px] rounded-md bg-[#13151D] border-[#E2C275]/70 text-[#E2C275] hover:bg-[#1E2230] justify-center'
+                        }`}
+                      >
+                        <Zap className="w-2.5 h-2.5 fill-current shrink-0" />
+                        {hasTransition && trMeta && (
+                          <>
+                            <span className="max-w-[54px] truncate leading-none">
+                              {isAr ? trMeta.labelAr.split(' ')[0] : trMeta.labelEn}
+                            </span>
+                            <span className="font-mono opacity-80 leading-none">
+                              {clip.transitionDuration.toFixed(1)}s
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -1126,30 +1309,34 @@ export function Timeline({
                   </button>
                 ) : (
                   <div
+                    onPointerDown={(e) => startAudioOrSfxDrag(e, 'audio1', audio.start)}
+                    onPointerMove={moveAudioOrSfxDrag}
+                    onPointerUp={endAudioOrSfxDrag}
+                    onPointerCancel={endAudioOrSfxDrag}
                     onDoubleClick={() => audioFileInputRef.current?.click()}
-                    title={isAr ? 'انقر مرتين لتبديل الصوت أو اختيار فيديو' : 'Double-click to replace audio'}
-                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
+                    title={isAr ? 'اسحب لتغيير التوقيت أو انقر مرتين لتبديل الصوت' : 'Drag to reposition or double-click to replace'}
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-grab active:cursor-grabbing touch-none ${
                       audio.muted
                         ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
-                        : 'bg-[#2D4F6E] border-[#4A7AA8]'
+                        : 'bg-emerald-950/90 border-emerald-400/60 hover:border-emerald-300'
                     }`}
                     style={{
                       left: audio.start * pxPerSec,
                       width: Math.max(96, Math.max(2, audio.duration || duration) * pxPerSec),
                     }}
                   >
-                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none opacity-55">
                       {audio.peaks.map((p, idx) => (
                         <span
                           key={idx}
-                          className="flex-1 bg-[#14202B]/80"
+                          className="flex-1 bg-emerald-300 rounded-full"
                           style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
                         />
                       ))}
                     </div>
                     <span
                       dir="auto"
-                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#E2E8F0]"
+                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#062016]/85 text-[10px] font-bold text-emerald-50"
                     >
                       {audio.name}
                     </span>
@@ -1189,35 +1376,88 @@ export function Timeline({
                   </button>
                 ) : (
                   <div
+                    onPointerDown={(e) => startAudioOrSfxDrag(e, 'audio2', audio2.start)}
+                    onPointerMove={moveAudioOrSfxDrag}
+                    onPointerUp={endAudioOrSfxDrag}
+                    onPointerCancel={endAudioOrSfxDrag}
                     onDoubleClick={() => audio2FileInputRef.current?.click()}
-                    title={isAr ? 'انقر مرتين لتبديل الصوت الثاني أو اختيار فيديو' : 'Double-click to replace audio 2'}
-                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-pointer ${
+                    title={isAr ? 'اسحب لتغيير التوقيت أو انقر مرتين لتبديل الصوت الثاني' : 'Drag to reposition or double-click to replace'}
+                    className={`absolute top-1.5 bottom-1.5 rounded-sm border overflow-hidden flex items-center cursor-grab active:cursor-grabbing touch-none ${
                       audio2.muted
                         ? 'bg-[#262B35] border-[rgba(180,194,214,0.16)] opacity-45'
-                        : 'bg-[#0E7490] border-[#22D3EE]'
+                        : 'bg-emerald-950/90 border-teal-400/60 hover:border-teal-300'
                     }`}
                     style={{
                       left: audio2.start * pxPerSec,
                       width: Math.max(96, Math.max(2, audio2.duration || duration) * pxPerSec),
                     }}
                   >
-                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none">
+                    <div className="absolute inset-x-1 top-1 bottom-1 flex items-center justify-between gap-[1.5px] pointer-events-none opacity-55">
                       {audio2.peaks.map((p, idx) => (
                         <span
                           key={idx}
-                          className="flex-1 bg-[#082F49]/80"
+                          className="flex-1 bg-teal-300 rounded-full"
                           style={{ height: `${Math.max(12, Math.round(p * 100))}%` }}
                         />
                       ))}
                     </div>
                     <span
                       dir="auto"
-                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#111419]/75 text-[10px] font-medium text-[#ECFEFF]"
+                      className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded-sm bg-[#06201C]/85 text-[10px] font-bold text-teal-50"
                     >
                       {audio2.name}
                     </span>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Dedicated Warm Gold SFX & Transition Sounds Track */}
+            {sfxEvents.length > 0 && (
+              <div className="h-[32px] lg:h-[38px] border-b border-[#252A34] relative bg-[#17130A]">
+                {sfxEvents.map((ev) => {
+                  const isSel = selectedSfxId === ev.id;
+                  const widthPx = Math.max(54, Math.max(0.4, ev.duration) * pxPerSec);
+                  return (
+                    <div
+                      key={ev.id}
+                      onPointerDown={(e) => startAudioOrSfxDrag(e, 'sfx', ev.start, ev.id)}
+                      onPointerMove={moveAudioOrSfxDrag}
+                      onPointerUp={endAudioOrSfxDrag}
+                      onPointerCancel={endAudioOrSfxDrag}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSfxId(ev.id);
+                        previewLibrarySfx(ev.sfxId, ev.volume);
+                      }}
+                      title={`${ev.name} (${ev.duration.toFixed(1)}s)`}
+                      style={{ left: ev.start * pxPerSec, width: widthPx }}
+                      className={`absolute top-1 bottom-1 rounded-sm border px-1.5 flex items-center gap-1 overflow-hidden cursor-grab active:cursor-grabbing touch-none ${
+                        isSel
+                          ? 'bg-[#E2C275] border-[#FDE68A] text-[#090A0F] font-black z-20'
+                          : 'bg-[#E2C275]/25 border-[#E2C275]/80 text-[#FDE68A] hover:bg-[#E2C275]/35'
+                      }`}
+                    >
+                      <Volume2 className="w-3 h-3 shrink-0" />
+                      <span className="text-[10px] font-bold truncate flex-1">{ev.name}</span>
+                      {isSel && onDeleteSfxEvent && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSfxEvent(ev.id);
+                            setSelectedSfxId(null);
+                          }}
+                          className="shrink-0 p-0.5 rounded hover:bg-black/20"
+                          title={isAr ? 'حذف المؤثر' : 'Delete SFX'}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 

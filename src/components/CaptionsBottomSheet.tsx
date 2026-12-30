@@ -1,7 +1,8 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
+  Loader2,
   Play,
   Plus,
   SlidersHorizontal,
@@ -53,6 +54,7 @@ interface CaptionsBottomSheetProps {
     applyAllLines?: boolean
   ) => void;
   onOpenQuickEdit?: (id: string) => void;
+  onProofreadCaptions?: () => Promise<{ changedCount: number; error: string | null }>;
   onDeleteCaption: (id: string) => void;
 }
 
@@ -82,6 +84,7 @@ export function CaptionsBottomSheet({
   onApplyTemplateAll,
   onUpdateCaptionSfx,
   onOpenQuickEdit,
+  onProofreadCaptions,
   onDeleteCaption,
 }: CaptionsBottomSheetProps) {
   const isAr = locale === 'ar';
@@ -89,11 +92,44 @@ export function CaptionsBottomSheet({
   const templatesRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
+  const [proofreading, setProofreading] = useState(false);
+  const [proofreadNotice, setProofreadNotice] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const sorted = useMemo(
     () => [...captions].sort((a, b) => a.start - b.start),
     [captions]
   );
+
+  const handleProofread = async () => {
+    if (!onProofreadCaptions || proofreading || sorted.length === 0) return;
+    setProofreading(true);
+    setProofreadNotice(null);
+    try {
+      const res = await onProofreadCaptions();
+      if (res.error) {
+        setProofreadNotice({ kind: 'err', text: res.error });
+      } else if (res.changedCount > 0) {
+        setProofreadNotice({
+          kind: 'ok',
+          text: isAr
+            ? `تم تصحيح ${res.changedCount} جملة دون تغيير التوقيت.`
+            : `Corrected ${res.changedCount} lines without changing timestamps.`,
+        });
+      } else {
+        setProofreadNotice({
+          kind: 'ok',
+          text: isAr
+            ? 'جميع النصوص سليمة إملائياً بالفعل.'
+            : 'All lines already look accurate.',
+        });
+      }
+    } finally {
+      setProofreading(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -532,6 +568,42 @@ export function CaptionsBottomSheet({
               <span>{isAr ? 'إضافة جملة' : 'Add line'}</span>
             </button>
           </div>
+
+          {sorted.length > 0 && onProofreadCaptions && (
+            <button
+              type="button"
+              disabled={proofreading}
+              onClick={handleProofread}
+              className="w-full h-9 px-3 rounded-xl bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/50 text-[#E2C275] hover:text-[#090A0F] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+            >
+              {proofreading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {proofreading
+                  ? isAr
+                    ? 'جاري التصحيح الإملائي…'
+                    : 'Proofreading captions…'
+                  : isAr
+                    ? 'تصحيح النصوص تلقائياً بالذكاء الاصطناعي'
+                    : 'AI Proofread All Lines'}
+              </span>
+            </button>
+          )}
+
+          {proofreadNotice && (
+            <div
+              className={`px-3 py-2 rounded-lg border text-[11px] ${
+                proofreadNotice.kind === 'ok'
+                  ? 'bg-[#E2C275]/12 border-[#E2C275]/40 text-[#F5D08A]'
+                  : 'bg-rose-500/12 border-rose-500/40 text-rose-200'
+              }`}
+            >
+              {proofreadNotice.text}
+            </div>
+          )}
 
           {sorted.length === 0 ? (
             <div className="p-6 rounded-2xl bg-[#131620] border border-white/10 text-center space-y-2.5">

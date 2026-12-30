@@ -21,13 +21,38 @@ export type BlendMode =
 
 export type TransitionType =
   | 'none'
+  // Basic & Smooth
   | 'crossfade'
   | 'dip-black'
   | 'dip-white'
   | 'wipe-right'
+  | 'wipe-left'
   | 'wipe-up'
+  | 'wipe-down'
+  | 'iris-circle'
+  // Zoom & Slide
   | 'zoom-in'
-  | 'slide-left';
+  | 'zoom-out'
+  | 'slide-left'
+  | 'slide-right'
+  | 'whip-right'
+  | 'whip-left'
+  | 'whip-up'
+  | 'whip-down'
+  | 'spin-cw'
+  // Glitch & Digital
+  | 'glitch'
+  | 'rgb-split'
+  | 'split-h'
+  | 'split-v'
+  | 'ripple'
+  | 'pixelate'
+  // Light & Cinema
+  | 'light-leak'
+  | 'motion-blur'
+  | 'cinema-bars'
+  | 'golden-fade'
+  | 'flash-burst';
 
 export type SpeedRampId =
   | 'normal'
@@ -53,6 +78,32 @@ export type CaptionStyleId =
   | 'frosted-glass'
   | 'lower-third'
   | 'minimal';
+
+export type TextTemplateCategoryId =
+  | 'all'
+  | 'captions'
+  | 'titles'
+  | 'social'
+  | 'neon'
+  | 'minimal';
+
+export type TextAnimationId =
+  | 'none'
+  | 'typewriter'
+  | 'bounce'
+  | 'fade'
+  | 'slide-right'
+  | 'slide-left'
+  | 'slide-up'
+  | 'slide-down'
+  | 'pop'
+  | 'wave'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'flip'
+  | 'swing'
+  | 'glitch'
+  | 'blur-in';
 
 export type CaptionSfxType =
   | 'none'
@@ -214,6 +265,10 @@ export interface CaptionItem {
   fontScale: number; // 0.7 to 1.6
   color: string;
   highlightColor?: string; // pill / neon glow accent color
+  textTemplateId?: string; // optional preset id from the 32 Arabic text templates library
+  animationId?: TextAnimationId; // optional entry/exit animation preset
+  animationSpeed?: number; // animation speed multiplier (0.4 to 2.5, default 1)
+  fontFamily?: string; // optional Arabic webfont family name
 }
 
 export interface TimelineMarker {

@@ -45,6 +45,7 @@ import {
   SafeZoneMode,
   SilenceRegion,
   SpeedRampId,
+  TextAnimationId,
   TimelineMarker,
   TimelineSfxEvent,
   TransitionType,
@@ -53,10 +54,12 @@ import {
 } from './types/editor';
 import {
   AmbientSynthEngine,
+  CaptionDialectMode,
   analyzeAudioBuffer,
   detectBeatMarkersFromPeaks,
   getStoredCaptionOffset,
   getStoredGeminiApiKey,
+  proofreadCaptionsWithGemini,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
@@ -2090,6 +2093,32 @@ export default function App() {
     [commitProject]
   );
 
+  const handleUpdateSfxEvent = useCallback(
+    (id: string, patch: Partial<TimelineSfxEvent>) => {
+      setProject((prev) => ({
+        ...prev,
+        sfxEvents: (prev.sfxEvents || []).map((ev) =>
+          ev.id === id ? { ...ev, ...patch } : ev
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleToggleMuteVideoTrack = useCallback(() => {
+    commitProject((prev) => {
+      const track1 = prev.clips.filter((c) => (c.track ?? 1) === 1);
+      const allMuted = track1.length > 0 && track1.every((c) => Boolean(c.muted));
+      const nextMuted = !allMuted;
+      return {
+        ...prev,
+        clips: prev.clips.map((c) =>
+          (c.track ?? 1) === 1 ? { ...c, muted: nextMuted } : c
+        ),
+      };
+    });
+  }, [commitProject]);
+
   const handleApplyTransitionSfxToAll = useCallback(
     (sfxId: string, name: string, sfxDuration: number, replaceExisting: boolean) => {
       const cutPoints = getTimelineCutPoints(project.clips);
@@ -2499,6 +2528,10 @@ export default function App() {
       positionY: number;
       fontScale?: number;
       sfxId?: CaptionSfxType;
+      textTemplateId?: string;
+      animationId?: TextAnimationId;
+      animationSpeed?: number;
+      fontFamily?: string;
     }) => {
       const start = Number(timeRef.current.toFixed(2));
       const cap: CaptionItem = {
@@ -2513,6 +2546,10 @@ export default function App() {
         color: payload.color,
         highlightColor: payload.highlightColor,
         ...(payload.sfxId ? { sfxId: payload.sfxId } : {}),
+        ...(payload.textTemplateId ? { textTemplateId: payload.textTemplateId } : {}),
+        ...(payload.animationId ? { animationId: payload.animationId } : {}),
+        ...(payload.animationSpeed !== undefined ? { animationSpeed: payload.animationSpeed } : {}),
+        ...(payload.fontFamily ? { fontFamily: payload.fontFamily } : {}),
       };
       commitProject((prev) => ({
         ...prev,
@@ -2541,6 +2578,49 @@ export default function App() {
       }));
     },
     [commitProject]
+  );
+
+  const handleProofreadCaptions = useCallback(
+    async (dialect: CaptionDialectMode = 'auto') => {
+      const current = project.captions;
+      if (!current.length) {
+        return { changedCount: 0, error: null };
+      }
+      const res = await proofreadCaptionsWithGemini(
+        current.map((c) => ({ id: c.id, text: c.text })),
+        dialect,
+        locale
+      );
+      if (!res.ok) {
+        return {
+          changedCount: 0,
+          error:
+            res.error ||
+            (locale === 'ar' ? 'تعذّر تصحيح النصوص الآن.' : 'Could not proofread captions.'),
+        };
+      }
+      if (res.updated.length > 0 && res.changedCount > 0) {
+        const textById = new Map(res.updated.map((u) => [u.id, u.text]));
+        commitProject((prev) => ({
+          ...prev,
+          captions: prev.captions.map((c) => {
+            const nextText = textById.get(c.id);
+            return nextText ? { ...c, text: nextText } : c;
+          }),
+        }));
+      }
+      showToast(
+        res.changedCount > 0
+          ? locale === 'ar'
+            ? `تم تصحيح ${res.changedCount} جملة بنجاح دون تغيير التوقيت`
+            : `Corrected ${res.changedCount} caption lines`
+          : locale === 'ar'
+            ? 'جميع النصوص سليمة إملائياً بالفعل'
+            : 'All caption lines already look accurate'
+      );
+      return { changedCount: res.changedCount, error: null };
+    },
+    [commitProject, locale, project.captions, showToast]
   );
 
   const handleAddMotionGraphic = useCallback(
@@ -2616,19 +2696,73 @@ export default function App() {
     setProject((prev) => (prev.audio2 ? { ...prev, audio2: updater(prev.audio2) } : prev));
   }, []);
 
+  const handleAttachAutoSfxAtCut = useCallback(
+    (cutTime: number, sfxId: string, name: string, sfxDuration: number) => {
+      const now = Date.now();
+      const newEv: TimelineSfxEvent = {
+        id: `sfx-tr-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        sfxId,
+        name,
+        start: Math.max(0, Number((cutTime - sfxDuration / 2).toFixed(2))),
+        duration: sfxDuration,
+        volume: 0.95,
+        kind: 'transition',
+        cutTime,
+      };
+      commitProject((prev) => {
+        const existing = prev.sfxEvents || [];
+        const kept = existing.filter((ev) => !isSfxAtCutPoint(ev, [cutTime]));
+        return {
+          ...prev,
+          sfxEvents: [...kept, newEv].sort((a, b) => a.start - b.start),
+        };
+      });
+      firedSfxIdsRef.current.clear();
+    },
+    [commitProject]
+  );
+
   const handleApplyTransitionToAll = useCallback(
-    (type: TransitionType, transitionDuration: number) => {
-      commitProject((prev) => ({
-        ...prev,
-        clips: prev.clips.map((c, idx) =>
+    (
+      type: TransitionType,
+      transitionDuration: number,
+      autoSfx?: { sfxId: string; name: string; duration: number } | null
+    ) => {
+      commitProject((prev) => {
+        const nextClips = prev.clips.map((c, idx) =>
           (c.track ?? 1) === 1 && idx > 0
             ? { ...c, transitionIn: type, transitionDuration }
             : c
-        ),
-      }));
+        );
+        let nextSfxEvents = prev.sfxEvents || [];
+        if (autoSfx && type !== 'none') {
+          const cutPoints = getTimelineCutPoints(nextClips);
+          const now = Date.now();
+          const transitionEvents: TimelineSfxEvent[] = cutPoints.map((cutTime, idx) => ({
+            id: `sfx-tr-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+            sfxId: autoSfx.sfxId,
+            name: autoSfx.name,
+            start: Math.max(0, Number((cutTime - autoSfx.duration / 2).toFixed(2))),
+            duration: autoSfx.duration,
+            volume: 0.95,
+            kind: 'transition',
+            cutTime,
+          }));
+          const kept = nextSfxEvents.filter((ev) => !isSfxAtCutPoint(ev, cutPoints));
+          nextSfxEvents = [...kept, ...transitionEvents].sort((a, b) => a.start - b.start);
+        }
+        return {
+          ...prev,
+          clips: nextClips,
+          sfxEvents: nextSfxEvents,
+        };
+      });
+      firedSfxIdsRef.current.clear();
       showToast(
         locale === 'ar'
-          ? 'تم تطبيق الانتقال على جميع اللقطات'
+          ? autoSfx && type !== 'none'
+            ? `تم تطبيق الانتقال والصوت «${autoSfx.name}» على جميع اللقطات`
+            : 'تم تطبيق الانتقال على جميع اللقطات'
           : 'Applied transition to all clips'
       );
     },
@@ -3266,7 +3400,7 @@ export default function App() {
               captions: prev.captions.map((c) => ({ ...c, ...patch })),
             }));
           }}
-          onApplyCaptionTemplateAll={(style, highlightColor, color) => {
+          onApplyCaptionTemplateAll={(style, highlightColor, color, extra) => {
             commitProject((prev) => ({
               ...prev,
               captions: prev.captions.map((c) => ({
@@ -3275,6 +3409,7 @@ export default function App() {
                 templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
+                ...(extra || {}),
               })),
             }));
           }}
@@ -3296,6 +3431,7 @@ export default function App() {
                 : {}),
             }));
           }}
+          onProofreadCaptions={() => handleProofreadCaptions('auto')}
           onDeleteCaption={handleDeleteCaption}
           onSelectClip={(id) => {
             setSelectedClipId(id);
@@ -3304,6 +3440,7 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onUpdateClip={handleUpdateClip}
           onApplyTransitionToAll={handleApplyTransitionToAll}
+          onAttachAutoSfxAtCut={handleAttachAutoSfxAtCut}
           onUpdateAudio={handleUpdateAudio}
           onUpdateAudio2={handleUpdateAudio2}
           onAddAudioTrack2={handleAddAudioTrack2}
@@ -3330,7 +3467,9 @@ export default function App() {
           onDragClipStart={handleDragClipStart}
           onAddSfxEvent={handleAddSfxEvent}
           onApplyTransitionSfxToAll={handleApplyTransitionSfxToAll}
+          onUpdateSfxEvent={handleUpdateSfxEvent}
           onDeleteSfxEvent={handleDeleteSfxEvent}
+          onToggleMuteVideoTrack={handleToggleMuteVideoTrack}
           onUseMusicPreset={handleUseMusicPreset}
           onVoiceoverGenerated={handleVoiceoverGenerated}
           onAddCustomCaption={handleAddCustomCaption}
@@ -3494,7 +3633,7 @@ export default function App() {
             exportVTT(project);
             showToast(copy.downloadReady);
           }}
-          onAutoTranscribeVideo={async (onStatus) => {
+          onAutoTranscribeVideo={async (onStatus, dialect) => {
             try {
               const targetVideo =
                 project.clips.find((c) => (c.track ?? 1) === 1 && c.kind === 'video') ||
@@ -3512,7 +3651,7 @@ export default function App() {
                       : 'Add a video or audio clip to the timeline first.',
                 };
               }
-              const res = await transcribeMediaUrl(src, locale, onStatus);
+              const res = await transcribeMediaUrl(src, locale, onStatus, undefined, dialect);
               const rawCaps = res.captions?.length ? res.captions : res.segments || [];
               if (!rawCaps.length) {
                 return {
@@ -3570,6 +3709,7 @@ export default function App() {
               };
             }
           }}
+          onProofreadCaptions={handleProofreadCaptions}
         />
       )}
 

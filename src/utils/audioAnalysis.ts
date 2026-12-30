@@ -746,10 +746,77 @@ const TIMED_TRANSCRIPT_SCHEMA = {
   required: ['text', 'captions'],
 };
 
+export type CaptionDialectMode =
+  | 'auto'
+  | 'msa'
+  | 'levantine'
+  | 'egyptian'
+  | 'gulf'
+  | 'lyrics';
+
+export interface CaptionDialectOption {
+  id: CaptionDialectMode;
+  labelAr: string;
+  labelEn: string;
+}
+
+export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
+  { id: 'auto', labelAr: 'تلقائي (Auto-detect)', labelEn: 'Auto-detect' },
+  { id: 'msa', labelAr: 'عربية فصحى', labelEn: 'Modern Standard Arabic' },
+  { id: 'levantine', labelAr: 'لهجة شامية / لبنانية', labelEn: 'Levantine / Lebanese' },
+  { id: 'egyptian', labelAr: 'لهجة مصرية', labelEn: 'Egyptian' },
+  { id: 'gulf', labelAr: 'لهجة خليجية', labelEn: 'Gulf' },
+  { id: 'lyrics', labelAr: 'كلمات أغنية (Lyrics)', labelEn: 'Song Lyrics' },
+];
+
+const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
+  'فرّغ الكلام العربي المنطوق بدقة تامة كما يُنطق (سواء كان بالفصحى أو اللهجة المصرية أو الشامية أو الخليجية أو كلمات أغنية) مع تصحيح الأخطاء الإملائية وتقسيم الجمل إلى مقاطع قصيرة مناسبة للفيديو القصير (Reels/TikTok) مع التوقيت الدقيق بالثواني.';
+
+function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
+  switch (dialect) {
+    case 'msa':
+      return isAr
+        ? 'اللغة المستهدفة: العربية الفصحى. دقّق في الهمزات والتاء المربوطة وعلامات الترقيم، وصحّح الأخطاء الإملائية مع إبقاء الصياغة مطابقة لما نُطق.'
+        : 'Target language: Modern Standard Arabic (MSA). Ensure accurate hamza, spelling, and punctuation matching spoken words.';
+    case 'levantine':
+      return isAr
+        ? 'اللهجة المستهدفة: شامية / لبنانية. حافظ على المفردات الشامية/اللبنانية المنطوقة كما هي دون تحويلها إلى الفصحى، مع تصحيح الإملاء فقط.'
+        : 'Target dialect: Levantine / Lebanese Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
+    case 'egyptian':
+      return isAr
+        ? 'اللهجة المستهدفة: مصرية. حافظ على الكلمات المصرية المنطوقة كما هي دون تحويلها إلى الفصحى، مع تصحيح الإملاء فقط.'
+        : 'Target dialect: Egyptian Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
+    case 'gulf':
+      return isAr
+        ? 'اللهجة المستهدفة: خليجية. حافظ على المفردات الخليجية المنطوقة كما هي دون تحويلها إلى الفصحى، مع تصحيح الإملاء فقط.'
+        : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
+    case 'lyrics':
+      return isAr
+        ? 'نوع الصوت: أغنية (كلمات أغنية). ركّز على الصوت الغنائي فوق الموسيقى، وفرّغ كل شطر أو عبارة مغنّاة بدقة وتوقيت مطابق لبداية ونهاية الغناء.'
+        : 'Audio type: Song lyrics. Focus on sung vocals over background music, transcribing each sung line accurately with matching start/end timing.';
+    case 'auto':
+    default:
+      return isAr
+        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية) وفرّغ الكلام المنطوق كما يُنطق بدقة تامة.'
+        : 'Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics) and transcribe spoken words faithfully.';
+  }
+}
+
+function buildTranscriptionSystemPrompt(
+  isAr: boolean,
+  dialect: CaptionDialectMode
+): string {
+  const base = isAr
+    ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
+    : 'Transcribe all spoken words accurately as spoken (including Arabic MSA, Egyptian, Levantine, Gulf dialects, English, or song lyrics), fix spelling errors, and split lines into short Reels/TikTok-ready phrases with accurate decimal timestamps in seconds.';
+  return `${base}\n${getDialectHint(dialect, isAr)}`;
+}
+
 function buildTimedTranscriptPrompt(
   isAr: boolean,
   durationSec: number,
-  speechRanges: { start: number; end: number }[]
+  speechRanges: { start: number; end: number }[],
+  dialect: CaptionDialectMode = 'auto'
 ): string {
   const durHint = durationSec > 0.3 ? ` (total audio duration: ${durationSec.toFixed(2)} seconds)` : '';
   const rangesHint =
@@ -759,32 +826,45 @@ function buildTimedTranscriptPrompt(
           .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
           .join(', ')}. Use these only as reference so you NEVER start a caption during leading silence before voice starts.`
       : '';
+  const dialectLine = getDialectHint(dialect, isAr);
 
   if (isAr) {
     return `استمع إلى ملف الصوت بدقة عالية${durHint} وأرجع مصفوفة JSON تحتوي على text (النص الكامل) ومصفوفة captions.
-كل عنصر داخل captions يحتوي على الجملة القصيرة (2 إلى 5 كلمات) مع طابعها الزمني الفعلي بالثواني والكسور العشرية (مثال: {"text": "مرحباً بكم اليوم", "start": 2.45, "end": 4.10}) وفق لحظة سماع الكلمات الفعلية داخل الملف الصوتي.
+${dialectLine}
+كل عنصر داخل captions يحتوي على الجملة القصيرة المناسبة للريلز وتيك توك (2 إلى 5 كلمات) مع طابعها الزمني الفعلي بالثواني والكسور العشرية (مثال: {"text": "مرحباً بكم اليوم", "start": 2.45, "end": 4.10}) وفق لحظة سماع الكلمات الفعلية داخل الملف الصوتي.
 ممنوع منعاً باتاً البدء من 0.0 إذا كان هناك صمت أو موسيقى أو مقدمة في بداية الفيديو قبل أن يتحدث المتكلم فعلياً!
 التزم بالترتيب الزمني الدقيق دون تداخل، وإذا لم يوجد أي كلام منطوق نهائياً أرجع text فارغاً و captions مصفوفة فارغة [].${rangesHint}`;
   }
 
   return `Listen carefully to this audio file${durHint} and return a JSON object with text (full transcript) and a captions array.
-Each item in captions must contain a short spoken phrase (2 to 5 words) with its ACTUAL heard start and end timestamps in seconds with decimal precision (example: {"text": "Welcome back everyone", "start": 2.45, "end": 4.10}) matching the exact moment those words are spoken in the audio.
+${dialectLine}
+Each item in captions must contain a short Reels/TikTok phrase (2 to 5 words) with its ACTUAL heard start and end timestamps in seconds with decimal precision (example: {"text": "Welcome back everyone", "start": 2.45, "end": 4.10}) matching the exact moment those words are spoken in the audio.
 STRICTLY FORBIDDEN: Do NOT start at 0.0 if there is silence, intro music, or ambient sound before the speaker actually begins talking!
 Keep captions chronological and non-overlapping. If there is truly zero speech, return an empty text string and captions: [].${rangesHint}`;
+}
+
+function isFatalGeminiAuthOrQuotaError(status: number, error: string | null): boolean {
+  return (
+    status === 403 ||
+    status === 429 ||
+    (error || '').includes('API_KEY_INVALID')
+  );
 }
 
 /**
  * Standalone direct-to-Gemini speech extractor for APK & Web (zero backend required):
  * 1) Fast browser AudioContext -> compact 8-16kHz mono WAV + fine 50ms speechRanges
- *    -> gemini-3.5-flash-lite (structured JSON with exact decimal start/end timestamps).
- *    Fallback on same WAV -> gemini-3.5-transcribe (plain text aligned to speechRanges).
- * 2) Raw video/audio blob (<= 18MB) -> gemini-3.5-flash-lite JSON timestamps directly.
+ *    -> gemini-2.5-flash (primary multimodal audio with dialect-aware system prompt & JSON timestamps).
+ *    Fallback 1 -> gemini-3.5-flash-lite (structured JSON timestamps).
+ *    Fallback 2 -> gemini-3.5-transcribe (plain text aligned to speechRanges).
+ * 2) Raw video/audio blob (<= 18MB) -> gemini-2.5-flash primary, fallback gemini-3.5-flash-lite.
  */
 export async function transcribeMediaUrl(
   url: string,
   locale: 'ar' | 'en',
   onStatus?: (msg: string) => void,
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  dialect: CaptionDialectMode = 'auto'
 ): Promise<MediaTranscriptionResult> {
   const isAr = locale === 'ar';
   let silences: SilenceRegion[] = [];
@@ -807,16 +887,104 @@ export async function transcribeMediaUrl(
     };
   }
 
+  const systemInstruction = buildTranscriptionSystemPrompt(isAr, dialect);
+  const dialectLine = getDialectHint(dialect, isAr);
   const promptPlainFallback = isAr
-    ? 'فرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة وبنفس لغة المتكلم مع علامات الترقيم، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.'
-    : 'Transcribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.';
+    ? `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}\n${dialectLine}\nفرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.`
+    : `${systemInstruction}\nTranscribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.`;
+
+  const timedModels = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'] as const;
+
+  const runTimedTranscription = async (
+    mediaPart: { type: 'audio' | 'video'; data: string; mime_type: string },
+    promptText: string,
+    timeoutMs: number
+  ): Promise<MediaTranscriptionResult | null> => {
+    for (let i = 0; i < timedModels.length; i++) {
+      const model = timedModels[i];
+      if (i > 0) {
+        onStatus?.(
+          isAr
+            ? 'جاري تجربة المحرك الاحتياطي لتفريغ الصوت بدقة…'
+            : 'Trying fallback transcription model…'
+        );
+      }
+      const timedRes = await callGeminiInteractionDirect(
+        key,
+        {
+          model,
+          system_instruction: systemInstruction,
+          input: [mediaPart, { type: 'text', text: promptText }],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: TIMED_TRANSCRIPT_SCHEMA,
+          },
+          store: false,
+        },
+        timeoutMs
+      );
+
+      if (timedRes.ok && timedRes.data) {
+        const parsed = parseTimedTranscriptJson(extractInteractionText(timedRes.data));
+        if (parsed && (parsed.captions.length > 0 || parsed.text)) {
+          const inferredDur =
+            duration > 0.3
+              ? duration
+              : parsed.captions.length > 0
+                ? Math.max(...parsed.captions.map((s) => s.end))
+                : 0;
+          const aligned =
+            parsed.captions.length > 0
+              ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur)
+              : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 4);
+          return {
+            text: parsed.text,
+            captions: aligned,
+            segments: aligned,
+            duration: inferredDur,
+            silences,
+            speechRanges,
+            error: null,
+          };
+        }
+        // Valid empty reply from model
+        return {
+          text: '',
+          captions: [],
+          segments: [],
+          duration,
+          silences,
+          speechRanges,
+          error: isAr
+            ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+            : 'No clear speech detected in this video.',
+        };
+      }
+
+      if (isFatalGeminiAuthOrQuotaError(timedRes.status, timedRes.error)) {
+        return {
+          text: '',
+          captions: [],
+          segments: [],
+          duration,
+          silences,
+          speechRanges,
+          error: formatGeminiRestError(timedRes.error, timedRes.status, isAr),
+        };
+      }
+
+      lastError = formatGeminiRestError(timedRes.error, timedRes.status, isAr);
+    }
+    return null;
+  };
 
   try {
     // Tier 1: compact browser WAV (fastest & yields accurate 50ms waveform speechRanges!)
     onStatus?.(
       isAr
-        ? 'جاري استخراج الصوت وتحليل التوقيت الفعلي للكلام…'
-        : 'Extracting audio and analyzing real speech timing…'
+        ? 'جاري استخراج الصوت وإرساله إلى Gemini 2.5 Flash لتفريغ الكلمات…'
+        : 'Extracting audio and analyzing speech with Gemini 2.5 Flash…'
     );
     const extracted = await extractAudioForTranscription(url, 95);
     if (extracted) {
@@ -825,60 +993,22 @@ export async function transcribeMediaUrl(
       duration = extracted.analyzedDuration || extracted.duration || 0;
 
       if (extracted.base64) {
-        const timedPrompt = buildTimedTranscriptPrompt(isAr, duration, speechRanges);
+        const timedPrompt = buildTimedTranscriptPrompt(isAr, duration, speechRanges, dialect);
 
-        // Primary: gemini-3.5-flash-lite with exact decimal start/end JSON captions
-        const timedRes = await callGeminiInteractionDirect(
-          key,
-          {
-            model: 'gemini-3.5-flash-lite',
-            input: [
-              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
-              { type: 'text', text: timedPrompt },
-            ],
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: TIMED_TRANSCRIPT_SCHEMA,
-            },
-            store: false,
-          },
-          60000
+        const timedResult = await runTimedTranscription(
+          { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+          timedPrompt,
+          65000
         );
-
-        if (timedRes.ok && timedRes.data) {
-          const parsed = parseTimedTranscriptJson(extractInteractionText(timedRes.data));
-          if (parsed && (parsed.captions.length > 0 || parsed.text)) {
-            const aligned =
-              parsed.captions.length > 0
-                ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, duration)
-                : buildCaptionSegmentsFromTranscript(parsed.text, duration, speechRanges, 4);
-            return {
-              text: parsed.text,
-              captions: aligned,
-              segments: aligned,
-              duration,
-              silences,
-              speechRanges,
-              error: null,
-            };
+        if (timedResult && (timedResult.captions.length > 0 || timedResult.error)) {
+          if (timedResult.captions.length > 0) return timedResult;
+          if (
+            timedResult.error &&
+            !timedResult.error.includes('لم يتم رصد') &&
+            !timedResult.error.includes('No clear speech')
+          ) {
+            return timedResult;
           }
-        } else if (
-          timedRes.status === 403 ||
-          timedRes.status === 429 ||
-          (timedRes.error || '').includes('API_KEY_INVALID')
-        ) {
-          return {
-            text: '',
-            captions: [],
-            segments: [],
-            duration,
-            silences,
-            speechRanges,
-            error: formatGeminiRestError(timedRes.error, timedRes.status, isAr),
-          };
-        } else {
-          lastError = formatGeminiRestError(timedRes.error, timedRes.status, isAr);
         }
 
         // Secondary on same compact WAV: dedicated speech model (plain text fallback only if JSON fails)
@@ -886,6 +1016,7 @@ export async function transcribeMediaUrl(
           key,
           {
             model: 'gemini-3.5-transcribe',
+            system_instruction: systemInstruction,
             input: [
               { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
               { type: 'text', text: promptPlainFallback },
@@ -927,8 +1058,8 @@ export async function transcribeMediaUrl(
     // Tier 2: direct raw video/audio inline upload (handles Android codecs where decodeAudioData fails)
     onStatus?.(
       isAr
-        ? 'جاري إرسال الفيديو مباشرة إلى Gemini لتفريغ الكلمات مع التوقيت…'
-        : 'Sending video directly to Gemini for timestamped transcription…'
+        ? 'جاري إرسال الفيديو مباشرة إلى Gemini 2.5 Flash لتفريغ الكلمات مع التوقيت…'
+        : 'Sending video directly to Gemini 2.5 Flash for timestamped transcription…'
     );
     const blob = await fetchBlobWithTimeout(url, 8000);
     if (blob.size === 0) {
@@ -966,58 +1097,13 @@ export async function transcribeMediaUrl(
         ? blob.type
         : 'video/mp4';
 
-    const directTimed = await callGeminiInteractionDirect(
-      key,
-      {
-        model: 'gemini-3.5-flash-lite',
-        input: [
-          { type: isAudio ? 'audio' : 'video', data: b64, mime_type: mimeType },
-          { type: 'text', text: buildTimedTranscriptPrompt(isAr, duration, speechRanges) },
-        ],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: TIMED_TRANSCRIPT_SCHEMA,
-        },
-        store: false,
-      },
+    const directResult = await runTimedTranscription(
+      { type: isAudio ? 'audio' : 'video', data: b64, mime_type: mimeType },
+      buildTimedTranscriptPrompt(isAr, duration, speechRanges, dialect),
       75000
     );
-
-    if (directTimed.ok && directTimed.data) {
-      const parsed = parseTimedTranscriptJson(extractInteractionText(directTimed.data));
-      if (parsed && (parsed.captions.length > 0 || parsed.text)) {
-        const inferredDur =
-          duration > 0.3
-            ? duration
-            : parsed.captions.length > 0
-              ? Math.max(...parsed.captions.map((s) => s.end))
-              : 0;
-        const aligned =
-          parsed.captions.length > 0
-            ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur)
-            : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 4);
-        return {
-          text: parsed.text,
-          captions: aligned,
-          segments: aligned,
-          duration: inferredDur,
-          silences,
-          speechRanges,
-          error: null,
-        };
-      }
-      return {
-        text: '',
-        captions: [],
-        segments: [],
-        duration,
-        silences,
-        speechRanges,
-        error: isAr
-          ? 'لم يتم رصد كلام واضح داخل الفيديو.'
-          : 'No clear speech detected in this video.',
-      };
+    if (directResult) {
+      return directResult;
     }
 
     return {
@@ -1027,7 +1113,7 @@ export async function transcribeMediaUrl(
       duration,
       silences,
       speechRanges,
-      error: formatGeminiRestError(directTimed.error, directTimed.status, isAr) || lastError,
+      error: lastError || (isAr ? 'حدث خطأ أثناء تفريغ الصوت.' : 'Could not transcribe audio.'),
     };
   } catch (err) {
     return {
@@ -1042,6 +1128,176 @@ export async function transcribeMediaUrl(
         (isAr ? 'حدث خطأ أثناء تفريغ الصوت.' : 'Unexpected error while extracting audio.'),
     };
   }
+}
+
+const PROOFREAD_CAPTIONS_SCHEMA = {
+  type: 'object',
+  properties: {
+    captions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          text: { type: 'string' },
+        },
+        required: ['id', 'text'],
+      },
+    },
+  },
+  required: ['captions'],
+};
+
+export interface ProofreadCaptionsResult {
+  ok: boolean;
+  updated: { id: string; text: string }[];
+  changedCount: number;
+  error: string | null;
+}
+
+/**
+ * Reviews and contextually corrects spelling/grammar errors across existing caption lines
+ * using Gemini while strictly preserving each caption's ID and never modifying timestamps.
+ */
+export async function proofreadCaptionsWithGemini(
+  captions: { id: string; text: string }[],
+  dialect: CaptionDialectMode = 'auto',
+  locale: 'ar' | 'en' = 'ar',
+  apiKeyOverride?: string
+): Promise<ProofreadCaptionsResult> {
+  const isAr = locale === 'ar';
+  if (!captions.length) {
+    return {
+      ok: true,
+      updated: [],
+      changedCount: 0,
+      error: null,
+    };
+  }
+
+  const key = (apiKeyOverride ?? getStoredGeminiApiKey()).trim();
+  if (!key) {
+    return {
+      ok: false,
+      updated: [],
+      changedCount: 0,
+      error: isAr
+        ? 'أدخل مفتاح Google Gemini API في نافذة المونتاج الذكي أولاً.'
+        : 'Enter your Google Gemini API key in the AI Auto-Montage modal first.',
+    };
+  }
+
+  const dialectLine = getDialectHint(dialect, isAr);
+  const systemInstruction = isAr
+    ? `أنت مدقق لغوي محترف للنصوص والترجمات العربية على الفيديو (Reels/TikTok).
+راجع جميع الجمل في مصفوفة JSON وفق السياق العام للنص المتسلسل، وصحّح الأخطاء الإملائية والمطبعية والنحوية الواضحة فقط.
+${dialectLine}
+قواعد صارمة:
+- حافظ على نفس معرّف id ونفس عدد الجمل وترتيبها بالضبط دون حذف أو دمج أو تقسيم أي جملة.
+- لا تغيّر أسلوب المتحدث أو اللهجة المنطوقة إذا كانت مقصودة وطبيعية.
+- أرجع فقط JSON مطابقاً للمخطط المطلوب.`
+    : `You are a professional subtitle proofreader. Review all caption lines in sequence for context, and fix clear spelling, typo, and grammar errors only.
+${dialectLine}
+Strict rules:
+- Preserve every exact id, line count, and order. Never merge, split, or delete any line.
+- Keep the speaker's natural phrasing and dialect intact.
+- Return JSON strictly matching the required schema.`;
+
+  const payloadText = JSON.stringify({
+    captions: captions.map((c) => ({ id: c.id, text: c.text })),
+  });
+
+  const models = ['gemini-2.5-flash', 'gemini-helium', 'gemini-3.5-flash-lite'] as const;
+  let lastError: string | null = null;
+
+  for (const model of models) {
+    try {
+      const res = await callGeminiInteractionDirect(
+        key,
+        {
+          model,
+          system_instruction: systemInstruction,
+          input: [{ type: 'text', text: payloadText }],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: PROOFREAD_CAPTIONS_SCHEMA,
+          },
+          store: false,
+        },
+        45000
+      );
+
+      if (res.ok && res.data) {
+        const raw = extractInteractionText(res.data)
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const jsonStart = raw.indexOf('{');
+        const jsonEnd = raw.lastIndexOf('}');
+        if (jsonStart < 0 || jsonEnd <= jsonStart) {
+          lastError = isAr
+            ? 'لم يُرجِع الذكاء الاصطناعي صيغة JSON صالحة.'
+            : 'Model did not return valid JSON.';
+          continue;
+        }
+        const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as {
+          captions?: { id?: unknown; text?: unknown }[];
+        };
+        if (!Array.isArray(parsed.captions)) {
+          lastError = isAr
+            ? 'تعذّرت قراءة الجمل المصححة.'
+            : 'Could not read corrected caption lines.';
+          continue;
+        }
+        const origMap = new Map(captions.map((c) => [c.id, c.text]));
+        const updated: { id: string; text: string }[] = [];
+        let changedCount = 0;
+
+        for (const item of parsed.captions) {
+          const id = typeof item?.id === 'string' ? item.id : '';
+          const text =
+            typeof item?.text === 'string' ? item.text.replace(/\s+/g, ' ').trim() : '';
+          if (!id || !origMap.has(id) || !text) continue;
+          const prevText = (origMap.get(id) || '').replace(/\s+/g, ' ').trim();
+          if (text !== prevText) {
+            changedCount += 1;
+          }
+          updated.push({ id, text });
+        }
+
+        return {
+          ok: true,
+          updated,
+          changedCount,
+          error: null,
+        };
+      }
+
+      if (isFatalGeminiAuthOrQuotaError(res.status, res.error)) {
+        return {
+          ok: false,
+          updated: [],
+          changedCount: 0,
+          error: formatGeminiRestError(res.error, res.status, isAr),
+        };
+      }
+
+      lastError = formatGeminiRestError(res.error, res.status, isAr);
+    } catch (err) {
+      lastError =
+        (err as Error)?.message ||
+        (isAr ? 'حدث خطأ أثناء تصحيح النصوص.' : 'Error while proofreading captions.');
+    }
+  }
+
+  return {
+    ok: false,
+    updated: [],
+    changedCount: 0,
+    error: lastError || (isAr ? 'تعذّر تصحيح النصوص الآن.' : 'Could not proofread captions right now.'),
+  };
 }
 
 /**
