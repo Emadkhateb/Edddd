@@ -81,6 +81,7 @@ export const SFX_LIBRARY: SfxLibraryItem[] = [
 ];
 
 let sharedSfxCtx: AudioContext | null = null;
+let activePreviewGain: GainNode | null = null;
 const noiseCache: WeakMap<BaseAudioContext, AudioBuffer> = new WeakMap();
 
 function getPreviewCtx(): AudioContext | null {
@@ -195,25 +196,38 @@ export function triggerLibrarySfx(
 
   try {
     switch (sfxId) {
-      // --- WHOOSH & TRANSITIONS ---
+      // --- WHOOSH & TRANSITIONS (distinct, unmistakable signatures) ---
       case 'whoosh-fast':
-        playNoiseSweep(ctx, master, t, 0.3, 280, 3400, 420, 1.3, 0.95);
-        playTone(ctx, master, t, 0.18, 220, 75, 'sine', 0.25);
+        // Fast high-velocity whip-swoosh with crisp transient punch
+        playNoiseSweep(ctx, master, t, 0.28, 360, 5200, 480, 1.9, 1.0, 'bandpass');
+        playTone(ctx, master, t, 0.14, 300, 68, 'triangle', 0.52, 0.004);
+        playNoiseSweep(ctx, master, t + 0.05, 0.16, 1800, 6200, 1400, 2.5, 0.45, 'highpass');
         break;
       case 'air-soft':
-        playNoiseSweep(ctx, master, t, 0.5, 420, 1900, 300, 0.85, 0.72);
+        // Gentle, slow, breathy wind wash (low-mid, warm, zero punch)
+        playNoiseSweep(ctx, master, t, 0.58, 220, 980, 180, 0.55, 0.65, 'lowpass');
+        playNoiseSweep(ctx, master, t + 0.04, 0.5, 480, 1280, 320, 0.7, 0.4, 'bandpass');
         break;
       case 'page-flip':
-        playNoiseSweep(ctx, master, t, 0.12, 1800, 4200, 900, 2.0, 0.65, 'highpass');
-        playNoiseSweep(ctx, master, t + 0.09, 0.28, 700, 2600, 600, 1.2, 0.75);
+        // Realistic crisp paper snap + double fold rustle
+        playNoiseSweep(ctx, master, t, 0.075, 2900, 6400, 2200, 3.2, 0.92, 'highpass');
+        playTone(ctx, master, t + 0.015, 0.04, 1400, 620, 'triangle', 0.32, 0.002);
+        playNoiseSweep(ctx, master, t + 0.11, 0.22, 1100, 3600, 880, 1.8, 0.85, 'bandpass');
+        playNoiseSweep(ctx, master, t + 0.26, 0.09, 2400, 4800, 1600, 2.4, 0.45, 'highpass');
         break;
       case 'slide-smooth':
-        playNoiseSweep(ctx, master, t, 0.4, 900, 4800, 1200, 1.8, 0.8);
-        playTone(ctx, master, t, 0.35, 320, 920, 'sine', 0.18);
+        // Silky metallic upward harmonic glide (distinct tonal pitch rise)
+        playTone(ctx, master, t, 0.38, 240, 1380, 'sine', 0.42, 0.02);
+        playTone(ctx, master, t, 0.36, 480, 2120, 'triangle', 0.22, 0.025);
+        playNoiseSweep(ctx, master, t, 0.38, 1200, 5400, 2800, 2.6, 0.55, 'bandpass');
         break;
       case 'cine-transition':
-        playNoiseSweep(ctx, master, t, 0.75, 160, 2800, 180, 1.0, 0.95);
-        playTone(ctx, master, t + 0.22, 0.55, 140, 38, 'sine', 0.9);
+        // Massive Hollywood reverse-suck swell + deep sub-bass drop boom
+        playNoiseSweep(ctx, master, t, 0.36, 120, 1800, 3400, 1.3, 0.85, 'bandpass');
+        playTone(ctx, master, t, 0.34, 70, 240, 'sawtooth', 0.18, 0.28);
+        playTone(ctx, master, t + 0.3, 0.58, 165, 30, 'sine', 1.0, 0.008);
+        playTone(ctx, master, t + 0.3, 0.26, 260, 54, 'triangle', 0.52, 0.006);
+        playNoiseSweep(ctx, master, t + 0.3, 0.5, 1600, 340, 90, 0.8, 0.72, 'lowpass');
         break;
 
       // --- RISERS ---
@@ -423,7 +437,22 @@ export function triggerLibrarySfx(
 export function previewLibrarySfx(sfxId: string, volume = 1.0): void {
   const ctx = getPreviewCtx();
   if (!ctx) return;
-  triggerLibrarySfx(ctx, ctx.destination, sfxId, volume);
+  // Fade out previous preview node so rapid taps clearly play ONLY the newly selected SFX
+  if (activePreviewGain) {
+    try {
+      const now = ctx.currentTime;
+      activePreviewGain.gain.cancelScheduledValues(now);
+      activePreviewGain.gain.setValueAtTime(Math.max(0.001, activePreviewGain.gain.value), now);
+      activePreviewGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+    } catch {
+      // ignore if already disconnected
+    }
+  }
+  const bus = ctx.createGain();
+  bus.gain.setValueAtTime(1.0, ctx.currentTime);
+  bus.connect(ctx.destination);
+  activePreviewGain = bus;
+  triggerLibrarySfx(ctx, bus, sfxId, volume);
 }
 
 /**
@@ -463,8 +492,8 @@ export function isSfxAtCutPoint(ev: TimelineSfxEvent, cutPoints: number[]): bool
   const center = ev.start + Math.max(0.05, ev.duration) / 2;
   const nearCut = cutPoints.some(
     (cut) =>
-      Math.abs(center - cut) <= Math.max(0.45, ev.duration * 0.75) ||
-      Math.abs(ev.start - cut) <= 0.35
+      Math.abs(center - cut) <= Math.max(0.55, ev.duration * 0.85) ||
+      Math.abs(ev.start - cut) <= 0.45
   );
-  return nearCut && WHOOSH_IDS.has(ev.sfxId);
+  return nearCut;
 }

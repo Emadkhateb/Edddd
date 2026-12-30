@@ -88,7 +88,7 @@ export function TransitionsSheet({
   };
 
   const handleDurationChange = (nextDur: number) => {
-    const clamped = Math.max(0.1, Math.min(2.0, Number(nextDur.toFixed(1))));
+    const clamped = Math.max(0.2, Math.min(1.5, Number(nextDur.toFixed(1))));
     setLocalDuration(clamped);
     if (clip) {
       onUpdateClip(clip.id, (c) => ({ ...c, transitionDuration: clamped }));
@@ -377,7 +377,7 @@ export function TransitionsSheet({
         </div>
       </div>
 
-      {/* Sticky Bottom Controls: Duration (0.1–2.0s) + Auto SFX + Apply All Gold CTA */}
+      {/* Sticky Bottom Controls: Duration (0.2–1.5s) + Auto SFX + Apply All Gold CTA */}
       <div className="shrink-0 px-4 py-3 pb-safe bg-[#0E1016] border-t border-white/8 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Duration Slider */}
@@ -387,10 +387,10 @@ export function TransitionsSheet({
             </span>
             <input
               type="range"
-              min={0.1}
-              max={2.0}
+              min={0.2}
+              max={1.5}
               step={0.1}
-              value={selectedDuration}
+              value={Math.max(0.2, Math.min(1.5, selectedDuration))}
               onChange={(e) => handleDurationChange(Number(e.target.value))}
               className="studio-range flex-1"
             />

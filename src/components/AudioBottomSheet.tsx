@@ -61,6 +61,9 @@ interface AudioBottomSheetProps {
   ) => void;
   cutCount?: number;
   existingTransitionSfxCount?: number;
+  editingSfxEvent?: TimelineSfxEvent | null;
+  onReplaceSfxEvent?: (id: string, sfxId: string, name: string, duration: number) => void;
+  onSelectEditingSfx?: (ev: TimelineSfxEvent | null) => void;
   onDeleteSfxEvent: (id: string) => void;
   onVoiceoverGenerated?: (payload: {
     blobUrl: string;
@@ -132,6 +135,9 @@ export function AudioBottomSheet({
   onApplyTransitionSfxToAll,
   cutCount = 0,
   existingTransitionSfxCount = 0,
+  editingSfxEvent = null,
+  onReplaceSfxEvent,
+  onSelectEditingSfx,
   onDeleteSfxEvent,
   onVoiceoverGenerated,
   onSeek,
@@ -153,8 +159,15 @@ export function AudioBottomSheet({
   React.useEffect(() => {
     if (open) {
       setTab(initialTab);
+      if (editingSfxEvent) {
+        setSelectedSfxId(editingSfxEvent.sfxId);
+        const match = SFX_LIBRARY.find((i) => i.id === editingSfxEvent.sfxId);
+        if (match && match.category === 'whoosh') {
+          setCategory('whoosh');
+        }
+      }
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, editingSfxEvent]);
 
   const filteredSfx = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -178,7 +191,22 @@ export function AudioBottomSheet({
   };
 
   const handleInsertSelected = () => {
+    if (editingSfxEvent && onReplaceSfxEvent) {
+      onReplaceSfxEvent(
+        editingSfxEvent.id,
+        selectedSfx.id,
+        selectedSfx.nameAr,
+        selectedSfx.duration
+      );
+      previewLibrarySfx(selectedSfx.id, 1.0);
+      setJustAddedId(selectedSfx.id);
+      window.setTimeout(() => {
+        setJustAddedId((curr) => (curr === selectedSfx.id ? null : curr));
+      }, 1200);
+      return;
+    }
     onAddSfxEvent(selectedSfx.id, selectedSfx.nameAr, selectedSfx.duration);
+    previewLibrarySfx(selectedSfx.id, 1.0);
     setJustAddedId(selectedSfx.id);
     window.setTimeout(() => {
       setJustAddedId((curr) => (curr === selectedSfx.id ? null : curr));
@@ -203,7 +231,7 @@ export function AudioBottomSheet({
   };
 
   const showApplyAllTransitions =
-    category === 'whoosh' || selectedSfx.category === 'whoosh';
+    category === 'whoosh' || selectedSfx.category === 'whoosh' || cutCount > 0;
 
   const selectedPersona =
     VOICEOVER_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICEOVER_PERSONAS[0];
@@ -457,7 +485,10 @@ export function AudioBottomSheet({
                         );
                         if (!currentInCat) {
                           const firstInCat = SFX_LIBRARY.find((item) => item.category === cat.id);
-                          if (firstInCat) setSelectedSfxId(firstInCat.id);
+                          if (firstInCat) {
+                            setSelectedSfxId(firstInCat.id);
+                            previewLibrarySfx(firstInCat.id, 0.9);
+                          }
                         }
                       }
                     }}
@@ -548,41 +579,53 @@ export function AudioBottomSheet({
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   {[...sfxEvents]
                     .sort((a, b) => a.start - b.start)
-                    .map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="h-7 ps-2 pe-1 rounded-lg bg-[#1A1D28] border border-[#E2C275]/30 flex items-center gap-1.5 text-[10.5px] shrink-0"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSeek(ev.start);
-                            previewLibrarySfx(ev.sfxId, ev.volume);
-                          }}
-                          className="flex items-center gap-1 text-[#E6EDF3] hover:text-[#E2C275]"
+                    .map((ev) => {
+                      const isEditingThis = editingSfxEvent?.id === ev.id;
+                      return (
+                        <div
+                          key={ev.id}
+                          className={`h-7 ps-2 pe-1 rounded-lg border flex items-center gap-1.5 text-[10.5px] shrink-0 transition-colors ${
+                            isEditingThis
+                              ? 'bg-[#E2C275]/20 border-[#E2C275] text-[#FDE68A]'
+                              : 'bg-[#1A1D28] border-[#E2C275]/30'
+                          }`}
                         >
-                          <span dir="ltr" className="font-mono text-[#E2C275]">
-                            {formatShortTime(ev.start)}
-                          </span>
-                          <span className="font-semibold truncate max-w-[90px]">
-                            {ev.name}
-                          </span>
-                          {ev.kind === 'transition' && (
-                            <span className="px-1 rounded bg-[#E2C275]/15 text-[#E2C275] text-[9px] font-bold shrink-0">
-                              {isAr ? 'انتقال' : 'Cut'}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSeek(ev.start);
+                              onSelectEditingSfx?.(ev);
+                              setSelectedSfxId(ev.sfxId);
+                              previewLibrarySfx(ev.sfxId, ev.volume);
+                            }}
+                            className="flex items-center gap-1 text-[#E6EDF3] hover:text-[#E2C275]"
+                          >
+                            <span dir="ltr" className="font-mono text-[#E2C275]">
+                              {formatShortTime(ev.start)}
                             </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={isAr ? 'حذف المؤثر' : 'Remove SFX'}
-                          onClick={() => onDeleteSfxEvent(ev.id)}
-                          className="p-0.5 rounded text-[#8B949E] hover:text-rose-400"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
+                            <span className="font-semibold truncate max-w-[90px]">
+                              {ev.name}
+                            </span>
+                            {ev.kind === 'transition' && (
+                              <span className="px-1 rounded bg-[#E2C275]/15 text-[#E2C275] text-[9px] font-bold shrink-0">
+                                {isAr ? 'انتقال' : 'Cut'}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={isAr ? 'حذف المؤثر' : 'Remove SFX'}
+                            onClick={() => {
+                              if (isEditingThis) onSelectEditingSfx?.(null);
+                              onDeleteSfxEvent(ev.id);
+                            }}
+                            className="p-0.5 rounded text-[#8B949E] hover:text-rose-400"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             )}
@@ -804,6 +847,26 @@ export function AudioBottomSheet({
       {/* 4. Sticky Bottom Wide Gold Button(s) for SFX Tab */}
       {tab === 'sfx' && (
         <div className="shrink-0 px-4 pt-2.5 pb-3.5 pb-safe bg-[#11131A] border-t border-white/8 space-y-2">
+          {editingSfxEvent && (
+            <div className="px-3 py-1.5 rounded-xl bg-[#1F1B12] border border-[#E2C275]/45 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[#FDE68A] font-bold truncate">
+                {isAr
+                  ? `تعديل صوت الخط الزمني: «${editingSfxEvent.name}» (${formatShortTime(editingSfxEvent.start)})`
+                  : `Replacing: "${editingSfxEvent.name}" (${formatShortTime(editingSfxEvent.start)})`}
+              </span>
+              {onSelectEditingSfx && (
+                <button
+                  type="button"
+                  onClick={() => onSelectEditingSfx(null)}
+                  className="text-white/60 hover:text-white shrink-0"
+                  aria-label={isAr ? 'إلغاء الاستبدال' : 'Cancel replace'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleInsertSelected}
@@ -817,9 +880,22 @@ export function AudioBottomSheet({
               <>
                 <Check className="w-4.5 h-4.5 stroke-[2.8]" />
                 <span>
+                  {editingSfxEvent
+                    ? isAr
+                      ? `تم الاستبدال بـ «${selectedSfx.nameAr}»`
+                      : `Replaced with "${selectedSfx.nameAr}"`
+                    : isAr
+                      ? `تمت إضافة «${selectedSfx.nameAr}» عند ${formatShortTime(currentTime)}`
+                      : `Added "${selectedSfx.nameAr}"`}
+                </span>
+              </>
+            ) : editingSfxEvent ? (
+              <>
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span className="truncate">
                   {isAr
-                    ? `تمت إضافة «${selectedSfx.nameAr}» عند ${formatShortTime(currentTime)}`
-                    : `Added "${selectedSfx.nameAr}"`}
+                    ? `استبدال الصوت المحدد بـ «${selectedSfx.nameAr}»`
+                    : `Replace selected with "${selectedSfx.nameAr}"`}
                 </span>
               </>
             ) : (

@@ -870,7 +870,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ClearCut Studio server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Edit.Adel server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -299,7 +299,7 @@ export function ExportView({
               <div className="space-y-0.5">
                 <div className="text-sm font-medium text-[#E6EDF3]">{copy.exportJson}</div>
                 <div className="text-xs text-[#8B949E]">
-                  {locale === 'ar' ? 'أرشيف المشروع الكامل للاستعادة لاحقاً' : 'Complete ClearCut JSON project'}
+                  {locale === 'ar' ? 'أرشيف المشروع الكامل للاستعادة لاحقاً' : 'Complete Edit.Adel JSON project'}
                 </div>
               </div>
               <FileJson className="w-4 h-4 text-[#8B949E] shrink-0" />

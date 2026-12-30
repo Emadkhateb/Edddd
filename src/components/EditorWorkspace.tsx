@@ -13,6 +13,7 @@ import {
   Scissors,
   Sparkles,
   Trash2,
+  Type,
   Undo2,
   Upload,
   Volume2,
@@ -93,6 +94,7 @@ interface EditorWorkspaceProps {
   onAddMarker: () => void;
   onRemoveMarker: (id: string) => void;
   onSplit: () => void;
+  onAutoSplitForTransitions?: () => string | null;
   onDuplicate: () => void;
   onDeleteClip: () => void;
   onGrabFrame: () => void;
@@ -255,6 +257,7 @@ export function EditorWorkspace({
   onAddMarker,
   onRemoveMarker,
   onSplit,
+  onAutoSplitForTransitions,
   onDuplicate,
   onDeleteClip,
   onGrabFrame,
@@ -321,7 +324,7 @@ export function EditorWorkspace({
   const [textSheetOpen, setTextSheetOpen] = useState(false);
   const [motionSheetOpen, setMotionSheetOpen] = useState(false);
   const [transitionsSheetOpen, setTransitionsSheetOpen] = useState(false);
-  const [transitionNotice, setTransitionNotice] = useState<string | null>(null);
+  const [singleClipPromptOpen, setSingleClipPromptOpen] = useState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
   const [audioSheetTab, setAudioSheetTab] = useState<'music' | 'sfx' | 'voiceover' | 'studio'>('sfx');
   const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
@@ -337,6 +340,15 @@ export function EditorWorkspace({
     pointerId: number;
     originX: number;
     originStart: number;
+  } | null>(null);
+  const captionDragRef = useRef<{
+    id: string;
+    edge: 'move' | 'left' | 'right';
+    pointerId: number;
+    originX: number;
+    originStart: number;
+    originEnd: number;
+    moved: boolean;
   } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -569,6 +581,75 @@ export function EditorWorkspace({
     audioDragRef.current = null;
   };
 
+  const startCaptionBarDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    cap: CaptionItem,
+    edge: 'move' | 'left' | 'right'
+  ) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    captionDragRef.current = {
+      id: cap.id,
+      edge,
+      pointerId: e.pointerId,
+      originX: e.clientX,
+      originStart: cap.start,
+      originEnd: cap.end,
+      moved: false,
+    };
+  };
+
+  const moveCaptionBarDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const drag = captionDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - drag.originX;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    const dt = dx / Math.max(8, pxPerSec);
+    const minDur = 0.35;
+    if (drag.edge === 'move') {
+      const capDur = Math.max(minDur, drag.originEnd - drag.originStart);
+      const nextStart = Math.max(
+        0,
+        Math.min(Math.max(0, safeDuration - capDur), drag.originStart + dt)
+      );
+      onUpdateCaption(drag.id, {
+        start: Number(nextStart.toFixed(2)),
+        end: Number((nextStart + capDur).toFixed(2)),
+      });
+    } else if (drag.edge === 'left') {
+      const nextStart = Math.max(
+        0,
+        Math.min(drag.originEnd - minDur, drag.originStart + dt)
+      );
+      onUpdateCaption(drag.id, { start: Number(nextStart.toFixed(2)) });
+    } else {
+      const nextEnd = Math.min(
+        safeDuration,
+        Math.max(drag.originStart + minDur, drag.originEnd + dt)
+      );
+      onUpdateCaption(drag.id, { end: Number(nextEnd.toFixed(2)) });
+    }
+  };
+
+  const endCaptionBarDrag = (e: React.PointerEvent<HTMLElement>, cap: CaptionItem) => {
+    const drag = captionDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const wasTap = !drag.moved && drag.edge === 'move';
+    captionDragRef.current = null;
+    if (wasTap) {
+      onSelectCaption(cap.id);
+      onSeek(cap.start + 0.05);
+      setQuickEditCaptionId(cap.id);
+    }
+  };
+
   const handleSplitSelectedAudio = () => {
     if (!selectedTimelineAudio) return;
     if (selectedTimelineAudio.kind === 'audio1' && hasAudio1Clip) {
@@ -642,15 +723,10 @@ export function EditorWorkspace({
 
   const openTransitionsSheet = (targetClipId?: string) => {
     if (track1Clips.length < 2 && !targetClipId) {
-      setTransitionNotice(
-        isAr
-          ? 'قم بتقسيم الفيديو إلى لقطتين أولاً عبر أداة التقسيم (✂️) لإضافة انتقال بينهما'
-          : 'Split the video into at least two clips first using Split (✂️) to add a transition.'
-      );
-      window.setTimeout(() => setTransitionNotice(null), 4200);
+      setSingleClipPromptOpen(true);
       return;
     }
-    setTransitionNotice(null);
+    setSingleClipPromptOpen(false);
     if (targetClipId) {
       onSelectClip(targetClipId);
     } else if (track1Clips.length >= 2) {
@@ -734,8 +810,21 @@ export function EditorWorkspace({
           </div>
         </div>
 
-        {/* Left side (RTL end): Multi-track toggle + Warm Gold Export button */}
+        {/* Left side (RTL end): AI Auto-Edit + Multi-track toggle + Warm Gold Export button */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenAiModal}
+            className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors relative ${
+              hasApiKey
+                ? 'bg-[#E2C275]/15 border-[#E2C275]/55 text-[#E2C275] hover:bg-[#E2C275]/25'
+                : 'bg-[#13151D] border-white/10 text-[#C5CBD9] hover:text-[#E2C275]'
+            }`}
+            title={isAr ? 'مونتاج ذكي' : 'AI Auto-Edit'}
+            aria-label={isAr ? 'مونتاج ذكي' : 'AI Auto-Edit'}
+          >
+            <Sparkles className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -935,458 +1024,568 @@ export function EditorWorkspace({
         </div>
       </div>
 
-      {/* Multi-Track Visual Timeline with Vertical Scroll & Full-Height Playhead */}
-      <div className="shrink-0 bg-[#0D0F16] border-t border-white/[0.06] relative pt-1 pb-2.5">
-        <div className="overflow-x-auto overflow-y-auto studio-scroll max-h-[198px] sm:max-h-[228px] px-2.5" dir="ltr">
-          <div className="flex items-stretch min-w-full" style={{ width: `${stripTotalWidth + 34}px` }}>
-            {/* Compact Fixed Track Controls Rail (Mute video / Audio / SFX icons) */}
-            <div className="sticky left-0 z-40 w-[30px] shrink-0 bg-[#0D0F16]/95 border-r border-white/[0.07] flex flex-col">
-              <div className="h-5 shrink-0" />
-              {/* Video track mute button */}
-              <div className="h-14 shrink-0 flex items-center justify-center">
+      {/* Visual Multi-Track Timeline (Video + Gold Waveform, Text/Captions, Audio/SFX) */}
+      <div className="shrink-0 bg-[#0D0F16] border-t border-white/[0.08] relative">
+        {/* Vertically scrollable container wrapping BOTH fixed RTL headers & horizontally scrollable time lanes */}
+        <div className="overflow-y-auto studio-scroll max-h-[214px] sm:max-h-[244px]">
+          <div className="flex items-stretch min-h-full">
+            {/* RIGHT (RTL start): Fixed Track Headers Rail with + نص & + صوت shortcuts */}
+            <div
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="w-[104px] sm:w-[116px] shrink-0 bg-[#10121B] border-e border-white/[0.08] flex flex-col z-30"
+            >
+              {/* Ruler corner */}
+              <div className="sticky top-0 z-30 h-5 px-2 bg-[#10121B] border-b border-white/[0.06] flex items-center justify-between text-[9px] font-bold text-[#6E768A]">
+                <span>{isAr ? 'المسارات' : 'Tracks'}</span>
+              </div>
+
+              {/* Video Track Header + Mute Original Audio Button */}
+              <div className="h-14 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0">
+                <span className="text-[10.5px] font-extrabold text-white truncate">
+                  {isAr ? 'الفيديو' : 'Video'}
+                </span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleMuteVideoTrack?.();
                   }}
-                  title={isVideoTrackMuted ? (isAr ? 'إظهار صوت الفيديو الأصلي' : 'Unmute video audio') : isAr ? 'كتم صوت الفيديو الأصلي' : 'Mute video audio'}
-                  aria-label={isVideoTrackMuted ? (isAr ? 'إظهار صوت الفيديو الأصلي' : 'Unmute video') : isAr ? 'كتم صوت الفيديو الأصلي' : 'Mute video'}
-                  className={`w-6 h-6 rounded-md border flex items-center justify-center transition-colors ${
+                  title={
+                    isVideoTrackMuted
+                      ? isAr
+                        ? 'إظهار صوت الفيديو الأصلي'
+                        : 'Unmute video audio'
+                      : isAr
+                        ? 'كتم صوت الفيديو الأصلي'
+                        : 'Mute video audio'
+                  }
+                  aria-label={
+                    isVideoTrackMuted
+                      ? isAr
+                        ? 'إظهار صوت الفيديو الأصلي'
+                        : 'Unmute video'
+                      : isAr
+                        ? 'كتم صوت الفيديو الأصلي'
+                        : 'Mute video'
+                  }
+                  className={`w-6 h-6 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
                     isVideoTrackMuted
                       ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
-                      : 'bg-[#151822] border-white/10 text-[#4FD1C5] hover:border-[#E2C275]/60 hover:text-[#E2C275]'
+                      : 'bg-[#171A26] border-[#E2C275]/40 text-[#E2C275] hover:bg-[#E2C275]/15'
                   }`}
                 >
-                  {isVideoTrackMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  {isVideoTrackMuted ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
                 </button>
               </div>
 
-              {/* Music / Voiceover rail badges */}
-              {hasAudio1Clip && (
-                <div className="h-8 shrink-0 flex items-center justify-center">
-                  <button
-                    type="button"
-                    onClick={() => onToggleAudioMuteSlot(1)}
-                    title={isAr ? 'كتم/تشغيل الموسيقى' : 'Toggle music mute'}
-                    className={`w-6 h-6 rounded-md border flex items-center justify-center ${
-                      project.audio.muted
-                        ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-                        : 'bg-emerald-950/90 border-emerald-400/40 text-emerald-300'
-                    }`}
-                  >
-                    <Music2 className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-
-              {hasAudio2Clip && project.audio2 && (
-                <div className="h-8 shrink-0 flex items-center justify-center">
-                  <button
-                    type="button"
-                    onClick={() => onToggleAudioMuteSlot(2)}
-                    title={isAr ? 'كتم/تشغيل التعليق الصوتي' : 'Toggle voiceover mute'}
-                    className={`w-6 h-6 rounded-md border flex items-center justify-center ${
-                      project.audio2.muted
-                        ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-                        : 'bg-emerald-950/90 border-emerald-400/40 text-emerald-300'
-                    }`}
-                  >
-                    <Volume2 className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-
-              {/* Gold SFX rail badge */}
-              {(project.sfxEvents?.length || 0) > 0 && (
-                <div className="h-7 shrink-0 flex items-center justify-center">
-                  <span
-                    title={isAr ? 'مسار المؤثرات وأصوات الانتقال' : 'SFX & transition sounds track'}
-                    className="w-6 h-5 rounded-md bg-[#E2C275]/15 border border-[#E2C275]/45 text-[#E2C275] flex items-center justify-center"
-                  >
-                    <Sparkles className="w-3 h-3" />
+              {/* Text & Captions Track Header + Quick "+ نص" Shortcut */}
+              <div className="h-10 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#121524]">
+                <span className="text-[10px] font-extrabold text-[#C7D2FE] truncate flex items-center gap-1 min-w-0">
+                  <Type className="w-3 h-3 text-[#818CF8] shrink-0" />
+                  <span className="truncate">
+                    {isAr
+                      ? `النصوص (${project.captions.length})`
+                      : `Text (${project.captions.length})`}
                   </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={openTextSheet}
+                  title={isAr ? 'إضافة نص جديد' : 'Add text'}
+                  aria-label={isAr ? 'إضافة نص' : 'Add text'}
+                  className="h-5.5 px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  <span>{isAr ? 'نص' : 'Add'}</span>
+                </button>
+              </div>
+
+              {/* Audio & SFX Track Header + Quick "+ صوت" Shortcut */}
+              <div className="h-10 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#14130D]">
+                <span className="text-[9.5px] font-extrabold text-[#FDE68A] truncate flex items-center gap-1 min-w-0">
+                  <Music2 className="w-3 h-3 text-[#E2C275] shrink-0" />
+                  <span className="truncate">
+                    {isAr
+                      ? `الصوت والمؤثرات (${
+                          (hasAudio1Clip ? 1 : 0) +
+                          (hasAudio2Clip ? 1 : 0) +
+                          (project.sfxEvents?.length || 0)
+                        })`
+                      : `Audio (${
+                          (hasAudio1Clip ? 1 : 0) +
+                          (hasAudio2Clip ? 1 : 0) +
+                          (project.sfxEvents?.length || 0)
+                        })`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openAudioSheet('sfx')}
+                  title={isAr ? 'إضافة صوت أو مؤثر' : 'Add audio or SFX'}
+                  aria-label={isAr ? 'إضافة صوت' : 'Add audio'}
+                  className="h-5.5 px-1.5 rounded-md bg-[#2A2210] hover:bg-[#3A2F16] border border-[#E2C275]/55 text-[#FDE68A] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  <span>{isAr ? 'صوت' : 'Add'}</span>
+                </button>
+              </div>
+
+              {/* Extra Music / Voiceover rail row when both audio clips and SFX exist */}
+              {(hasAudio1Clip || hasAudio2Clip) && (
+                <div className="h-8 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0D1915]">
+                  <span className="text-[9.5px] font-bold text-emerald-300 truncate">
+                    {hasAudio2Clip ? (isAr ? 'تعليق / موسيقى' : 'VO / Music') : isAr ? 'موسيقى' : 'Music'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleAudioMuteSlot(hasAudio1Clip ? 1 : 2)}
+                    className={`w-5 h-5 rounded flex items-center justify-center ${
+                      (hasAudio1Clip ? project.audio.muted : project.audio2?.muted)
+                        ? 'text-rose-300'
+                        : 'text-emerald-300 hover:text-white'
+                    }`}
+                    title={isAr ? 'كتم/تشغيل الصوت' : 'Toggle mute'}
+                  >
+                    {(hasAudio1Clip ? project.audio.muted : project.audio2?.muted) ? (
+                      <VolumeX className="w-3 h-3" />
+                    ) : (
+                      <Volume2 className="w-3 h-3" />
+                    )}
+                  </button>
                 </div>
               )}
             </div>
 
-            {/* Scrollable Track Lanes Wrapper */}
-            <div
-              ref={stripRef}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  setSelectedTimelineAudio(null);
-                }
-                handleStripPointerDown(e);
-              }}
-              onPointerMove={handleStripPointerMove}
-              onPointerUp={handleStripPointerUp}
-              onPointerCancel={handleStripPointerUp}
-              className="relative flex-1 select-none touch-none pb-1"
-              style={{ width: `${stripTotalWidth}px` }}
-            >
-              {/* Sticky Ruler */}
-              <div className="sticky top-0 z-30 h-5 bg-[#0D0F16]/95 backdrop-blur-sm relative text-[10px] font-mono tabular-nums text-[#6E768A]">
-                {rulerMarks.map((tick) => {
-                  const leftPct = (tick / safeDuration) * 100;
-                  return (
-                    <div
-                      key={tick}
-                      className="absolute top-0 bottom-0 flex flex-col items-start"
-                      style={{ left: `${leftPct}%` }}
-                    >
-                      <span className="leading-none">{formatRulerTick(tick)}</span>
-                      <span className="w-px h-1.5 bg-white/15 mt-0.5" />
-                    </div>
-                  );
-                })}
-              </div>
+            {/* LEFT: Horizontally Scrollable Time Lanes (0:00, 0:05, 0:10...) */}
+            <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar" dir="ltr">
+              <div
+                ref={stripRef}
+                onPointerDown={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setSelectedTimelineAudio(null);
+                  }
+                  handleStripPointerDown(e);
+                }}
+                onPointerMove={handleStripPointerMove}
+                onPointerUp={handleStripPointerUp}
+                onPointerCancel={handleStripPointerUp}
+                className="relative select-none touch-none"
+                style={{ width: `${stripTotalWidth}px` }}
+              >
+                {/* Sticky Time Ruler (0:00, 0:05, 0:10...) */}
+                <div className="sticky top-0 z-20 h-5 bg-[#0D0F16]/95 backdrop-blur-sm border-b border-white/[0.06] text-[10px] font-mono tabular-nums text-[#8B949E]">
+                  {rulerMarks.map((tick) => {
+                    const leftPct = (tick / safeDuration) * 100;
+                    return (
+                      <div
+                        key={tick}
+                        className="absolute top-0 bottom-0 flex flex-col justify-end pointer-events-none"
+                        style={{ left: `${leftPct}%` }}
+                      >
+                        <span className="leading-none pl-0.5 mb-0.5">{formatRulerTick(tick)}</span>
+                        <span className="w-px h-1.5 bg-white/25" />
+                      </div>
+                    );
+                  })}
+                </div>
 
-              {/* Track 1: Video Filmstrip + Embedded Audio Waveform + Visual Transition Badges */}
-              <div className="h-14 rounded-lg bg-[#161923] border border-white/10 relative overflow-visible">
-                {/* Clips */}
-                {track1Clips.map((clip) => {
-                  const leftPct = (clip.start / safeDuration) * 100;
-                  const widthPct = Math.max(2, (clip.duration / safeDuration) * 100);
-                  const clipPxWidth = Math.max(TILE_WIDTH_PX, (clip.duration / safeDuration) * stripTotalWidth);
-                  const tileCount = Math.max(1, Math.ceil(clipPxWidth / TILE_WIDTH_PX));
-                  const isSelected = clip.id === selectedClipId;
-                  const matchedAsset = assets.find((a) => a.src === clip.src);
-                  const extractedFrames = filmstripMap[clip.src];
-                  const fallbackThumb =
-                    clip.kind === 'image' ? clip.src : matchedAsset?.thumbnail || '';
+                {/* LANE 1: Video Filmstrip + Continuous Transparent Gold Waveform + Cut Transition Buttons */}
+                <div className="h-14 border-b border-white/[0.06] bg-[#131620] relative overflow-visible">
+                  {track1Clips.map((clip) => {
+                    const leftPct = (clip.start / safeDuration) * 100;
+                    const widthPct = Math.max(2, (clip.duration / safeDuration) * 100);
+                    const clipPxWidth = Math.max(
+                      TILE_WIDTH_PX,
+                      (clip.duration / safeDuration) * stripTotalWidth
+                    );
+                    const tileCount = Math.max(1, Math.ceil(clipPxWidth / TILE_WIDTH_PX));
+                    const isSelected = clip.id === selectedClipId;
+                    const matchedAsset = assets.find((a) => a.src === clip.src);
+                    const extractedFrames = filmstripMap[clip.src];
+                    const fallbackThumb =
+                      clip.kind === 'image' ? clip.src : matchedAsset?.thumbnail || '';
 
-                  return (
-                    <div
-                      key={clip.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedTimelineAudio(null);
-                        onSelectClip(clip.id);
-                      }}
-                      className={`absolute top-0 bottom-0 overflow-hidden rounded-[6px] transition-all ${
-                        isSelected
-                          ? 'ring-2 ring-inset ring-[#E2C275] z-10'
-                          : 'border-r border-[#090A0F]'
-                      }`}
-                      style={{
-                        left: `${leftPct}%`,
-                        width: `${widthPct}%`,
-                      }}
-                    >
-                      {extractedFrames && extractedFrames.length > 0 ? (
-                        <div className="flex flex-nowrap h-full w-full overflow-hidden">
-                          {Array.from({ length: tileCount }, (_, i) => {
-                            const srcIdx = Math.min(
-                              extractedFrames.length - 1,
-                              Math.floor((i / Math.max(1, tileCount)) * extractedFrames.length)
-                            );
-                            return (
+                    return (
+                      <div
+                        key={clip.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedTimelineAudio(null);
+                          onSelectClip(clip.id);
+                        }}
+                        className={`absolute top-0.5 bottom-0.5 overflow-hidden rounded-[6px] transition-all ${
+                          isSelected
+                            ? 'ring-2 ring-inset ring-[#E2C275] z-10'
+                            : 'border-r border-[#090A0F]'
+                        }`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      >
+                        {extractedFrames && extractedFrames.length > 0 ? (
+                          <div className="flex flex-nowrap h-full w-full overflow-hidden">
+                            {Array.from({ length: tileCount }, (_, i) => {
+                              const srcIdx = Math.min(
+                                extractedFrames.length - 1,
+                                Math.floor((i / Math.max(1, tileCount)) * extractedFrames.length)
+                              );
+                              return (
+                                <img
+                                  key={i}
+                                  src={extractedFrames[srcIdx]}
+                                  alt=""
+                                  draggable={false}
+                                  className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 select-none pointer-events-none"
+                                />
+                              );
+                            })}
+                          </div>
+                        ) : fallbackThumb ? (
+                          <div className="flex flex-nowrap h-full w-full overflow-hidden">
+                            {Array.from({ length: tileCount }, (_, i) => (
                               <img
                                 key={i}
-                                src={extractedFrames[srcIdx]}
+                                src={fallbackThumb}
                                 alt=""
                                 draggable={false}
-                                className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 select-none pointer-events-none"
+                                className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 brightness-90 select-none pointer-events-none"
                               />
-                            );
-                          })}
-                        </div>
-                      ) : fallbackThumb ? (
-                        <div className="flex flex-nowrap h-full w-full overflow-hidden">
-                          {Array.from({ length: tileCount }, (_, i) => (
-                            <img
-                              key={i}
-                              src={fallbackThumb}
-                              alt=""
-                              draggable={false}
-                              className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 brightness-90 select-none pointer-events-none"
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="absolute inset-0 bg-gradient-to-r from-[#1D2233] via-[#262E45] to-[#1D2233]" />
-                      )}
-                    </div>
-                  );
-                })}
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="absolute inset-0 bg-gradient-to-r from-[#1D2233] via-[#262E45] to-[#1D2233]" />
+                        )}
+                      </div>
+                    );
+                  })}
 
-                {/* Embedded Original Video Audio Waveform (subtle gold / soft cyan) */}
-                <div
-                  className={`absolute inset-x-0 bottom-0 h-5 flex items-end gap-[1.5px] px-0.5 pointer-events-none bg-gradient-to-t from-black/80 via-black/35 to-transparent z-10 rounded-b-lg transition-opacity ${
-                    isVideoTrackMuted ? 'opacity-25' : 'opacity-95'
-                  }`}
-                >
-                  {waveformBars.map((h, idx) => (
+                  {/* Continuous Transparent Gold Original Video Audio Waveform */}
+                  <div
+                    className={`absolute inset-x-0 bottom-0.5 h-5 flex items-end gap-[1.5px] px-0.5 pointer-events-none bg-gradient-to-t from-black/80 via-black/30 to-transparent z-10 transition-opacity ${
+                      isVideoTrackMuted ? 'opacity-20' : 'opacity-95'
+                    }`}
+                  >
+                    {waveformBars.map((h, idx) => (
+                      <span
+                        key={idx}
+                        className="flex-1 rounded-t-[1px] bg-[#E2C275]/65"
+                        style={{
+                          height: isVideoTrackMuted
+                            ? '10%'
+                            : `${Math.max(14, Math.round(h * 100))}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Motion Graphics Indicators along top edge of video strip */}
+                  {(project.motionGraphics || []).map((mg) => {
+                    const leftPct = (mg.start / safeDuration) * 100;
+                    const widthPct = Math.max(2, (mg.duration / safeDuration) * 100);
+                    return (
+                      <button
+                        key={mg.id}
+                        type="button"
+                        title={mg.text}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSeek(mg.start + 0.05);
+                          if (mg.sfxId) previewCaptionSfx(mg.sfxId, 0.85);
+                        }}
+                        className="absolute top-0.5 h-2 rounded-sm z-20 opacity-90 hover:opacity-100"
+                        style={{
+                          left: `${leftPct}%`,
+                          width: `${widthPct}%`,
+                          backgroundColor: mg.accentColor || '#4FD1C5',
+                        }}
+                      />
+                    );
+                  })}
+
+                  {/* Prominent Gold-Framed Transition Cut Buttons between Adjacent Video Clips */}
+                  {track1Clips.slice(1).map((clip) => {
+                    const junctionLeftPct = (clip.start / safeDuration) * 100;
+                    const hasTransition = clip.transitionIn !== 'none';
+                    const meta = hasTransition ? getTransitionMeta(clip.transitionIn) : null;
+                    return (
+                      <button
+                        key={`junc-${clip.id}`}
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTransitionsSheet(clip.id);
+                        }}
+                        title={
+                          hasTransition && meta
+                            ? `${isAr ? meta.labelAr : meta.labelEn} · ${clip.transitionDuration.toFixed(1)}s`
+                            : isAr
+                              ? 'اختر انتقالاً لهذه اللقطة'
+                              : 'Choose cut transition'
+                        }
+                        style={{ left: `${junctionLeftPct}%` }}
+                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 shadow-lg transition-transform hover:scale-105 active:scale-95 flex items-center gap-1 ${
+                          hasTransition && meta
+                            ? 'h-6 px-1.5 rounded-md bg-[#E2C275] border border-[#FDE68A] text-[#090A0F] text-[9px] font-black whitespace-nowrap'
+                            : 'w-6 h-6 rounded-md bg-[#13151D] border-[1.5px] border-[#E2C275] text-[#E2C275] hover:bg-[#1E2230] justify-center shadow-[0_0_8px_rgba(226,194,117,0.35)]'
+                        }`}
+                      >
+                        <ArrowLeftRight className="w-2.5 h-2.5 stroke-[2.6] shrink-0" />
+                        {hasTransition && meta && (
+                          <>
+                            <span className="max-w-[52px] truncate leading-none">
+                              {isAr ? meta.labelAr.split(' ')[0] : meta.labelEn}
+                            </span>
+                            <span className="font-mono opacity-80 leading-none">
+                              {clip.transitionDuration.toFixed(1)}s
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {/* Markers */}
+                  {project.markers.map((m) => (
                     <span
-                      key={idx}
-                      className={`flex-1 rounded-t-[1px] ${
-                        isVideoTrackMuted
-                          ? 'bg-white/40'
-                          : idx % 2 === 0
-                            ? 'bg-[#E2C275]/55'
-                            : 'bg-[#4FD1C5]/50'
-                      }`}
-                      style={{
-                        height: isVideoTrackMuted
-                          ? '12%'
-                          : `${Math.max(14, Math.round(h * 100))}%`,
-                      }}
+                      key={m.id}
+                      className="absolute top-0 bottom-0 w-[2px] bg-[#EC4899] pointer-events-none z-20"
+                      style={{ left: `${(m.time / safeDuration) * 100}%` }}
+                      title={m.label}
                     />
                   ))}
                 </div>
 
-                {/* Caption Segment Indicators along top edge */}
-                {project.captions.map((cap) => {
-                  const leftPct = (cap.start / safeDuration) * 100;
-                  const widthPct = Math.max(1.8, ((cap.end - cap.start) / safeDuration) * 100);
-                  const hasCustom = Boolean(cap.templateId || cap.textTemplateId) || cap.sfxId !== undefined;
-                  const isSelectedCap = cap.id === selectedCaptionId;
-                  return (
+                {/* LANE 2: Real Text & Captions Track (Dark Blue/Purple Draggable & Resizable Bars) */}
+                <div className="h-10 border-b border-white/[0.06] bg-[#101322] relative">
+                  {project.captions.length === 0 ? (
                     <button
-                      key={cap.id}
-                      type="button"
-                      title={cap.text}
-                      aria-label={isAr ? `تعديل الجملة: ${cap.text}` : `Edit caption: ${cap.text}`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectCaption(cap.id);
-                        onSeek(cap.start + 0.05);
-                        setQuickEditCaptionId(cap.id);
-                      }}
-                      className={`absolute top-0 h-2.5 rounded-b-sm z-20 transition-all hover:h-3 ${
-                        isSelectedCap
-                          ? 'bg-[#E2C275] ring-1 ring-white/80'
-                          : hasCustom
-                            ? 'bg-[#FACC15] opacity-95'
-                            : 'bg-[#4FD1C5] opacity-90 hover:opacity-100'
-                      }`}
-                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                    />
-                  );
-                })}
-
-                {/* Motion Graphics Segment Indicators */}
-                {(project.motionGraphics || []).map((mg) => {
-                  const leftPct = (mg.start / safeDuration) * 100;
-                  const widthPct = Math.max(2, (mg.duration / safeDuration) * 100);
-                  return (
-                    <button
-                      key={mg.id}
-                      type="button"
-                      title={mg.text}
-                      aria-label={isAr ? `قالب موشن: ${mg.text}` : `Motion graphic: ${mg.text}`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSeek(mg.start + 0.05);
-                        if (mg.sfxId) previewCaptionSfx(mg.sfxId, 0.85);
-                      }}
-                      className="absolute top-3 h-2 rounded-sm z-20 opacity-90 hover:opacity-100 hover:h-2.5 transition-all"
-                      style={{
-                        left: `${leftPct}%`,
-                        width: `${widthPct}%`,
-                        backgroundColor: mg.accentColor || '#4FD1C5',
-                      }}
-                    />
-                  );
-                })}
-
-                {/* Visual Transition Badges at Every Cut Junction */}
-                {track1Clips.slice(1).map((clip) => {
-                  const junctionLeftPct = (clip.start / safeDuration) * 100;
-                  const hasTransition = clip.transitionIn !== 'none';
-                  const meta = hasTransition ? getTransitionMeta(clip.transitionIn) : null;
-                  return (
-                    <button
-                      key={`junc-${clip.id}`}
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openTransitionsSheet(clip.id);
-                      }}
-                      title={
-                        hasTransition && meta
-                          ? `${isAr ? meta.labelAr : meta.labelEn} · ${clip.transitionDuration.toFixed(1)}s`
-                          : isAr
-                            ? 'إضافة انتقال عند نقطة القص'
-                            : 'Add transition at cut'
-                      }
-                      style={{ left: `${junctionLeftPct}%` }}
-                      className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 shadow-lg transition-transform hover:scale-105 active:scale-95 flex items-center gap-1 ${
-                        hasTransition && meta
-                          ? 'h-6 px-1.5 rounded-md bg-[#E2C275] border border-[#FDE68A] text-[#090A0F] text-[9px] font-black whitespace-nowrap'
-                          : 'w-[22px] h-[22px] rounded-md bg-[#13151D] border border-[#E2C275]/75 text-[#E2C275] hover:bg-[#1E2230] justify-center'
-                      }`}
+                      onClick={openTextSheet}
+                      className="absolute inset-y-1.5 left-2 px-3 rounded-md border border-dashed border-[#818CF8]/35 bg-[#1B203B]/45 hover:bg-[#232A4F]/70 text-[10px] font-bold text-[#A5B4FC] flex items-center gap-1"
                     >
-                      <ArrowLeftRight className="w-2.5 h-2.5 stroke-[2.6] shrink-0" />
-                      {hasTransition && meta && (
-                        <>
-                          <span className="max-w-[52px] truncate leading-none">
-                            {isAr ? meta.labelAr.split(' ')[0] : meta.labelEn}
-                          </span>
-                          <span className="font-mono opacity-80 leading-none">
-                            {clip.transitionDuration.toFixed(1)}s
-                          </span>
-                        </>
-                      )}
+                      <Plus className="w-3 h-3" />
+                      <span>
+                        {isAr ? 'اضغط لإضافة نص أو ترجمة تلقائية' : 'Click to add text or captions'}
+                      </span>
                     </button>
-                  );
-                })}
-
-                {/* Markers */}
-                {project.markers.map((m) => {
-                  const leftPct = (m.time / safeDuration) * 100;
-                  return (
-                    <span
-                      key={m.id}
-                      className="absolute top-0 bottom-0 w-[2px] bg-[#EC4899] pointer-events-none z-20"
-                      style={{ left: `${leftPct}%` }}
-                      title={m.label}
-                    />
-                  );
-                })}
-              </div>
-
-              {/* Music Track (Dark Emerald Green) */}
-              {hasAudio1Clip && (() => {
-                const dur = Math.max(0.5, project.audio.duration || safeDuration);
-                const leftPct = (project.audio.start / safeDuration) * 100;
-                const widthPct = Math.max(4, (dur / safeDuration) * 100);
-                const isSel = selectedTimelineAudio?.kind === 'audio1';
-                return (
-                  <div className="mt-1 h-7 relative rounded-md bg-[#0E1815]/70 border border-emerald-500/15">
-                    <div
-                      onPointerDown={(e) => startTrackAudioDrag(e, 'audio1', project.audio.start)}
-                      onPointerMove={moveTrackAudioDrag}
-                      onPointerUp={endTrackAudioDrag}
-                      onPointerCancel={endTrackAudioDrag}
-                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                      className={`absolute top-0.5 bottom-0.5 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
-                        project.audio.muted
-                          ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
-                          : isSel
-                            ? 'bg-emerald-900/95 border-[#E2C275] ring-1 ring-[#E2C275]/70'
-                            : 'bg-emerald-950/90 border-emerald-400/50 hover:border-emerald-300'
-                      }`}
-                    >
-                      <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
-                        {(project.audio.peaks?.length ? project.audio.peaks.slice(0, 64) : waveformBars.slice(0, 48)).map((p, i) => (
+                  ) : (
+                    project.captions.map((cap) => {
+                      const leftPct = (cap.start / safeDuration) * 100;
+                      const widthPct = Math.max(
+                        2.5,
+                        ((cap.end - cap.start) / safeDuration) * 100
+                      );
+                      const isSelCap = cap.id === selectedCaptionId;
+                      return (
+                        <div
+                          key={cap.id}
+                          onPointerDown={(e) => startCaptionBarDrag(e, cap, 'move')}
+                          onPointerMove={moveCaptionBarDrag}
+                          onPointerUp={(e) => endCaptionBarDrag(e, cap)}
+                          onPointerCancel={(e) => endCaptionBarDrag(e, cap)}
+                          title={cap.text}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className={`absolute top-1.5 bottom-1.5 rounded-[5px] border px-2 flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                            isSelCap
+                              ? 'bg-[#3A2E75] border-[#E2C275] ring-1 ring-[#E2C275]/60 text-white z-20'
+                              : 'bg-[#22284B]/95 border-[#6366F1]/60 hover:border-[#A5B4FC] text-[#EEF2FF]'
+                          }`}
+                        >
                           <span
-                            key={i}
-                            className="flex-1 bg-emerald-300 rounded-full"
-                            style={{ height: `${Math.max(16, Math.round(p * 85))}%` }}
-                          />
-                        ))}
-                      </div>
-                      <Music2 className="w-3 h-3 text-emerald-300 shrink-0 relative z-10" />
-                      <span dir="auto" className="text-[10px] font-bold text-emerald-50 truncate relative z-10 drop-shadow">
-                        {project.audio.name || (isAr ? 'موسيقى الخلفية' : 'Music')}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Voiceover / Audio 2 Track (Dark Emerald Green) */}
-              {hasAudio2Clip && project.audio2 && (() => {
-                const a2 = project.audio2;
-                const dur = Math.max(0.5, a2.duration || safeDuration);
-                const leftPct = (a2.start / safeDuration) * 100;
-                const widthPct = Math.max(4, (dur / safeDuration) * 100);
-                const isSel = selectedTimelineAudio?.kind === 'audio2';
-                return (
-                  <div className="mt-1 h-7 relative rounded-md bg-[#0D1A18]/70 border border-emerald-500/15">
-                    <div
-                      onPointerDown={(e) => startTrackAudioDrag(e, 'audio2', a2.start)}
-                      onPointerMove={moveTrackAudioDrag}
-                      onPointerUp={endTrackAudioDrag}
-                      onPointerCancel={endTrackAudioDrag}
-                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                      className={`absolute top-0.5 bottom-0.5 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
-                        a2.muted
-                          ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
-                          : isSel
-                            ? 'bg-teal-900/95 border-[#E2C275] ring-1 ring-[#E2C275]/70'
-                            : 'bg-emerald-950/90 border-teal-400/50 hover:border-teal-300'
-                      }`}
-                    >
-                      <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
-                        {(a2.peaks?.length ? a2.peaks.slice(0, 64) : waveformBars.slice(0, 48)).map((p, i) => (
+                            dir="auto"
+                            className="text-[10px] font-bold truncate pointer-events-none leading-none"
+                          >
+                            {cap.text}
+                          </span>
+                          {/* Left/Right Trim Handles */}
                           <span
-                            key={i}
-                            className="flex-1 bg-teal-300 rounded-full"
-                            style={{ height: `${Math.max(16, Math.round(p * 85))}%` }}
+                            onPointerDown={(e) => startCaptionBarDrag(e, cap, 'left')}
+                            onPointerMove={moveCaptionBarDrag}
+                            onPointerUp={(e) => endCaptionBarDrag(e, cap)}
+                            className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E2C275]/80 touch-none"
                           />
-                        ))}
-                      </div>
-                      <Volume2 className="w-3 h-3 text-teal-200 shrink-0 relative z-10" />
-                      <span dir="auto" className="text-[10px] font-bold text-emerald-50 truncate relative z-10 drop-shadow">
-                        {a2.name || (isAr ? 'تعليق صوتي' : 'Voiceover')}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Transition & SFX Track (Warm Gold #E2C275) */}
-              {(project.sfxEvents?.length || 0) > 0 && (
-                <div className="mt-1 h-6.5 relative rounded-md bg-[#1A160B]/65 border border-[#E2C275]/20">
-                  {(project.sfxEvents || []).map((ev) => {
-                    const leftPct = (ev.start / safeDuration) * 100;
-                    const widthPct = Math.max(4.5, (Math.max(0.4, ev.duration) / safeDuration) * 100);
-                    const isSel =
-                      selectedTimelineAudio?.kind === 'sfx' &&
-                      selectedTimelineAudio.id === ev.id;
-                    return (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        title={`${ev.name} (${ev.duration.toFixed(1)}s)`}
-                        onPointerDown={(e) => startTrackAudioDrag(e, 'sfx', ev.start, ev.id)}
-                        onPointerMove={moveTrackAudioDrag}
-                        onPointerUp={endTrackAudioDrag}
-                        onPointerCancel={endTrackAudioDrag}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          previewLibrarySfx(ev.sfxId, ev.volume);
-                        }}
-                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                        className={`absolute top-0.5 bottom-0.5 rounded-[5px] border px-1.5 flex items-center gap-1 overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
-                          isSel
-                            ? 'bg-[#E2C275] border-[#FDE68A] text-[#090A0F] font-black z-20'
-                            : 'bg-[#E2C275]/22 border-[#E2C275]/75 text-[#FDE68A] hover:bg-[#E2C275]/35'
-                        }`}
-                      >
-                        <Volume2 className="w-2.5 h-2.5 shrink-0" />
-                        <span className="text-[9px] font-bold truncate leading-none">
-                          {ev.name}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <span
+                            onPointerDown={(e) => startCaptionBarDrag(e, cap, 'right')}
+                            onPointerMove={moveCaptionBarDrag}
+                            onPointerUp={(e) => endCaptionBarDrag(e, cap)}
+                            className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E2C275]/80 touch-none"
+                          />
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
-              )}
 
-              {/* Warm Gold Playhead Line extending vertically across ALL tracks */}
-              <div
-                className="absolute top-0 bottom-0 w-[2px] bg-[#E2C275] pointer-events-none z-40"
-                style={{
-                  left: `${playheadPercent}%`,
-                  boxShadow: '0 0 12px rgba(226, 194, 117, 0.75)',
-                }}
-              >
-                <span className="sticky top-0 block -ml-[4px] w-[10px] h-[10px] rounded-full bg-[#E2C275] shadow" />
+                {/* LANE 3: Real SFX & Transition Sounds Track (Warm Gold #E2C275 Bars) */}
+                <div className="h-10 border-b border-white/[0.06] bg-[#16130B] relative">
+                  {(project.sfxEvents?.length || 0) === 0 ? (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => openAudioSheet('sfx')}
+                      className="absolute inset-y-1.5 left-2 px-3 rounded-md border border-dashed border-[#E2C275]/35 bg-[#241E10]/45 hover:bg-[#312814]/70 text-[10px] font-bold text-[#FDE68A]/85 flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>
+                        {isAr ? 'اضغط لإضافة مؤثر أو صوت انتقال' : 'Click to add SFX or transition'}
+                      </span>
+                    </button>
+                  ) : (
+                    (project.sfxEvents || []).map((ev) => {
+                      const leftPct = (ev.start / safeDuration) * 100;
+                      const widthPct = Math.max(
+                        5,
+                        (Math.max(0.45, ev.duration) / safeDuration) * 100
+                      );
+                      const isSel =
+                        selectedTimelineAudio?.kind === 'sfx' &&
+                        selectedTimelineAudio.id === ev.id;
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          title={`${ev.name} (${ev.duration.toFixed(1)}s)`}
+                          onPointerDown={(e) => startTrackAudioDrag(e, 'sfx', ev.start, ev.id)}
+                          onPointerMove={moveTrackAudioDrag}
+                          onPointerUp={endTrackAudioDrag}
+                          onPointerCancel={endTrackAudioDrag}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            previewLibrarySfx(ev.sfxId, ev.volume);
+                          }}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className={`absolute top-1.5 bottom-1.5 rounded-[5px] border px-1.5 flex items-center gap-1 overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                            isSel
+                              ? 'bg-[#E2C275] border-[#FDE68A] text-[#090A0F] font-black z-20'
+                              : 'bg-[#E2C275]/25 border-[#E2C275]/80 text-[#FDE68A] hover:bg-[#E2C275]/38'
+                          }`}
+                        >
+                          <Volume2 className="w-3 h-3 shrink-0" />
+                          <span className="text-[9.5px] font-bold truncate leading-none">
+                            {ev.name}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* LANE 4: Dark Emerald Green Music / Voiceover Track (shown when present) */}
+                {(hasAudio1Clip || hasAudio2Clip) && (
+                  <div className="h-8 border-b border-white/[0.06] bg-[#0B1612] relative">
+                    {hasAudio1Clip && (() => {
+                      const dur = Math.max(0.5, project.audio.duration || safeDuration);
+                      const leftPct = (project.audio.start / safeDuration) * 100;
+                      const widthPct = Math.max(6, (dur / safeDuration) * 100);
+                      const isSel = selectedTimelineAudio?.kind === 'audio1';
+                      return (
+                        <div
+                          onPointerDown={(e) =>
+                            startTrackAudioDrag(e, 'audio1', project.audio.start)
+                          }
+                          onPointerMove={moveTrackAudioDrag}
+                          onPointerUp={endTrackAudioDrag}
+                          onPointerCancel={endTrackAudioDrag}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                            project.audio.muted
+                              ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
+                              : isSel
+                                ? 'bg-emerald-900/95 border-[#E2C275] ring-1 ring-[#E2C275]/70 z-20'
+                                : 'bg-emerald-950/90 border-emerald-400/55 hover:border-emerald-300'
+                          }`}
+                        >
+                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
+                            {(project.audio.peaks?.length
+                              ? project.audio.peaks.slice(0, 64)
+                              : waveformBars.slice(0, 48)
+                            ).map((p, i) => (
+                              <span
+                                key={i}
+                                className="flex-1 bg-emerald-300 rounded-full"
+                                style={{ height: `${Math.max(16, Math.round(p * 85))}%` }}
+                              />
+                            ))}
+                          </div>
+                          <Music2 className="w-3 h-3 text-emerald-300 shrink-0 relative z-10" />
+                          <span
+                            dir="auto"
+                            className="text-[9.5px] font-bold text-emerald-50 truncate relative z-10 drop-shadow"
+                          >
+                            {project.audio.name || (isAr ? 'موسيقى الخلفية' : 'Music')}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                    {hasAudio2Clip && project.audio2 && (() => {
+                      const a2 = project.audio2;
+                      const dur = Math.max(0.5, a2.duration || safeDuration);
+                      const leftPct = (a2.start / safeDuration) * 100;
+                      const widthPct = Math.max(6, (dur / safeDuration) * 100);
+                      const isSel = selectedTimelineAudio?.kind === 'audio2';
+                      return (
+                        <div
+                          onPointerDown={(e) => startTrackAudioDrag(e, 'audio2', a2.start)}
+                          onPointerMove={moveTrackAudioDrag}
+                          onPointerUp={endTrackAudioDrag}
+                          onPointerCancel={endTrackAudioDrag}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                            a2.muted
+                              ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
+                              : isSel
+                                ? 'bg-teal-900/95 border-[#E2C275] ring-1 ring-[#E2C275]/70 z-20'
+                                : 'bg-emerald-950/90 border-teal-400/55 hover:border-teal-300'
+                          }`}
+                        >
+                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
+                            {(a2.peaks?.length
+                              ? a2.peaks.slice(0, 64)
+                              : waveformBars.slice(0, 48)
+                            ).map((p, i) => (
+                              <span
+                                key={i}
+                                className="flex-1 bg-teal-300 rounded-full"
+                                style={{ height: `${Math.max(16, Math.round(p * 85))}%` }}
+                              />
+                            ))}
+                          </div>
+                          <Volume2 className="w-3 h-3 text-teal-200 shrink-0 relative z-10" />
+                          <span
+                            dir="auto"
+                            className="text-[9.5px] font-bold text-emerald-50 truncate relative z-10 drop-shadow"
+                          >
+                            {a2.name || (isAr ? 'تعليق صوتي' : 'Voiceover')}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Unified Vertical White/Gold Playhead Line spanning Ruler → Bottom of Last Track */}
+                <div
+                  className="absolute top-0 bottom-0 w-[2px] bg-gradient-to-b from-white via-[#E2C275] to-[#E2C275] pointer-events-none z-40"
+                  style={{
+                    left: `${playheadPercent}%`,
+                    boxShadow: '0 0 12px rgba(226, 194, 117, 0.85)',
+                  }}
+                >
+                  <span className="sticky top-0 block -ml-[4px] w-[10px] h-[10px] rounded-full bg-white border-2 border-[#E2C275] shadow" />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Inline Selected Audio / SFX Control Bar (drag timing hint, volume, split, delete) */}
+        {/* Inline Selected Audio / SFX Control Bar (Change Sound, Volume, Split, Delete) */}
         {selectedTimelineAudio && (
-          <div className="mx-3 mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#13151D] border border-[#E2C275]/45 flex items-center justify-between gap-2 text-[11px]">
+          <div className="px-3 py-1.5 bg-[#13151D] border-t border-[#E2C275]/45 flex items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1403,6 +1602,15 @@ export function EditorWorkspace({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {selectedSfxEvent && (
+                <button
+                  type="button"
+                  onClick={() => openAudioSheet('sfx')}
+                  className="h-6 px-2 rounded-md bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap"
+                >
+                  {isAr ? 'تغيير الصوت' : 'Change'}
+                </button>
+              )}
               <input
                 type="range"
                 min={0}
@@ -1428,7 +1636,6 @@ export function EditorWorkspace({
                 className="w-16 sm:w-20 accent-[#E2C275]"
                 aria-label={isAr ? 'مستوى الصوت' : 'Volume'}
               />
-
               <button
                 type="button"
                 onClick={handleSplitSelectedAudio}
@@ -1437,7 +1644,6 @@ export function EditorWorkspace({
               >
                 <Scissors className="w-3 h-3" />
               </button>
-
               <button
                 type="button"
                 onClick={() => {
@@ -1455,7 +1661,6 @@ export function EditorWorkspace({
               >
                 <Trash2 className="w-3 h-3" />
               </button>
-
               <button
                 type="button"
                 onClick={() => setSelectedTimelineAudio(null)}
@@ -1467,69 +1672,6 @@ export function EditorWorkspace({
             </div>
           </div>
         )}
-
-        {/* Compact Side-by-Side "+ أضف نصاً" & "أضف صوتاً" quick pills */}
-        <div className="mt-1.5 flex items-center justify-center gap-2 px-16">
-          <button
-            type="button"
-            onClick={openTextSheet}
-            className="h-7.5 px-3.5 rounded-xl bg-[#161923] hover:bg-[#1E2230] border border-white/10 text-[11px] font-semibold text-[#D6DCE8] flex items-center gap-1.5 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{isAr ? 'أضف نصاً' : 'Add Text'}</span>
-            {project.captions.length > 0 && (
-              <span className="text-[10px] font-mono px-1.5 rounded-full bg-[#4FD1C5]/20 text-[#4FD1C5]">
-                {project.captions.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAudioSheet('sfx')}
-            className="h-7.5 px-3.5 rounded-xl bg-[#24131A] hover:bg-[#311923] border border-[#EC4899]/35 text-[11px] font-semibold text-[#F9A8D4] flex items-center gap-1.5 transition-colors whitespace-nowrap"
-          >
-            <Music2 className="w-3.5 h-3.5" />
-            <span>{isAr ? 'أضف صوتاً' : 'Add Audio'}</span>
-            {(project.sfxEvents?.length || 0) > 0 && (
-              <span className="text-[10px] font-mono px-1.5 rounded-full bg-[#E2C275]/20 text-[#E2C275]">
-                {project.sfxEvents?.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Selected Clip Micro-Action Pill (only if user wants quick delete/duplicate) */}
-        {selectedClip && (
-          <button
-            type="button"
-            onClick={onDeleteClip}
-            className="absolute right-3 bottom-3 w-8 h-8 rounded-full bg-[#161923] border border-white/10 text-[#98A0B3] hover:text-red-400 hover:border-red-400/40 flex items-center justify-center transition-colors"
-            title={isAr ? 'حذف اللقطة المحددة' : 'Delete selected clip'}
-            aria-label={isAr ? 'حذف اللقطة المحددة' : 'Delete selected clip'}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        )}
-
-        {/* Floating Glowing Circular AI Orb Button on left (matches Screenshot 1) */}
-        <button
-          type="button"
-          onClick={onOpenAiModal}
-          className="absolute left-3 bottom-3 z-30 w-13 h-13 rounded-full p-[3px] ai-orb-ring ai-orb-glow flex items-center justify-center active:scale-95 transition-transform"
-          aria-label={isAr ? 'المساعد الذكي AI' : 'AI Assistant'}
-          title={isAr ? 'مونتاج بالذكاء الاصطناعي' : 'AI Auto-Edit'}
-        >
-          <span className="w-full h-full rounded-full bg-[#171224] flex items-center justify-center text-white">
-            <Sparkles className="w-5 h-5" />
-          </span>
-          {!hasApiKey && (
-            <span
-              className="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#EF4444] border-2 border-[#090A0F]"
-              title={isAr ? 'أضف مفتاح Gemini API' : 'Add Gemini API Key'}
-            />
-          )}
-        </button>
       </div>
 
       {/* Compact Aspect Ratio / Background Quick Popovers */}
@@ -1944,6 +2086,23 @@ export function EditorWorkspace({
           const cuts = getTimelineCutPoints(project.clips);
           return (project.sfxEvents || []).filter((ev) => isSfxAtCutPoint(ev, cuts)).length;
         })()}
+        editingSfxEvent={selectedSfxEvent}
+        onSelectEditingSfx={(ev) =>
+          setSelectedTimelineAudio(ev ? { kind: 'sfx', id: ev.id } : null)
+        }
+        onReplaceSfxEvent={(id, sfxId, name, sfxDur) => {
+          const target = (project.sfxEvents || []).find((e) => e.id === id);
+          const nextStart =
+            target?.cutTime !== undefined
+              ? Math.max(0, Number((target.cutTime - sfxDur / 2).toFixed(2)))
+              : target?.start ?? 0;
+          onUpdateSfxEvent?.(id, {
+            sfxId,
+            name,
+            duration: sfxDur,
+            start: nextStart,
+          });
+        }}
         onDeleteSfxEvent={(id) => onDeleteSfxEvent?.(id)}
         onVoiceoverGenerated={onVoiceoverGenerated}
         onSeek={onSeek}
@@ -2008,21 +2167,81 @@ export function EditorWorkspace({
         onAttachAutoSfxAtCut={onAttachAutoSfxAtCut}
       />
 
-      {/* Friendly Arabic notice when tapping Transitions on a single uncut clip */}
-      {transitionNotice && (
+      {/* Dark & Gold Confirmation Modal when tapping Transitions on a single uncut clip */}
+      {singleClipPromptOpen && (
         <div
-          role="status"
-          className="fixed bottom-24 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:max-w-md z-50 px-4 py-3 rounded-2xl bg-[#15171F]/95 backdrop-blur border border-[#E2C275]/55 shadow-2xl flex items-center justify-between gap-3 text-xs font-bold text-[#FDE68A]"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSingleClipPromptOpen(false)}
         >
-          <span>{transitionNotice}</span>
-          <button
-            type="button"
-            onClick={() => setTransitionNotice(null)}
-            className="text-white/60 hover:text-white shrink-0"
-            aria-label={isAr ? 'إغلاق' : 'Dismiss'}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            dir={isAr ? 'rtl' : 'ltr'}
+            className="w-full max-w-sm rounded-3xl bg-[#13151D] border border-[#E2C275]/45 shadow-2xl p-5 space-y-4"
           >
-            <X className="w-4 h-4" />
-          </button>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-2xl bg-[#E2C275]/15 border border-[#E2C275]/50 text-[#E2C275] flex items-center justify-center shrink-0">
+                  <ArrowLeftRight className="w-5 h-5" />
+                </span>
+                <h3 className="text-sm font-extrabold text-white">
+                  {isAr ? 'إضافة انتقالات الفيديو' : 'Add Video Transitions'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSingleClipPromptOpen(false)}
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+                className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-[#98A0B3] hover:text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#D6DCE8] leading-relaxed">
+              {isAr
+                ? 'الفيديو حالياً لقطة واحدة. هل تريد تقسيمه تلقائياً إلى لقطات لإضافة الانتقالات؟'
+                : 'Your video is currently a single clip. Would you like to split it automatically into clips to add transitions?'}
+            </p>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const newClipId = onAutoSplitForTransitions?.();
+                  setSingleClipPromptOpen(false);
+                  if (newClipId) {
+                    onSelectClip(newClipId);
+                    setSheetOpen(false);
+                    setCaptionsSheetOpen(false);
+                    setTextSheetOpen(false);
+                    setMotionSheetOpen(false);
+                    setAudioSheetOpen(false);
+                    setProTimelineOpen(false);
+                    setTransitionsSheetOpen(true);
+                  } else {
+                    onSplit();
+                  }
+                }}
+                className="w-full h-11 rounded-2xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#E2C275]/20 transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>
+                  {isAr
+                    ? 'تقسيم تلقائي وفتح الانتقالات'
+                    : 'Auto-Split & Open Transitions'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSingleClipPromptOpen(false)}
+                className="w-full h-10 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] text-[#C5CBD9] font-bold text-xs transition-colors"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

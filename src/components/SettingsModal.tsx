@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, KeyRound, Languages, SlidersHorizontal, X } from 'lucide-react';
+import {
+  Check,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Languages,
+  SlidersHorizontal,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import { Locale } from '../types/editor';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   CAPTION_OFFSET_STORAGE,
   GEMINI_API_KEY_STORAGE,
@@ -16,18 +27,30 @@ interface SettingsModalProps {
   onSaved?: (msg: string) => void;
 }
 
+function triggerAssetDownload(url: string, fileName: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }: SettingsModalProps) {
   const isAr = locale === 'ar';
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [captionOffset, setCaptionOffset] = useState(0);
   const [savedFlag, setSavedFlag] = useState(false);
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
     if (open) {
       setApiKey(getStoredGeminiApiKey());
       setCaptionOffset(getStoredCaptionOffset());
       setSavedFlag(false);
+      setShowIOSGuide(false);
     }
   }, [open]);
 
@@ -63,16 +86,16 @@ export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }
       <form
         onSubmit={handleSave}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl bg-[#13151D] border border-white/10 shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl bg-[#13151D] border border-white/10 shadow-2xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-2xl bg-[#E2C275]/15 border border-[#E2C275]/35 flex items-center justify-center text-[#E2C275]">
               <SlidersHorizontal className="w-4 h-4" />
             </span>
             <div>
               <h2 id="settings-modal-title" className="text-base font-bold text-[#F4F5F7]">
-                {isAr ? 'الإعدادات والحساب' : 'Settings & Account'}
+                {isAr ? 'إعدادات Edit.Adel' : 'Edit.Adel Settings'}
               </h2>
               <p className="text-[11px] text-[#98A0B3]">
                 {isAr ? 'تُحفظ البيانات محلياً على جهازك فقط' : 'Saved locally on your device only'}
@@ -89,7 +112,92 @@ export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }
           </button>
         </div>
 
-        <div className="p-5 space-y-5 text-sm">
+        <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-5 space-y-5 text-sm">
+          {/* Official Brand Identity & Google Play Icon Studio */}
+          <div className="rounded-2xl bg-[#090A0F] border border-[#E2C275]/30 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src="/pwa-512x512.png"
+                  alt="Edit.Adel Google Play Icon"
+                  className="w-13 h-13 rounded-[14px] border border-[#E2C275]/45 object-cover shrink-0 shadow-lg"
+                />
+                <div className="min-w-0">
+                  <div dir="ltr" className="text-sm font-black text-white">
+                    Edit<span className="text-[#E2C275]">.</span>Adel
+                  </div>
+                  <p className="text-[11px] text-[#98A0B3]">
+                    {isAr ? 'أيقونة متجر Google Play الجاهزة' : 'Official Google Play Store Icon'}
+                  </p>
+                </div>
+              </div>
+              <div
+                className="w-10 h-10 rounded-full overflow-hidden border border-white/15 shrink-0"
+                title={isAr ? 'معاينة الأيقونة التكيفية الدائرية' : 'Adaptive circle preview'}
+              >
+                <img
+                  src="/pwa-maskable-512x512.png"
+                  alt="Adaptive Preview"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => triggerAssetDownload('/pwa-512x512.png', 'Edit-Adel-PlayStore-512x512.png')}
+                className="h-9 px-2 rounded-xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-[10px] font-black flex items-center justify-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>PNG 512</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerAssetDownload('/icon-1024x1024.png', 'Edit-Adel-Adaptive-1024x1024.png')}
+                className="h-9 px-2 rounded-xl bg-[#151822] hover:bg-[#1E2230] border border-[#E2C275]/45 text-[#FDE68A] text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>1024×1024</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerAssetDownload('/icon.svg', 'Edit-Adel-Icon.svg')}
+                className="h-9 px-2 rounded-xl bg-[#151822] hover:bg-[#1E2230] border border-white/15 text-[#D6DCE8] text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>SVG</span>
+              </button>
+            </div>
+
+            {/* In-App PWA Install Action */}
+            {!isInstalled && (isInstallable || isIOS) && (
+              <div className="pt-2 border-t border-white/8">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isInstallable) {
+                      void install();
+                    } else {
+                      setShowIOSGuide((s) => !s);
+                    }
+                  }}
+                  className="w-full h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-xs font-bold text-white flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-[#E2C275]" />
+                  <span>{isAr ? 'تثبيت تطبيق Edit.Adel على الهاتف' : 'Install Edit.Adel App'}</span>
+                </button>
+                {showIOSGuide && (
+                  <p className="mt-2 text-[11px] text-[#B8BFCE] leading-relaxed text-center">
+                    {isAr
+                      ? 'اضغط على زر المشاركة (Share) في Safari ثم اختر «إضافة إلى الشاشة الرئيسية».'
+                      : 'Tap Share in Safari, then choose "Add to Home Screen".'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Gemini API Key */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -187,7 +295,7 @@ export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }
           </div>
         </div>
 
-        <div className="px-5 py-4 bg-[#0F1118] border-t border-white/8 flex items-center justify-end gap-2.5">
+        <div className="shrink-0 px-5 py-4 bg-[#0F1118] border-t border-white/8 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}

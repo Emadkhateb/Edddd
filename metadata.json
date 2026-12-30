@@ -1,6 +1,6 @@
 {
-  "name": "ClearCut Studio",
-  "description": "محرّر فيديو احترافي على المتصفح يدعم العربية RTL، مع قياسات لونية لحظية بعد التعديل، مقارنة قبل وبعد، كروما ومزج طبقات، تحليل الإيقاع، واستوديو ترجمات وتصدير WebM/EDL/SRT.",
+  "name": "Edit.Adel",
+  "description": "Edit.Adel — محرّر فيديو سينمائي احترافي بالذكاء الاصطناعي يدعم العربية RTL، مع قياسات لونية لحظية، كروما ومزج طبقات، تحليل الإيقاع، ترجمات ذكية، قوالب نصوص وانتقالات بصرية.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

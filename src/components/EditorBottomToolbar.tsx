@@ -94,7 +94,15 @@ interface ToolbarItemDef {
 }
 
 const TOOLBAR_ITEMS: ToolbarItemDef[] = [
-  // Group 1: AI & Audio (#2–#8; #1 مونتاج AI is rendered first as glowing circle)
+  // Group 1: AI, Transitions & Audio (#2–#8; #1 مونتاج AI is rendered first as glowing circle)
+  {
+    id: 'transitions',
+    labelAr: 'انتقالات',
+    labelEn: 'Transitions',
+    isNew: true,
+    frameClass: 'border-[#E2C275]/80 bg-[#1D1911] text-[#E2C275]',
+    icon: Film,
+  },
   {
     id: 'add-audio',
     labelAr: 'أضف صوتاً',
@@ -102,14 +110,6 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
     isNew: true,
     frameClass: 'border-[#EC4899]/50 bg-[#1B1218] text-[#F472B6]',
     icon: Music2,
-  },
-  {
-    id: 'transitions',
-    labelAr: 'انتقالات',
-    labelEn: 'Transitions',
-    isNew: true,
-    frameClass: 'border-[#E2C275]/65 bg-[#1D1911] text-[#E2C275]',
-    icon: Film,
   },
   {
     id: 'cut-repeat',

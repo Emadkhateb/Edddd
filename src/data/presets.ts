@@ -692,7 +692,7 @@ export function createInitialProject(): ProjectState {
       },
       {
         id: 'cap-4',
-        text: 'صُنعت بعناية عبر كلير كات',
+        text: 'صُنعت بعناية عبر Edit.Adel',
         start: 13.2,
         end: 16.6,
         style: 'minimal',
@@ -797,7 +797,7 @@ export const UI_COPY: Record<
   }
 > = {
   ar: {
-    brand: 'كلير كات',
+    brand: 'Edit.Adel',
     navEditor: 'المحرّر',
     navMedia: 'الوسائط',
     navCaptions: 'الترجمات',
@@ -868,7 +868,7 @@ export const UI_COPY: Record<
     downloadReady: 'اكتمل التصدير وتم تحميل الملف.',
   },
   en: {
-    brand: 'ClearCut',
+    brand: 'Edit.Adel',
     navEditor: 'Editor',
     navMedia: 'Media',
     navCaptions: 'Captions',

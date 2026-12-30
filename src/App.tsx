@@ -15,6 +15,7 @@ import { ManualEditSheet } from './components/ManualEditSheet';
 import { MediaView } from './components/MediaView';
 import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SplashScreen } from './components/SplashScreen';
 import {
   ASPECT_RATIOS,
   CAPTION_STYLES,
@@ -83,12 +84,16 @@ import {
 } from './utils/exporters';
 import { computeAutoColorBalance } from './utils/scopes';
 
-const STORAGE_PROJECT_KEY = 'clearcut_studio_project_v1';
-const STORAGE_SNAPSHOTS_KEY = 'clearcut_studio_snapshots_v1';
+const STORAGE_PROJECT_KEY = 'edit_adel_project_v1';
+const STORAGE_SNAPSHOTS_KEY = 'edit_adel_snapshots_v1';
+const LEGACY_PROJECT_KEY = 'clearcut_studio_project_v1';
+const LEGACY_SNAPSHOTS_KEY = 'clearcut_studio_snapshots_v1';
 
 function loadInitialProject(): ProjectState {
   try {
-    const raw = localStorage.getItem(STORAGE_PROJECT_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_PROJECT_KEY) ||
+      localStorage.getItem(LEGACY_PROJECT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
       if (parsed && Array.isArray(parsed.clips)) {
@@ -103,7 +108,9 @@ function loadInitialProject(): ProjectState {
 
 function loadSnapshots(): ProjectSnapshot[] {
   try {
-    const raw = localStorage.getItem(STORAGE_SNAPSHOTS_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_SNAPSHOTS_KEY) ||
+      localStorage.getItem(LEGACY_SNAPSHOTS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectSnapshot[];
       if (Array.isArray(parsed)) return parsed;
@@ -910,6 +917,75 @@ export default function App() {
     setSelectedClipId(newClip.id);
     showToast(locale === 'ar' ? 'تم تقسيم اللقطة عند المؤشر' : 'Split clip at playhead');
   }, [project.clips, selectedClip, commitProject, locale, showToast]);
+
+  const handleAutoSplitForTransitions = useCallback((): string | null => {
+    const track1 = project.clips
+      .filter((c) => (c.track ?? 1) === 1)
+      .sort((a, b) => a.start - b.start);
+    if (track1.length >= 2) {
+      return track1[1].id;
+    }
+    const base = track1[0];
+    if (!base || base.duration < 0.8) {
+      showToast(
+        locale === 'ar'
+          ? 'مدة الفيديو قصيرة جداً للتقسيم التلقائي'
+          : 'Clip is too short to split automatically'
+      );
+      return null;
+    }
+
+    const t = timeRef.current;
+    const playheadInside = t > base.start + 0.6 && t < base.start + base.duration - 0.6;
+    const cutOffsets: number[] = [];
+
+    if (playheadInside && base.duration < 6.5) {
+      cutOffsets.push(Number((t - base.start).toFixed(2)));
+    } else if (base.duration >= 6) {
+      for (let off = 3; off < base.duration - 1.2; off += 3) {
+        cutOffsets.push(Number(off.toFixed(2)));
+      }
+      if (cutOffsets.length === 0) {
+        cutOffsets.push(Number((base.duration / 2).toFixed(2)));
+      }
+    } else {
+      cutOffsets.push(Number((base.duration / 2).toFixed(2)));
+    }
+
+    const boundaries = [0, ...cutOffsets, Number(base.duration.toFixed(2))];
+    const stamp = Date.now();
+    const parts: VideoClip[] = [];
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const startOff = boundaries[i];
+      const segDur = Number((boundaries[i + 1] - startOff).toFixed(2));
+      if (segDur < 0.25) continue;
+      parts.push({
+        ...base,
+        id: i === 0 ? base.id : `clip-${stamp}-${i}`,
+        start: Number((base.start + startOff).toFixed(2)),
+        duration: segDur,
+        sourceIn: Number((base.sourceIn + startOff).toFixed(2)),
+        transitionIn: i === 0 ? base.transitionIn : 'crossfade',
+        transitionDuration: i === 0 ? base.transitionDuration : 0.6,
+      });
+    }
+
+    if (parts.length < 2) return null;
+
+    const overlays = project.clips.filter((c) => c.track === 2);
+    commitProject((prev) => ({
+      ...prev,
+      clips: [...parts, ...overlays].sort((a, b) => a.start - b.start),
+    }));
+    const secondId = parts[1].id;
+    setSelectedClipId(secondId);
+    showToast(
+      locale === 'ar'
+        ? `تم تقسيم الفيديو إلى ${parts.length} لقطات — اختر انتقالك الآن`
+        : `Split into ${parts.length} clips — choose your transition`
+    );
+    return secondId;
+  }, [project.clips, commitProject, locale, showToast]);
 
   const handleDuplicate = useCallback(() => {
     if (!selectedClip) return;
@@ -2095,12 +2171,17 @@ export default function App() {
 
   const handleUpdateSfxEvent = useCallback(
     (id: string, patch: Partial<TimelineSfxEvent>) => {
-      setProject((prev) => ({
-        ...prev,
-        sfxEvents: (prev.sfxEvents || []).map((ev) =>
+      firedSfxIdsRef.current.delete(id);
+      setProject((prev) => {
+        const nextEvents = (prev.sfxEvents || []).map((ev) =>
           ev.id === id ? { ...ev, ...patch } : ev
-        ),
-      }));
+        );
+        sfxEventsRef.current = nextEvents;
+        return {
+          ...prev,
+          sfxEvents: nextEvents,
+        };
+      });
     },
     []
   );
@@ -2147,18 +2228,22 @@ export default function App() {
       commitProject((prev) => {
         const existing = prev.sfxEvents || [];
         const kept = replaceExisting
-          ? existing.filter((ev) => !isSfxAtCutPoint(ev, cutPoints))
+          ? existing.filter(
+              (ev) => ev.kind !== 'transition' && !isSfxAtCutPoint(ev, cutPoints)
+            )
           : existing;
+        const nextEvents = [...kept, ...transitionEvents].sort((a, b) => a.start - b.start);
+        sfxEventsRef.current = nextEvents;
         return {
           ...prev,
-          sfxEvents: [...kept, ...transitionEvents].sort((a, b) => a.start - b.start),
+          sfxEvents: nextEvents,
         };
       });
 
       firedSfxIdsRef.current.clear();
       showToast(
         locale === 'ar'
-          ? `تم تطبيق صوت الانتقال «${name}» على جميع اللقطات (${cutPoints.length}) بنجاح`
+          ? `تم استبدال وتطبيق «${name}» على جميع اللقطات (${cutPoints.length}) بنجاح`
           : `Applied transition SFX "${name}" across all ${cutPoints.length} cuts`
       );
     },
@@ -2729,8 +2814,11 @@ export default function App() {
       autoSfx?: { sfxId: string; name: string; duration: number } | null
     ) => {
       commitProject((prev) => {
-        const nextClips = prev.clips.map((c, idx) =>
-          (c.track ?? 1) === 1 && idx > 0
+        const firstTrack1Id = prev.clips
+          .filter((c) => (c.track ?? 1) === 1)
+          .sort((a, b) => a.start - b.start)[0]?.id;
+        const nextClips = prev.clips.map((c) =>
+          (c.track ?? 1) === 1 && c.id !== firstTrack1Id
             ? { ...c, transitionIn: type, transitionDuration }
             : c
         );
@@ -3250,6 +3338,7 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-[#090A0F] text-[#F4F5F7] flex flex-col">
+      <SplashScreen />
       {/* Compact Header for Secondary Views */}
       {activeTab !== 'home' && activeTab !== 'editor' && (
         <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#090A0F] border-b border-white/[0.06] flex items-center justify-between gap-3">
@@ -3386,6 +3475,7 @@ export default function App() {
           onAddMarker={handleAddMarker}
           onRemoveMarker={handleRemoveMarker}
           onSplit={handleSplit}
+          onAutoSplitForTransitions={handleAutoSplitForTransitions}
           onDuplicate={handleDuplicate}
           onDeleteClip={handleDeleteClip}
           onGrabFrame={handleGrabFrame}

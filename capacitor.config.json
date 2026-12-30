@@ -1,6 +1,6 @@
 {
-  "appId": "com.clearcut.studio",
-  "appName": "ClearCut Studio",
+  "appId": "com.editadel.app",
+  "appName": "Edit.Adel",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

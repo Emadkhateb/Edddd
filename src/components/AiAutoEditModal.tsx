@@ -805,7 +805,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                 id="ai-auto-edit-title"
                 className="text-xl font-extrabold bg-gradient-to-l from-[#4FD1C5] via-[#C084FC] to-[#F472B6] bg-clip-text text-transparent"
               >
-                {isAr ? 'المساعد الذكي AI' : 'ClearCut AI'}
+                {isAr ? 'المساعد الذكي Edit.Adel AI' : 'Edit.Adel AI'}
               </h2>
               <p className="text-xs sm:text-sm text-[#B8BFCE] max-w-sm leading-relaxed">
                 {isAr

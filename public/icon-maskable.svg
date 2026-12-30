@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="ea-bg-m" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#11131B" />
+      <stop offset="55%" stop-color="#090A0F" />
+      <stop offset="100%" stop-color="#06070A" />
+    </linearGradient>
+    <linearGradient id="ea-gold-m" x1="10%" y1="10%" x2="90%" y2="90%">
+      <stop offset="0%" stop-color="#F6E2A5" />
+      <stop offset="45%" stop-color="#E2C275" />
+      <stop offset="100%" stop-color="#C99E2C" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#ea-bg-m)" />
+  <g transform="translate(512, 518) scale(1.64)" fill="url(#ea-gold-m)">
+    <path d="M-156 -82 H-40 V-50 H-114 V-16 H-56 V16 H-114 V50 H-40 V82 H-156 Z" />
+    <path d="M-32 -50 L50 0 L-32 50 Z" />
+    <path d="M12 -92 Q15 -74 34 -71 Q15 -68 12 -50 Q9 -68 -10 -71 Q9 -74 12 -92 Z" />
+    <path d="M40 82 L82 -82 H112 L156 82 H120 L110 42 H74 L64 82 Z M81 12 H103 L92 -34 Z" fill-rule="evenodd" />
+  </g>
+</svg>

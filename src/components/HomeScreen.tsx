@@ -408,23 +408,16 @@ export function HomeScreen({
           <header className="flex items-center justify-between gap-4">
             {/* Brand mark on right (RTL start) */}
             <div className="flex items-center gap-2.5 shrink-0">
-              <span className="w-9 h-9 rounded-xl bg-[#13151D] border border-[#4FD1C5]/35 flex items-center justify-center shadow-lg">
-                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none">
-                  <defs>
-                    <linearGradient id="cc-logo-grad" x1="0" y1="0" x2="24" y2="24">
-                      <stop offset="0%" stopColor="#4FD1C5" />
-                      <stop offset="55%" stopColor="#A855F7" />
-                      <stop offset="100%" stopColor="#EC4899" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M13.5 3L5.5 13h5.5l-1 8 8-10h-5.5l1-8z"
-                    fill="url(#cc-logo-grad)"
-                  />
-                </svg>
-              </span>
-              <span className="text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-                ClearCut
+              <img
+                src="/pwa-192x192.png"
+                alt="Edit.Adel"
+                className="w-9 h-9 rounded-xl border border-[#E2C275]/45 object-cover shadow-lg shadow-black/50"
+              />
+              <span
+                dir="ltr"
+                className="text-lg font-black tracking-tight whitespace-nowrap text-white"
+              >
+                Edit<span className="text-[#E2C275]">.</span>Adel
               </span>
             </div>
 
@@ -885,8 +878,8 @@ export function HomeScreen({
                 <Sparkles className="w-6 h-6 text-white" strokeWidth={2.2} />
               </span>
             </button>
-            <span className="text-[10px] font-extrabold text-[#F472B6] mt-1 whitespace-nowrap">
-              {isAr ? 'ClearCut AI' : 'ClearCut AI'}
+            <span dir="ltr" className="text-[10px] font-extrabold text-[#E2C275] mt-1 whitespace-nowrap">
+              Edit.Adel AI
             </span>
           </div>
 

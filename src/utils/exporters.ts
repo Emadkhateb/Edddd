@@ -40,7 +40,7 @@ function buildSafeVideoFileName(ext: 'mp4' | 'webm'): string {
     String(now.getMinutes()).padStart(2, '0'),
     String(now.getSeconds()).padStart(2, '0'),
   ].join('');
-  return `clearcut_video_${stamp}.${ext}`;
+  return `edit_adel_video_${stamp}.${ext}`;
 }
 
 async function saveVideoBlobNative(
@@ -52,13 +52,13 @@ async function saveVideoBlobNative(
   const attempts: { directory: Directory; path: string; displayPath: string }[] = [
     {
       directory: Directory.Documents,
-      path: `ClearCut/${fileName}`,
-      displayPath: `Documents/ClearCut/${fileName}`,
+      path: `Edit.Adel/${fileName}`,
+      displayPath: `Documents/Edit.Adel/${fileName}`,
     },
     {
       directory: Directory.ExternalStorage,
-      path: `Download/ClearCut/${fileName}`,
-      displayPath: `Download/ClearCut/${fileName}`,
+      path: `Download/Edit.Adel/${fileName}`,
+      displayPath: `Download/Edit.Adel/${fileName}`,
     },
     {
       directory: Directory.Cache,
@@ -116,11 +116,11 @@ export async function shareExportedVideo(
       error: locale === 'ar' ? 'مسار الملف غير متاح للمشاركة.' : 'File URI unavailable for sharing.',
     };
   }
-  const title = result.fileName || 'clearcut_video.mp4';
+  const title = result.fileName || 'edit_adel_video.mp4';
   const text =
     locale === 'ar'
-      ? 'فيديو مُصدّر من ClearCut Studio'
-      : 'Exported video from ClearCut Studio';
+      ? 'فيديو مُصدّر من Edit.Adel'
+      : 'Exported video from Edit.Adel';
 
   try {
     if (Capacitor.isNativePlatform()) {
@@ -256,7 +256,7 @@ export function exportCMX3600EDL(project: ProjectState) {
 export function exportProjectJSON(project: ProjectState) {
   const payload = JSON.stringify(
     {
-      app: 'ClearCut Studio',
+      app: 'Edit.Adel',
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
       project,
@@ -264,7 +264,7 @@ export function exportProjectJSON(project: ProjectState) {
     null,
     2
   );
-  triggerDownload(new Blob([payload], { type: 'application/json;charset=utf-8' }), `${slugify(project.title)}.clearcut.json`);
+  triggerDownload(new Blob([payload], { type: 'application/json;charset=utf-8' }), `${slugify(project.title)}.editadel.json`);
 }
 
 export function exportCurrentFramePNG(canvas: HTMLCanvasElement, projectTitle: string) {
@@ -1331,5 +1331,5 @@ export async function exportTimelineWebM(
 
 function slugify(name: string): string {
   const cleaned = name.trim().replace(/\s+/g, '-').replace(/[^\w\u0600-\u06FF-]/g, '');
-  return cleaned || 'clearcut-project';
+  return cleaned || 'editadel-project';
 }
