@@ -281,13 +281,13 @@ export function AudioBottomSheet({
 
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-40 h-[66dvh] max-h-[720px] bg-[#11131A] border-t border-white/12 rounded-t-3xl shadow-[0_-14px_45px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
+      className="fixed inset-x-0 bottom-0 z-40 h-[70dvh] max-h-[760px] bg-[#11131A] border-t border-white/12 rounded-t-3xl shadow-[0_-14px_45px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="false"
       aria-label={isAr ? 'لوحة الصوت والمؤثرات الصوتية' : 'Audio & SFX Panel'}
     >
-      {/* Top Drag Handle + Header (Matching Screenshot) */}
-      <div className="shrink-0 px-4 pt-2 pb-2.5 bg-[#11131A] border-b border-white/[0.06] space-y-2.5">
+      {/* Top Drag Handle + Compact Header */}
+      <div className="shrink-0 px-4 pt-1.5 pb-2 bg-[#11131A] border-b border-white/[0.06] space-y-1.5">
         <div className="w-10 h-1 rounded-full bg-white/15 mx-auto" />
 
         <div className="flex items-center justify-between gap-3">
@@ -432,16 +432,16 @@ export function AudioBottomSheet({
 
         {/* TAB 1: SFX ("مؤثرات") — Comprehensive Sound Library */}
         {tab === 'sfx' && (
-          <div className="space-y-2.5">
-            {/* 1. Header Card with Subtle Gold Border + "جديد" Badge */}
-            <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-[#1D1911] via-[#171619] to-[#1D1911] border border-[#E2C275]/45 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-4 h-4 text-[#E2C275] shrink-0" />
-                <span className="text-sm font-extrabold text-[#F4E6BE] truncate">
+          <div className="space-y-2">
+            {/* 1. Compact Header Card with Subtle Gold Border + "جديد" Badge */}
+            <div className="px-3 py-1.5 rounded-xl bg-gradient-to-l from-[#1D1911] via-[#171619] to-[#1D1911] border border-[#E2C275]/45 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-[#E2C275] shrink-0" />
+                <span className="text-xs font-extrabold text-[#F4E6BE] truncate">
                   {isAr ? 'مكتبة الأصوات الشاملة' : 'Comprehensive SFX Library'}
                 </span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#E2C275] text-[#090A0F] text-[10px] font-extrabold shrink-0">
+              <span className="px-1.5 py-0.5 rounded-full bg-[#E2C275] text-[#090A0F] text-[9px] font-extrabold shrink-0">
                 {isAr ? 'جديد' : 'NEW'}
               </span>
             </div>
@@ -844,131 +844,139 @@ export function AudioBottomSheet({
         )}
       </div>
 
-      {/* 4. Sticky Bottom Wide Gold Button(s) for SFX Tab */}
+      {/* 4. Compact Action Bar for SFX Tab (single horizontal row + inline meta/checkbox) */}
       {tab === 'sfx' && (
-        <div className="shrink-0 px-4 pt-2.5 pb-3.5 pb-safe bg-[#11131A] border-t border-white/8 space-y-2">
-          {editingSfxEvent && (
-            <div className="px-3 py-1.5 rounded-xl bg-[#1F1B12] border border-[#E2C275]/45 flex items-center justify-between gap-2 text-[11px]">
-              <span className="text-[#FDE68A] font-bold truncate">
-                {isAr
-                  ? `تعديل صوت الخط الزمني: «${editingSfxEvent.name}» (${formatShortTime(editingSfxEvent.start)})`
-                  : `Replacing: "${editingSfxEvent.name}" (${formatShortTime(editingSfxEvent.start)})`}
+        <div className="shrink-0 px-3 pt-1.5 pb-2 pb-safe bg-[#11131A]/98 border-t border-white/10 space-y-1.5">
+          {/* Tiny single-line meta bar: Selected label + Replace-existing checkbox + Close X */}
+          <div className="flex items-center justify-between gap-2 min-h-5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[10.5px] font-bold text-[#FDE68A] truncate">
+                {editingSfxEvent
+                  ? isAr
+                    ? `استبدال «${editingSfxEvent.name}» ← «${selectedSfx.nameAr}»`
+                    : `Replace "${editingSfxEvent.name}"`
+                  : isAr
+                    ? `المحدد: «${selectedSfx.nameAr}»`
+                    : `Selected: "${selectedSfx.nameAr}"`}
               </span>
-              {onSelectEditingSfx && (
-                <button
-                  type="button"
-                  onClick={() => onSelectEditingSfx(null)}
-                  className="text-white/60 hover:text-white shrink-0"
-                  aria-label={isAr ? 'إلغاء الاستبدال' : 'Cancel replace'}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={handleInsertSelected}
-            className={`w-full h-11 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.99] ${
-              justAddedId === selectedSfx.id
-                ? 'bg-[#22C55E] text-[#090A0F] shadow-[#22C55E]/25'
-                : 'bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] shadow-[#E2C275]/20'
-            }`}
-          >
-            {justAddedId === selectedSfx.id ? (
-              <>
-                <Check className="w-4.5 h-4.5 stroke-[2.8]" />
-                <span>
-                  {editingSfxEvent
-                    ? isAr
-                      ? `تم الاستبدال بـ «${selectedSfx.nameAr}»`
-                      : `Replaced with "${selectedSfx.nameAr}"`
-                    : isAr
-                      ? `تمت إضافة «${selectedSfx.nameAr}» عند ${formatShortTime(currentTime)}`
-                      : `Added "${selectedSfx.nameAr}"`}
-                </span>
-              </>
-            ) : editingSfxEvent ? (
-              <>
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span className="truncate">
-                  {isAr
-                    ? `استبدال الصوت المحدد بـ «${selectedSfx.nameAr}»`
-                    : `Replace selected with "${selectedSfx.nameAr}"`}
-                </span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-4.5 h-4.5 stroke-[2.8]" />
-                <span>
-                  {isAr
-                    ? `أضف «${selectedSfx.nameAr}»`
-                    : `Add "${selectedSfx.nameAr}"`}
-                </span>
-              </>
-            )}
-          </button>
-
-          {showApplyAllTransitions && onApplyTransitionSfxToAll && (
-            <div className="space-y-1.5">
-              {existingTransitionSfxCount > 0 && (
-                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#161822] border border-white/8 cursor-pointer select-none">
-                  <span className="flex items-center gap-2 text-[11px] font-bold text-[#D6DCE8]">
-                    <input
-                      type="checkbox"
-                      checked={replaceExistingTransitions}
-                      onChange={(e) => setReplaceExistingTransitions(e.target.checked)}
-                      className="w-3.5 h-3.5 rounded accent-[#E2C275]"
-                    />
-                    <span>
-                      {isAr
-                        ? `استبدال أصوات الانتقال الحالية (${existingTransitionSfxCount})`
-                        : `Replace existing transition SFX (${existingTransitionSfxCount})`}
-                    </span>
-                  </span>
-                  <span className="text-[10px] font-mono text-[#E2C275]">
-                    {isAr ? `${cutCount} نقاط قص` : `${cutCount} cuts`}
+            <div className="flex items-center gap-2 shrink-0">
+              {showApplyAllTransitions && onApplyTransitionSfxToAll && existingTransitionSfxCount > 0 && (
+                <label className="flex items-center gap-1 text-[10px] font-bold text-[#C5CBD9] cursor-pointer select-none whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={replaceExistingTransitions}
+                    onChange={(e) => setReplaceExistingTransitions(e.target.checked)}
+                    className="w-3 h-3 rounded accent-[#E2C275]"
+                  />
+                  <span>
+                    {isAr
+                      ? `استبدال الحالية (${existingTransitionSfxCount})`
+                      : `Replace (${existingTransitionSfxCount})`}
                   </span>
                 </label>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (editingSfxEvent && onSelectEditingSfx) {
+                    onSelectEditingSfx(null);
+                  } else {
+                    onClose();
+                  }
+                }}
+                aria-label={
+                  editingSfxEvent
+                    ? isAr
+                      ? 'إلغاء الاستبدال'
+                      : 'Cancel replace'
+                    : isAr
+                      ? 'إغلاق'
+                      : 'Close'
+                }
+                className="w-5 h-5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[#98A0B3] hover:text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
 
+          {/* Horizontal Row: Two Compact Buttons Side-by-Side */}
+          <div
+            className={`grid gap-2 ${
+              showApplyAllTransitions && onApplyTransitionSfxToAll ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={handleInsertSelected}
+              className={`h-9 px-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition-all active:scale-[0.98] whitespace-nowrap ${
+                justAddedId === selectedSfx.id
+                  ? 'bg-[#22C55E] text-[#090A0F]'
+                  : 'bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F]'
+              }`}
+            >
+              {justAddedId === selectedSfx.id ? (
+                <>
+                  <Check className="w-3.5 h-3.5 stroke-[2.8] shrink-0" />
+                  <span className="truncate">
+                    {editingSfxEvent
+                      ? isAr
+                        ? 'تم الاستبدال'
+                        : 'Replaced'
+                      : isAr
+                        ? 'تمت الإضافة'
+                        : 'Added'}
+                  </span>
+                </>
+              ) : editingSfxEvent ? (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {isAr ? 'استبدال المحدد' : 'Replace Selected'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5 stroke-[2.8] shrink-0" />
+                  <span className="truncate">
+                    {isAr ? 'إضافة الصوت' : 'Add Sound'}
+                  </span>
+                </>
+              )}
+            </button>
+
+            {showApplyAllTransitions && onApplyTransitionSfxToAll && (
               <button
                 type="button"
                 onClick={handleApplyToAllCuts}
-                className={`w-full h-10.5 rounded-2xl border font-extrabold text-[13px] flex items-center justify-center gap-2 transition-all active:scale-[0.99] ${
+                className={`h-9 px-2.5 rounded-xl border font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap ${
                   justAppliedAll
                     ? 'bg-[#22C55E]/20 border-[#22C55E] text-[#86EFAC]'
-                    : 'bg-[#1F1B12] hover:bg-[#2B2516] border-[#E2C275]/60 text-[#F4E6BE]'
+                    : 'bg-[#1A1D28] hover:bg-[#232738] border-[#E2C275]/75 text-[#E2C275]'
                 }`}
               >
                 {justAppliedAll ? (
                   <>
-                    <Check className="w-4 h-4 stroke-[2.6]" />
-                    <span>
-                      {isAr
-                        ? `تم التطبيق على ${cutCount} نقاط قص بنجاح`
-                        : `Applied to ${cutCount} cuts`}
+                    <Check className="w-3.5 h-3.5 stroke-[2.8] shrink-0" />
+                    <span className="truncate">
+                      {isAr ? `تم التطبيق (${cutCount})` : `Applied (${cutCount})`}
                     </span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4 text-[#E2C275] shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
                       {isAr
-                        ? `تطبيق «${selectedSfx.nameAr}» على كل اللقطات`
-                        : `Apply "${selectedSfx.nameAr}" to all cuts`}
+                        ? `تطبيق على الكل${cutCount > 0 ? ` (${cutCount})` : ''}`
+                        : `Apply All${cutCount > 0 ? ` (${cutCount})` : ''}`}
                     </span>
-                    {cutCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#E2C275]/20 text-[#E2C275] text-[10px] font-mono shrink-0">
-                        {cutCount}
-                      </span>
-                    )}
                   </>
                 )}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 

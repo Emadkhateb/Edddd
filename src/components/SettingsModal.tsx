@@ -118,7 +118,7 @@ export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <img
-                  src="/pwa-512x512.png"
+                  src="/icon-512.png"
                   alt="Edit.Adel Google Play Icon"
                   className="w-13 h-13 rounded-[14px] border border-[#E2C275]/45 object-cover shrink-0 shadow-lg"
                 />
@@ -136,29 +136,34 @@ export function SettingsModal({ open, locale, onClose, onToggleLocale, onSaved }
                 title={isAr ? 'معاينة الأيقونة التكيفية الدائرية' : 'Adaptive circle preview'}
               >
                 <img
-                  src="/pwa-maskable-512x512.png"
+                  src="/icon-512.png"
                   alt="Adaptive Preview"
                   className="w-full h-full object-cover"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => triggerAssetDownload('/pwa-512x512.png', 'Edit-Adel-PlayStore-512x512.png')}
-                className="h-9 px-2 rounded-xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-[10px] font-black flex items-center justify-center gap-1 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>PNG 512</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => triggerAssetDownload('/icon-512.png', 'icon-512.png')}
+              className="w-full h-10 px-3 rounded-xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] text-xs font-black flex items-center justify-center gap-1.5 shadow-md shadow-[#E2C275]/20 transition-colors"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>
+                {isAr
+                  ? 'تحميل أيقونة Edit.Adel (512×512)'
+                  : 'Download Edit.Adel Icon (512×512)'}
+              </span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => triggerAssetDownload('/icon-1024x1024.png', 'Edit-Adel-Adaptive-1024x1024.png')}
                 className="h-9 px-2 rounded-xl bg-[#151822] hover:bg-[#1E2230] border border-[#E2C275]/45 text-[#FDE68A] text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>1024×1024</span>
+                <span>1024×1024 PNG</span>
               </button>
               <button
                 type="button"

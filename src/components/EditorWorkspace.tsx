@@ -324,6 +324,7 @@ export function EditorWorkspace({
   const [textSheetOpen, setTextSheetOpen] = useState(false);
   const [motionSheetOpen, setMotionSheetOpen] = useState(false);
   const [transitionsSheetOpen, setTransitionsSheetOpen] = useState(false);
+  const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
   const [singleClipPromptOpen, setSingleClipPromptOpen] = useState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
   const [audioSheetTab, setAudioSheetTab] = useState<'music' | 'sfx' | 'voiceover' | 'studio'>('sfx');
@@ -728,6 +729,7 @@ export function EditorWorkspace({
     }
     setSingleClipPromptOpen(false);
     if (targetClipId) {
+      setSelectedCutId(targetClipId);
       onSelectClip(targetClipId);
     } else if (track1Clips.length >= 2) {
       // Focus the cut junction closest to the playhead
@@ -735,6 +737,7 @@ export function EditorWorkspace({
       const nearest = candidates.reduce((best, c) =>
         Math.abs(c.start - currentTime) < Math.abs(best.start - currentTime) ? c : best
       );
+      setSelectedCutId(nearest.id);
       onSelectClip(nearest.id);
     }
     setSheetOpen(false);
@@ -2156,16 +2159,29 @@ export function EditorWorkspace({
       />
 
       {/* Slide-Up Visual Transitions Library Bottom Sheet */}
-      <TransitionsSheet
-        open={transitionsSheetOpen}
-        locale={locale}
-        clip={selectedClip}
-        clipsCount={track1Clips.length}
-        onClose={() => setTransitionsSheetOpen(false)}
-        onUpdateClip={onUpdateClip}
-        onApplyTransitionToAll={onApplyTransitionToAll}
-        onAttachAutoSfxAtCut={onAttachAutoSfxAtCut}
-      />
+      {(() => {
+        const activeCutClip =
+          (selectedCutId ? track1Clips.find((c) => c.id === selectedCutId) : null) ||
+          (selectedClip && track1Clips.findIndex((c) => c.id === selectedClip.id) > 0
+            ? selectedClip
+            : track1Clips[1] || selectedClip);
+        const activeCutIdx = activeCutClip
+          ? track1Clips.findIndex((c) => c.id === activeCutClip.id)
+          : -1;
+        return (
+          <TransitionsSheet
+            open={transitionsSheetOpen}
+            locale={locale}
+            clip={activeCutClip || null}
+            clipNumber={activeCutIdx >= 0 ? activeCutIdx + 1 : undefined}
+            clipsCount={track1Clips.length}
+            onClose={() => setTransitionsSheetOpen(false)}
+            onUpdateClip={onUpdateClip}
+            onApplyTransitionToAll={onApplyTransitionToAll}
+            onAttachAutoSfxAtCut={onAttachAutoSfxAtCut}
+          />
+        );
+      })()}
 
       {/* Dark & Gold Confirmation Modal when tapping Transitions on a single uncut clip */}
       {singleClipPromptOpen && (
@@ -2212,6 +2228,7 @@ export function EditorWorkspace({
                   const newClipId = onAutoSplitForTransitions?.();
                   setSingleClipPromptOpen(false);
                   if (newClipId) {
+                    setSelectedCutId(newClipId);
                     onSelectClip(newClipId);
                     setSheetOpen(false);
                     setCaptionsSheetOpen(false);

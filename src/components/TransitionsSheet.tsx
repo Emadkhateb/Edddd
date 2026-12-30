@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
   TRANSITION_CATEGORIES,
@@ -13,6 +13,8 @@ interface TransitionsSheetProps {
   open: boolean;
   locale: Locale;
   clip: VideoClip | null;
+  /** 1-based position of the selected clip on Track 1 (e.g. 2 for "#2") */
+  clipNumber?: number;
   clipsCount: number;
   onClose: () => void;
   onUpdateClip: (id: string, updater: (clip: VideoClip) => VideoClip) => void;
@@ -33,6 +35,7 @@ export function TransitionsSheet({
   open,
   locale,
   clip,
+  clipNumber,
   clipsCount,
   onClose,
   onUpdateClip,
@@ -42,15 +45,23 @@ export function TransitionsSheet({
   const isAr = locale === 'ar';
   const [category, setCategory] = useState<TransitionCategoryId>('all');
   const [autoSfx, setAutoSfx] = useState<boolean>(true);
-  const [localType, setLocalType] = useState<TransitionType>(
+  const [draftType, setDraftType] = useState<TransitionType>(
     clip?.transitionIn || 'crossfade'
   );
-  const [localDuration, setLocalDuration] = useState<number>(
-    clip?.transitionDuration ?? 0.6
+  const [draftDuration, setDraftDuration] = useState<number>(
+    Math.max(0.2, Math.min(1.5, clip?.transitionDuration ?? 0.6))
   );
 
-  const selectedType = clip ? clip.transitionIn : localType;
-  const selectedDuration = clip ? clip.transitionDuration : localDuration;
+  // Reset draft ONLY when opening the sheet or switching to a different cut junction
+  useEffect(() => {
+    if (!open) return;
+    setDraftType(clip?.transitionIn && clip.transitionIn !== 'none' ? clip.transitionIn : clip?.transitionIn || 'crossfade');
+    setDraftDuration(Math.max(0.2, Math.min(1.5, clip?.transitionDuration ?? 0.6)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, clip?.id]);
+
+  const selectedType = draftType;
+  const selectedDuration = draftDuration;
 
   const filtered = useMemo(() => {
     if (category === 'all') return TRANSITION_LIBRARY;
@@ -63,36 +74,55 @@ export function TransitionsSheet({
     TRANSITION_LIBRARY.find((t) => t.id === selectedType) || TRANSITION_LIBRARY[1];
 
   const handlePickTransition = (item: TransitionLibraryItem) => {
-    setLocalType(item.id);
-    setLocalDuration(item.defaultDuration);
-    if (clip) {
-      onUpdateClip(clip.id, (c) => ({
-        ...c,
-        transitionIn: item.id,
-        transitionDuration: item.defaultDuration,
-      }));
-      if (autoSfx && item.autoSfxId) {
-        previewLibrarySfx(item.autoSfxId, 0.85);
-        if (onAttachAutoSfxAtCut && clip.start > 0.05) {
-          onAttachAutoSfxAtCut(
-            clip.start,
-            item.autoSfxId,
-            item.autoSfxName,
-            item.autoSfxDuration
-          );
-        }
-      }
-    } else if (autoSfx && item.autoSfxId) {
+    // Select & preview locally for the active cut only without modifying other clips
+    setDraftType(item.id);
+    setDraftDuration(Math.max(0.2, Math.min(1.5, item.defaultDuration)));
+    if (autoSfx && item.autoSfxId) {
       previewLibrarySfx(item.autoSfxId, 0.85);
     }
   };
 
   const handleDurationChange = (nextDur: number) => {
     const clamped = Math.max(0.2, Math.min(1.5, Number(nextDur.toFixed(1))));
-    setLocalDuration(clamped);
-    if (clip) {
-      onUpdateClip(clip.id, (c) => ({ ...c, transitionDuration: clamped }));
+    setDraftDuration(clamped);
+  };
+
+  const handleApplySingle = () => {
+    if (!clip) {
+      onClose();
+      return;
     }
+    onUpdateClip(clip.id, (c) => ({
+      ...c,
+      transitionIn: activeMeta.id,
+      transitionDuration: selectedDuration,
+    }));
+    if (autoSfx && activeMeta.autoSfxId && activeMeta.id !== 'none') {
+      previewLibrarySfx(activeMeta.autoSfxId, 0.85);
+      if (onAttachAutoSfxAtCut && clip.start > 0.05) {
+        onAttachAutoSfxAtCut(
+          clip.start,
+          activeMeta.autoSfxId,
+          activeMeta.autoSfxName,
+          activeMeta.autoSfxDuration
+        );
+      }
+    }
+    onClose();
+  };
+
+  const handleApplyAll = () => {
+    const sfxPayload =
+      autoSfx && activeMeta.autoSfxId && activeMeta.id !== 'none'
+        ? {
+            sfxId: activeMeta.autoSfxId,
+            name: activeMeta.autoSfxName,
+            duration: activeMeta.autoSfxDuration,
+          }
+        : null;
+    onApplyTransitionToAll(activeMeta.id, selectedDuration, sfxPayload);
+    if (sfxPayload) previewLibrarySfx(sfxPayload.sfxId, 0.85);
+    onClose();
   };
 
   const renderPreviewBox = (item: TransitionLibraryItem) => {
@@ -301,14 +331,14 @@ export function TransitionsSheet({
               {TRANSITION_LIBRARY.length - 1}
             </span>
           </h2>
-          <p className="text-[11px] text-[#8B949E] truncate">
-            {clip
+          <p className="text-[11px] text-[#E2C275]/90 font-semibold truncate">
+            {clip && clipNumber
               ? isAr
-                ? `اللقطة المختارة: ${clip.name}`
-                : `Selected clip: ${clip.name}`
+                ? `تعديل انتقال اللقطة رقم #${clipNumber} من ${clipsCount}`
+                : `Editing transition for clip #${clipNumber} of ${clipsCount}`
               : isAr
-                ? 'اختر انتقالاً لمعاينته وتطبيقه على جميع اللقطات'
-                : 'Pick a transition to preview and apply to all clips'}
+                ? `اختر انتقالاً لتطبيقه على إحدى اللقطات (${clipsCount})`
+                : `Pick a transition to apply (${clipsCount} clips)`}
           </p>
         </div>
 
@@ -423,30 +453,32 @@ export function TransitionsSheet({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            const sfxPayload =
-              autoSfx && activeMeta.autoSfxId
-                ? {
-                    sfxId: activeMeta.autoSfxId,
-                    name: activeMeta.autoSfxName,
-                    duration: activeMeta.autoSfxDuration,
-                  }
-                : null;
-            onApplyTransitionToAll(activeMeta.id, selectedDuration, sfxPayload);
-            if (sfxPayload) previewLibrarySfx(sfxPayload.sfxId, 0.85);
-            onClose();
-          }}
-          className="w-full h-11 rounded-2xl bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#E2C275]/20 active:scale-[0.99]"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>
-            {isAr
-              ? `تطبيق الانتقال على كل اللقطات${clipsCount > 1 ? ` (${clipsCount - 1})` : ''}`
-              : `Apply Transition to All Cuts`}
-          </span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={!clip}
+            onClick={handleApplySingle}
+            className="min-h-11 py-1.5 px-2 rounded-2xl bg-[#E2C275] hover:bg-[#ECD08B] disabled:opacity-40 text-[#090A0F] font-extrabold text-[11px] sm:text-xs flex items-center justify-center gap-1 shadow-lg shadow-[#E2C275]/20 active:scale-[0.99] transition-colors leading-tight text-center"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.8] shrink-0" />
+            <span>
+              {isAr ? 'تطبيق على هذه اللقطة فقط' : 'Apply to this clip only'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleApplyAll}
+            className="min-h-11 py-1.5 px-2 rounded-2xl bg-[#1A1D28] hover:bg-[#232738] border border-[#E2C275]/75 text-[#E2C275] font-extrabold text-[11px] sm:text-xs flex items-center justify-center gap-1 active:scale-[0.99] transition-colors leading-tight text-center"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {isAr
+                ? `تطبيق على كل اللقطات${clipsCount > 1 ? ` (${clipsCount})` : ''}`
+                : `Apply to all (${clipsCount})`}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   );

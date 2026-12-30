@@ -409,7 +409,7 @@ export function HomeScreen({
             {/* Brand mark on right (RTL start) */}
             <div className="flex items-center gap-2.5 shrink-0">
               <img
-                src="/pwa-192x192.png"
+                src="/icon-192.png"
                 alt="Edit.Adel"
                 className="w-9 h-9 rounded-xl border border-[#E2C275]/45 object-cover shadow-lg shadow-black/50"
               />

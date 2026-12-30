@@ -1,11 +1,11 @@
 // Edit.Adel lightweight offline-capable service worker
-const CACHE_NAME = 'edit-adel-v1';
+const CACHE_NAME = 'edit-adel-v2';
 const APP_SHELL = [
   '/',
   '/manifest.json',
   '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
+  '/icon-192.png',
+  '/icon-512.png',
   '/apple-touch-icon.png',
 ];
 
