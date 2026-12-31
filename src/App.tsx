@@ -181,6 +181,7 @@ export default function App() {
   const [autoEditOpen, setAutoEditOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
+  const [aiInitialPresetId, setAiInitialPresetId] = useState<string | null>(null);
   const [autoOpenSheetNonce, setAutoOpenSheetNonce] = useState(0);
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
@@ -3554,7 +3555,13 @@ export default function App() {
           onStartManual={() => setManualSheetOpen(true)}
           onContinueCurrentProject={() => setActiveTab('editor')}
           onOpenAiWithPrompt={(prompt) => {
+            setAiInitialPresetId(null);
             setAiInitialPrompt(prompt);
+            setAutoEditOpen(true);
+          }}
+          onSelectAiPreset={(preset) => {
+            setAiInitialPresetId(preset.id);
+            setAiInitialPrompt(locale === 'ar' ? preset.promptAr : preset.promptEn);
             setAutoEditOpen(true);
           }}
           onOpenProjects={() => setActiveTab('media')}
@@ -4032,8 +4039,10 @@ export default function App() {
         project={project}
         locale={locale}
         initialPrompt={aiInitialPrompt}
+        initialPresetId={aiInitialPresetId}
         onClose={() => {
           setAutoEditOpen(false);
+          setAiInitialPresetId(null);
           setHasApiKey(Boolean(getStoredGeminiApiKey()));
         }}
         onGoManual={() => {

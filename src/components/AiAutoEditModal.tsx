@@ -31,6 +31,8 @@ import {
   CAPTION_SFX_OPTIONS,
   CAPTION_STYLES,
 } from '../data/presets';
+import { AI_EDIT_PRESETS, AiEditPreset } from '../data/aiPresets';
+import { AiPresetGallery } from './AiPresetGallery';
 import {
   CaptionSfxType,
   CaptionStyleId,
@@ -121,6 +123,7 @@ interface AiAutoEditModalProps {
   project: ProjectState;
   locale: Locale;
   initialPrompt?: string;
+  initialPresetId?: string | null;
   onClose: () => void;
   onImportClick: () => void;
   onImportVideoDirect?: (file: File) => Promise<void>;
@@ -149,17 +152,6 @@ const MOODS_EN = [
   'Modern & Punchy',
 ];
 
-const QUICK_COMMANDS_AR = [
-  'اجعله ريلز جاهزاً للنشر',
-  'احذف الصمت والتكرار',
-  'أضف ترجمة عربية',
-];
-const QUICK_COMMANDS_EN = [
-  'Make it publish-ready Reels',
-  'Remove silence & pauses',
-  'Add Arabic captions',
-];
-
 type SpeechRecognitionLike = {
   lang: string;
   interimResults: boolean;
@@ -176,6 +168,7 @@ export function AiAutoEditModal({
   project,
   locale,
   initialPrompt,
+  initialPresetId = null,
   onClose,
   onImportClick,
   onImportVideoDirect,
@@ -184,11 +177,11 @@ export function AiAutoEditModal({
 }: AiAutoEditModalProps) {
   const isAr = locale === 'ar';
   const moods = isAr ? MOODS_AR : MOODS_EN;
-  const quickCommands = isAr ? QUICK_COMMANDS_AR : QUICK_COMMANDS_EN;
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredGeminiApiKey());
   const [captionOffset, setCaptionOffset] = useState<number>(() => getStoredCaptionOffset());
   const [prompt, setPrompt] = useState('');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
   const [voice, setVoice] = useState(AI_VOICES[0].id);
@@ -223,6 +216,29 @@ export function AiAutoEditModal({
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const applyPresetToForm = (preset: AiEditPreset) => {
+    setSelectedPresetId(preset.id);
+    setPrompt(isAr ? preset.promptAr : preset.promptEn);
+    setMood(isAr ? preset.config.moodAr : preset.config.moodEn);
+    setPacing(preset.config.pacing);
+    setFeatures((prev) => ({
+      ...prev,
+      autoCutSilence: preset.config.autoCutSilence,
+      wordByWord: preset.config.wordByWord,
+      autoPacing: preset.config.autoPacing,
+      autoTransitions: preset.config.autoTransitions,
+      autoTransitionSfx: preset.config.autoTransitionSfx,
+      autoMotion: preset.config.autoMotion,
+      autoColor: preset.config.autoColor,
+      autoCaptions: preset.config.autoCaptions,
+      autoMusic: preset.config.autoMusic,
+      autoVoiceover: preset.config.autoVoiceover,
+      addCtaCard: preset.config.addCtaCard,
+      captionStyle: preset.config.captionStyle,
+      captionHighlight: preset.config.captionHighlight,
+    }));
+  };
+
   useEffect(() => {
     if (open) {
       const storedKey = getStoredGeminiApiKey();
@@ -232,8 +248,16 @@ export function AiAutoEditModal({
       setStepText('');
       setMood(isAr ? MOODS_AR[1] : MOODS_EN[1]);
       setShowKeyPanel(!storedKey);
-      if (initialPrompt && initialPrompt.trim()) {
+      if (initialPresetId) {
+        const matched = AI_EDIT_PRESETS.find((p) => p.id === initialPresetId);
+        if (matched) {
+          applyPresetToForm(matched);
+        }
+      } else if (initialPrompt && initialPrompt.trim()) {
+        setSelectedPresetId(null);
         setPrompt(initialPrompt.trim());
+      } else {
+        setSelectedPresetId(null);
       }
     } else {
       recRef.current?.stop();
@@ -241,7 +265,8 @@ export function AiAutoEditModal({
       setShowStylePanel(false);
       setShowAdvanced(false);
     }
-  }, [open, isAr, initialPrompt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isAr, initialPrompt, initialPresetId]);
 
   useEffect(() => {
     if (!open || busy) return;
@@ -1379,31 +1404,15 @@ ${
             </button>
           </div>
 
-          {/* Quick Command Chips ("جرّب") */}
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-[#98A0B3] block">
-              {isAr ? 'جرّب:' : 'Try:'}
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {quickCommands.map((cmd, idx) => (
-                <button
-                  key={cmd}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setPrompt(cmd)}
-                  className="h-9 px-3 rounded-xl bg-[#13151D] hover:bg-[#1C202D] border border-white/10 text-xs font-semibold text-[#E6E8EE] inline-flex items-center gap-1.5 transition-colors"
-                >
-                  {idx === 0 ? (
-                    <Sparkles className="w-3.5 h-3.5 text-[#4FD1C5]" />
-                  ) : idx === 1 ? (
-                    <Scissors className="w-3.5 h-3.5 text-[#4FD1C5]" />
-                  ) : (
-                    <Subtitles className="w-3.5 h-3.5 text-[#4FD1C5]" />
-                  )}
-                  <span>{cmd}</span>
-                </button>
-              ))}
-            </div>
+          {/* Categorized One-Click Smart AI Presets Library */}
+          <div className="pt-1">
+            <AiPresetGallery
+              locale={locale}
+              selectedPresetId={selectedPresetId}
+              disabled={busy}
+              compact
+              onSelectPreset={applyPresetToForm}
+            />
           </div>
 
           {busy && (

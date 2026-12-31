@@ -34,8 +34,10 @@ import {
   Zap,
   ZoomIn,
 } from 'lucide-react';
+import { AiEditPreset } from '../data/aiPresets';
 import { Locale, MediaAsset, ProjectSnapshot, ProjectState } from '../types/editor';
 import { getProjectDuration } from '../utils/canvasRenderer';
+import { AiPresetGallery } from './AiPresetGallery';
 
 export type QuickToolId =
   | 'ai-auto'
@@ -72,6 +74,7 @@ interface HomeScreenProps {
   onStartManual: () => void;
   onContinueCurrentProject?: () => void;
   onOpenAiWithPrompt: (initialPrompt?: string) => void;
+  onSelectAiPreset?: (preset: AiEditPreset) => void;
   onOpenProjects: () => void;
   onOpenChat: () => void;
   onOpenSettings: () => void;
@@ -321,6 +324,7 @@ export function HomeScreen({
   onStartManual,
   onContinueCurrentProject,
   onOpenAiWithPrompt,
+  onSelectAiPreset,
   onOpenProjects,
   onOpenChat,
   onOpenSettings,
@@ -699,6 +703,20 @@ export function HomeScreen({
                 </div>
               </button>
             </div>
+          </section>
+
+          {/* 2.5 Categorized One-Click Smart AI Editing Presets (12 Presets) */}
+          <section className="pt-1">
+            <AiPresetGallery
+              locale={locale}
+              onSelectPreset={(preset) => {
+                if (onSelectAiPreset) {
+                  onSelectAiPreset(preset);
+                } else {
+                  onOpenAiWithPrompt(isAr ? preset.promptAr : preset.promptEn);
+                }
+              }}
+            />
           </section>
 
           {/* 3. Quick Tools 4-Column × 6-Row Grid (24 tools matching Screenshots 1 & 2) */}
