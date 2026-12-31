@@ -148,6 +148,12 @@ function detachMediaElement(el: HTMLMediaElement | null | undefined): void {
   try {
     el.pause();
     el.muted = true;
+    el.volume = 0;
+    try {
+      el.currentTime = 0;
+    } catch {
+      // ignore if element is not seekable yet
+    }
     el.removeAttribute('src');
     el.load();
   } catch {
@@ -249,6 +255,9 @@ export default function App() {
   const lastSeekTimeBySrcRef = useRef<Map<string, number>>(new Map());
   const inFlightPlayBySrcRef = useRef<Set<string>>(new Set());
   const pendingSeekRef = useRef<boolean>(false);
+  const playbackRafRef = useRef<number | null>(null);
+  const activeTabRef = useRef<WorkspaceTab>(activeTab);
+  const historyPushedRef = useRef<boolean>(false);
   const drawFrameRef = useRef<(time: number, playingOverride?: boolean) => void>(() => undefined);
   const audioElRef = useRef<HTMLMediaElement | null>(null);
   const audio2ElRef = useRef<HTMLMediaElement | null>(null);
@@ -455,10 +464,30 @@ export default function App() {
     };
   }, [snapshots]);
 
-  // Free video/audio decoders & AudioContexts cleanly when returning home or recovering from an error
+  // Free video/audio decoders, rAF loops, recorders & AudioContexts cleanly when returning home or recovering
   const releaseEditorResources = useCallback(() => {
-    setIsPlaying(false);
     isPlayingRef.current = false;
+    setIsPlaying(false);
+    pendingSeekRef.current = false;
+    if (playbackRafRef.current !== null) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const activeRecorder = mediaRecorderRef.current;
+    if (activeRecorder) {
+      try {
+        if (activeRecorder.state !== 'inactive') activeRecorder.stop();
+        activeRecorder.stream?.getTracks().forEach((tr) => tr.stop());
+      } catch {
+        // ignore recorder teardown errors
+      }
+      mediaRecorderRef.current = null;
+    }
+    setIsRecordingVoice(false);
     lastSfxCueRef.current = null;
     firedSfxIdsRef.current.clear();
     firedMotionIdsRef.current.clear();
@@ -485,17 +514,136 @@ export default function App() {
         map.delete(key);
       }
     });
+
+    // Final DOM sweep: ensure zero stray <video> or <audio> elements continue playing in the background
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('video, audio').forEach((node) => {
+        try {
+          const mediaEl = node as HTMLMediaElement;
+          mediaEl.pause();
+          mediaEl.muted = true;
+          mediaEl.volume = 0;
+        } catch {
+          // ignore
+        }
+      });
+    }
   }, []);
+
+  const handleBackHome = useCallback(() => {
+    activeTabRef.current = 'home';
+    historyPushedRef.current = false;
+    releaseEditorResources();
+    timeRef.current = 0;
+    setCurrentTime(0);
+    setAutoEditOpen(false);
+    setManualSheetOpen(false);
+    setSettingsOpen(false);
+    setActiveTab('home');
+  }, [releaseEditorResources]);
+
+  // Keep activeTabRef fresh & immediately stop playback whenever leaving the editor view
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+    if (activeTab === 'home') {
+      releaseEditorResources();
+      historyPushedRef.current = false;
+    } else if (activeTab !== 'editor') {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      if (playbackRafRef.current !== null) {
+        cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
+      synthRef.current.stop();
+      audioElRef.current?.pause();
+      audio2ElRef.current?.pause();
+      mediaMapRef.current.forEach((m) => {
+        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
+      });
+    } else if (!historyPushedRef.current && typeof window !== 'undefined') {
+      // Push a lightweight history entry so Android hardware Back button returns home cleanly
+      try {
+        window.history.pushState({ editadelView: 'editor' }, '');
+        historyPushedRef.current = true;
+      } catch {
+        // ignore sandboxed history errors
+      }
+    }
+  }, [activeTab, releaseEditorResources]);
+
+  // Android Hardware Back Button (Capacitor App / Cordova backbutton) & Browser popstate
+  useEffect(() => {
+    const onHardwareOrBrowserBack = () => {
+      const tab = activeTabRef.current;
+      if (tab === 'editor') {
+        handleBackHome();
+      } else if (tab !== 'home') {
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        synthRef.current.stop();
+        audioElRef.current?.pause();
+        audio2ElRef.current?.pause();
+        setActiveTab('editor');
+      }
+    };
+
+    window.addEventListener('popstate', onHardwareOrBrowserBack);
+    document.addEventListener('backbutton', onHardwareOrBrowserBack);
+
+    type CapBackHandle = { remove?: () => void };
+    const capApp = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                eventName: string,
+                cb: () => void
+              ) => Promise<CapBackHandle> | CapBackHandle;
+            };
+          };
+        };
+      }
+    )?.Capacitor?.Plugins?.App;
+
+    let capHandle: CapBackHandle | null = null;
+    let capCancelled = false;
+    if (capApp?.addListener) {
+      try {
+        const res = capApp.addListener('backButton', onHardwareOrBrowserBack);
+        if (res && typeof (res as Promise<CapBackHandle>).then === 'function') {
+          (res as Promise<CapBackHandle>)
+            .then((h) => {
+              if (capCancelled) h?.remove?.();
+              else capHandle = h;
+            })
+            .catch(() => undefined);
+        } else {
+          capHandle = res as CapBackHandle;
+        }
+      } catch {
+        // ignore if Capacitor App plugin is not available
+      }
+    }
+
+    return () => {
+      capCancelled = true;
+      window.removeEventListener('popstate', onHardwareOrBrowserBack);
+      document.removeEventListener('backbutton', onHardwareOrBrowserBack);
+      try {
+        capHandle?.remove?.();
+      } catch {
+        // ignore listener removal errors
+      }
+    };
+  }, [handleBackHome]);
 
   // Listen for ErrorBoundary recovery events & pagehide cleanup
   useEffect(() => {
     const onRecover = () => {
-      releaseEditorResources();
-      setAutoEditOpen(false);
-      setManualSheetOpen(false);
+      handleBackHome();
       setNewProjectOpen(false);
-      setSettingsOpen(false);
-      setActiveTab('home');
     };
     const onPageHide = () => {
       releaseEditorResources();
@@ -511,7 +659,7 @@ export default function App() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
     };
-  }, [releaseEditorResources]);
+  }, [handleBackHome, releaseEditorResources]);
 
   // Load media elements (images & videos) for compositor and detach orphaned decoders immediately
   useEffect(() => {
@@ -597,7 +745,7 @@ export default function App() {
         if (!sharesTrack1Vid) {
           const target = Math.max(0, timeRef.current - project.audio.start);
           const startSynced = () => {
-            if (!isPlayingRef.current || audioElRef.current !== el) return;
+            if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audioElRef.current !== el) return;
             try {
               el.currentTime = target;
             } catch {
@@ -640,7 +788,7 @@ export default function App() {
       if (created && isPlayingRef.current && !project.audio2.muted) {
         const audio2Start = project.audio2.start;
         const startSynced = () => {
-          if (!isPlayingRef.current || audio2ElRef.current !== el) return;
+          if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audio2ElRef.current !== el) return;
           try {
             el.currentTime = Math.max(0, timeRef.current - audio2Start);
           } catch {
@@ -688,7 +836,10 @@ export default function App() {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const playingNow = playingOverride ?? isPlayingRef.current;
+      const playingNow =
+        Boolean(playingOverride ?? isPlayingRef.current) &&
+        isPlayingRef.current &&
+        activeTabRef.current === 'editor';
       const speedNow = playbackSpeedRef.current;
 
       const activeVideoSrcs = new Set<string>();
@@ -880,7 +1031,11 @@ export default function App() {
 
   // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, Timeline SFX, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
-    if (!isPlaying) {
+    if (!isPlaying || activeTab !== 'editor') {
+      if (playbackRafRef.current !== null) {
+        cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
       lastSfxCueRef.current = null;
       firedSfxIdsRef.current.clear();
       firedMotionIdsRef.current.clear();
@@ -956,7 +1111,6 @@ export default function App() {
       }
     }
 
-    let rafId = 0;
     let lastTs = performance.now();
     let lastUiSyncTs = 0;
 
@@ -964,6 +1118,10 @@ export default function App() {
     drawFrameRef.current(timeRef.current, true);
 
     const loop = (now: number) => {
+      if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+        playbackRafRef.current = null;
+        return;
+      }
       const dt = Math.min(0.08, (now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
       let next = timeRef.current + dt;
@@ -1132,18 +1290,25 @@ export default function App() {
         lastUiSyncTs = now;
         setCurrentTime(next);
       }
-      rafId = requestAnimationFrame(loop);
+      playbackRafRef.current = requestAnimationFrame(loop);
     };
 
-    rafId = requestAnimationFrame(loop);
+    playbackRafRef.current = requestAnimationFrame(loop);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (playbackRafRef.current !== null) {
+        cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
       synthRef.current.stop();
       audioElRef.current?.pause();
       audio2ElRef.current?.pause();
+      mediaMapRef.current.forEach((m) => {
+        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
+      });
     };
   }, [
     isPlaying,
+    activeTab,
     duration,
     isLooping,
     project.clips,
@@ -3899,10 +4064,7 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                releaseEditorResources();
-                setActiveTab('home');
-              }}
+              onClick={handleBackHome}
               className="h-9 px-3 rounded-full bg-[#13151D] border border-white/10 text-xs font-semibold text-[#C5CBD9] hover:text-white transition-colors"
             >
               {locale === 'ar' ? 'الرئيسية' : 'Home'}
@@ -4000,10 +4162,8 @@ export default function App() {
           soloAudioSlot={soloAudioSlot}
           isRecordingVoice={isRecordingVoice}
           recordingSeconds={recordingSeconds}
-          onBackHome={() => {
-            releaseEditorResources();
-            setActiveTab('home');
-          }}
+          onBackHome={handleBackHome}
+          onUnmountCleanup={releaseEditorResources}
           onExportClick={() => setActiveTab('export')}
           onOpenAiModal={() => {
             setAiInitialPresetId(null);

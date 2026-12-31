@@ -85,6 +85,7 @@ interface EditorWorkspaceProps {
   isRecordingVoice: boolean;
   recordingSeconds: number;
   onBackHome: () => void;
+  onUnmountCleanup?: () => void;
   onExportClick: () => void;
   onOpenAiModal: () => void;
   onOpenCaptions: () => void;
@@ -249,6 +250,7 @@ export function EditorWorkspace({
   isRecordingVoice,
   recordingSeconds,
   onBackHome,
+  onUnmountCleanup,
   onExportClick,
   onOpenAiModal,
   onOpenCaptions,
@@ -552,12 +554,21 @@ export function EditorWorkspace({
     }
   }, [currentTime, isPlaying, safeDuration, stripTotalWidth]);
 
-  // Cleanup scroll idle timer on unmount
+  const onUnmountCleanupRef = useRef(onUnmountCleanup);
   useEffect(() => {
+    onUnmountCleanupRef.current = onUnmountCleanup;
+  }, [onUnmountCleanup]);
+
+  // Mandatory cleanup when leaving the editor for any reason (Back button, navigation, error recovery, etc.)
+  useEffect(() => {
+    const requestedSrcs = requestedFilmstripSrcsRef.current;
     return () => {
       if (scrollIdleTimerRef.current !== null) {
         window.clearTimeout(scrollIdleTimerRef.current);
+        scrollIdleTimerRef.current = null;
       }
+      requestedSrcs.clear();
+      onUnmountCleanupRef.current?.();
     };
   }, []);
 
@@ -1273,10 +1284,11 @@ export function EditorWorkspace({
         {/* Vertically scrollable container wrapping BOTH fixed RTL headers & horizontally scrollable time lanes */}
         <div className="overflow-y-auto studio-scroll max-h-[214px] sm:max-h-[244px]">
           <div className="flex items-stretch min-h-full">
-            {/* RIGHT (RTL start): Fixed Track Headers Rail with + نص & + صوت shortcuts */}
+            {/* RIGHT (RTL start): Sticky Track Headers Rail with + نص & + صوت fully contained */}
             <div
               dir={isAr ? 'rtl' : 'ltr'}
-              className="w-[104px] sm:w-[116px] shrink-0 bg-[#10121B] border-e border-white/[0.08] flex flex-col z-30"
+              className="sticky start-0 z-30 w-[114px] sm:w-[128px] shrink-0 bg-[#10121B] border-e border-white/[0.1] overflow-hidden flex flex-col"
+              style={{ boxShadow: isAr ? '-6px 0 14px rgba(0,0,0,0.42)' : '6px 0 14px rgba(0,0,0,0.42)' }}
             >
               {/* Ruler corner with compact timeline zoom controls */}
               <div className="sticky top-0 z-30 h-5 px-1 bg-[#10121B] border-b border-white/[0.06] flex items-center justify-between gap-0.5 text-[8.5px] font-bold text-[#8B949E]">
@@ -1311,8 +1323,8 @@ export function EditorWorkspace({
               </div>
 
               {/* Video Track Header + Mute Original Audio Button */}
-              <div className="h-14 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0">
-                <span className="text-[10.5px] font-extrabold text-white truncate">
+              <div className="h-14 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#10121B]">
+                <span className="text-[10.5px] font-extrabold text-white truncate min-w-0">
                   {isAr ? 'الفيديو' : 'Video'}
                 </span>
                 <button
@@ -1353,61 +1365,62 @@ export function EditorWorkspace({
                 </button>
               </div>
 
-              {/* Text & Captions Track Header + Quick "+ نص" Shortcut */}
-              <div className="h-10 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#121524]">
-                <span className="text-[10px] font-extrabold text-[#C7D2FE] truncate flex items-center gap-1 min-w-0">
+              {/* Text & Captions Track Header + Quick "+ نص" Shortcut (contained inside sticky header) */}
+              <div className="h-10 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#121524] overflow-hidden">
+                <span className="text-[10px] font-extrabold text-[#C7D2FE] truncate flex items-center gap-1 min-w-0 flex-1">
                   <Type className="w-3 h-3 text-[#818CF8] shrink-0" />
-                  <span className="truncate">
-                    {isAr
-                      ? `النصوص (${project.captions.length})`
-                      : `Text (${project.captions.length})`}
-                  </span>
+                  <span className="truncate">{isAr ? 'النص' : 'Text'}</span>
+                  {project.captions.length > 0 && (
+                    <span className="text-[8.5px] font-mono tabular-nums text-[#A5B4FC]/85 shrink-0">
+                      ({project.captions.length})
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
                   onClick={openTextSheet}
                   title={isAr ? 'إضافة نص جديد' : 'Add text'}
                   aria-label={isAr ? 'إضافة نص' : 'Add text'}
-                  className="h-5.5 px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0"
+                  className="h-[22px] px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
                 >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>{isAr ? 'نص' : 'Add'}</span>
+                  <Plus className="w-2.5 h-2.5 shrink-0" />
+                  <span>{isAr ? 'نص' : 'Text'}</span>
                 </button>
               </div>
 
-              {/* Audio & SFX Track Header + Quick "+ صوت" Shortcut */}
-              <div className="h-10 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#14130D]">
-                <span className="text-[9.5px] font-extrabold text-[#FDE68A] truncate flex items-center gap-1 min-w-0">
+              {/* Audio & SFX Track Header + Quick "+ صوت" Shortcut (contained inside sticky header) */}
+              <div className="h-10 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#14130D] overflow-hidden">
+                <span className="text-[10px] font-extrabold text-[#FDE68A] truncate flex items-center gap-1 min-w-0 flex-1">
                   <Music2 className="w-3 h-3 text-[#E2C275] shrink-0" />
-                  <span className="truncate">
-                    {isAr
-                      ? `الصوت والمؤثرات (${
-                          (hasAudio1Clip ? 1 : 0) +
-                          (hasAudio2Clip ? 1 : 0) +
-                          (project.sfxEvents?.length || 0)
-                        })`
-                      : `Audio (${
-                          (hasAudio1Clip ? 1 : 0) +
-                          (hasAudio2Clip ? 1 : 0) +
-                          (project.sfxEvents?.length || 0)
-                        })`}
-                  </span>
+                  <span className="truncate">{isAr ? 'الصوت' : 'Audio'}</span>
+                  {(hasAudio1Clip ? 1 : 0) +
+                    (hasAudio2Clip ? 1 : 0) +
+                    (project.sfxEvents?.length || 0) >
+                    0 && (
+                    <span className="text-[8.5px] font-mono tabular-nums text-[#FDE68A]/80 shrink-0">
+                      (
+                      {(hasAudio1Clip ? 1 : 0) +
+                        (hasAudio2Clip ? 1 : 0) +
+                        (project.sfxEvents?.length || 0)}
+                      )
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
                   onClick={() => openAudioSheet('sfx')}
                   title={isAr ? 'إضافة صوت أو مؤثر' : 'Add audio or SFX'}
                   aria-label={isAr ? 'إضافة صوت' : 'Add audio'}
-                  className="h-5.5 px-1.5 rounded-md bg-[#2A2210] hover:bg-[#3A2F16] border border-[#E2C275]/55 text-[#FDE68A] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0"
+                  className="h-[22px] px-1.5 rounded-md bg-[#2A2210] hover:bg-[#3A2F16] border border-[#E2C275]/55 text-[#FDE68A] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
                 >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>{isAr ? 'صوت' : 'Add'}</span>
+                  <Plus className="w-2.5 h-2.5 shrink-0" />
+                  <span>{isAr ? 'صوت' : 'Audio'}</span>
                 </button>
               </div>
 
               {/* Separate Music / Original Audio Row Header */}
               {hasAudio1Clip && (
-                <div className="h-8 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0D1915]">
+                <div className="h-8 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0D1915] overflow-hidden">
                   <span className="text-[9px] font-bold text-emerald-300 truncate min-w-0 flex-1">
                     {project.audio.isAmbientSynth
                       ? isAr
@@ -1438,7 +1451,7 @@ export function EditorWorkspace({
 
               {/* Separate Voiceover / Audio 2 Row Header (no overlap with Audio 1!) */}
               {hasAudio2Clip && (
-                <div className="h-8 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0B1719]">
+                <div className="h-8 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0B1719] overflow-hidden">
                   <span className="text-[9px] font-bold text-teal-300 truncate min-w-0 flex-1">
                     {isAr ? 'تعليق / صوت 2' : 'VO / Track 2'}
                   </span>
@@ -1462,7 +1475,7 @@ export function EditorWorkspace({
               )}
             </div>
 
-            {/* LEFT: Horizontally Scrollable & Pinch-Zoomable Time Lanes (0:00, 0:05, 0:10...) */}
+            {/* LEFT: Horizontally Scrollable & Pinch-Zoomable Time Lanes (strictly separated under header z-index) */}
             <div
               ref={timelineScrollRef}
               onTouchStart={handleTimelineTouchStart}
@@ -1471,7 +1484,7 @@ export function EditorWorkspace({
               onTouchCancel={handleTimelineTouchEnd}
               onScroll={handleTimelineScroll}
               onWheel={handleTimelineWheel}
-              className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x touch-pan-y overscroll-x-contain"
+              className="relative z-10 flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x touch-pan-y overscroll-x-contain"
               style={{ WebkitOverflowScrolling: 'touch' }}
               dir="ltr"
             >
