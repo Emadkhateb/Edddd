@@ -309,6 +309,135 @@ export function TransitionsSheet({
             <div className="absolute inset-x-0 bottom-0 bg-black tr-anim-bars" />
           </div>
         );
+      case 'cinema-bars-v':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className="absolute inset-y-0 left-0 bg-black tr-anim-bars-v" />
+            <div className="absolute inset-y-0 right-0 bg-black tr-anim-bars-v" />
+          </div>
+        );
+      case 'film-burn':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,#FEF08A_0%,#F97316_45%,#DC2626_75%,transparent_100%)] tr-anim-film-burn mix-blend-screen" />
+          </div>
+        );
+      case 'lens-blur':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-lens-blur`}>B</div>
+          </div>
+        );
+      case 'camera-flash':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className="absolute inset-0 bg-[#FFFDF5] tr-anim-camera-flash" />
+          </div>
+        );
+      case 'whip-zoom-in':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-whip-zoom-in`}>B</div>
+          </div>
+        );
+      case 'whip-zoom-out':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-whip-zoom-out`}>B</div>
+          </div>
+        );
+      case 'spin-3d':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-spin-3d`}>3D</div>
+          </div>
+        );
+      case 'impact-shake':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            <div className={`${nextLayerClass} tr-anim-shake`}>B</div>
+          </div>
+        );
+      case 'cyber-slice':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className="absolute inset-0 bg-gradient-to-r from-[#22D3EE] via-[#E2C275] to-[#A855F7] flex items-center justify-center text-[9px] font-black text-[#090A0F] tr-anim-cyber-slice">
+              SLICE
+            </div>
+          </div>
+        );
+      case 'vhs-scanline':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10 bg-[#0F172A]">
+            <div className="absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(255,255,255,0.08)_0px,rgba(255,255,255,0.08)_1px,transparent_1px,transparent_4px)]" />
+            <div className="absolute inset-x-0 h-2.5 bg-gradient-to-b from-transparent via-[#E2C275]/80 to-transparent tr-anim-vhs" />
+            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-mono font-bold text-white/80">
+              VHS
+            </span>
+          </div>
+        );
+      case 'mirror-kaleido':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10 flex">
+            <div className="w-1/2 bg-gradient-to-br from-[#1E293B] to-[#E2C275] tr-anim-mirror" />
+            <div className="w-1/2 bg-gradient-to-bl from-[#1E293B] to-[#E2C275] tr-anim-mirror" />
+          </div>
+        );
+      case 'diamond-wipe':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-diamond`}>B</div>
+          </div>
+        );
+      case 'venetian-blinds':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className="absolute inset-0 flex flex-col justify-between p-[1px] gap-[2px]">
+              <span className="flex-1 bg-[#E2C275] rounded-[1px] tr-anim-blinds" />
+              <span className="flex-1 bg-[#D4AF37] rounded-[1px] tr-anim-blinds" style={{ animationDelay: '0.08s' }} />
+              <span className="flex-1 bg-[#E2C275] rounded-[1px] tr-anim-blinds" style={{ animationDelay: '0.16s' }} />
+              <span className="flex-1 bg-[#C69C44] rounded-[1px] tr-anim-blinds" style={{ animationDelay: '0.24s' }} />
+            </div>
+          </div>
+        );
+      case 'page-flip-3d':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            <div className={nextLayerClass}>B</div>
+            <div className="absolute inset-0 bg-gradient-to-br from-[#1F2937] to-[#334155] flex items-center justify-center text-[10px] font-bold text-white/75 tr-anim-page-flip">
+              A
+            </div>
+          </div>
+        );
+      case 'fisheye-warp':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10 bg-[#0F172A]">
+            <div className={`${nextLayerClass} tr-anim-fisheye`}>B</div>
+          </div>
+        );
+      case 'swirl-vortex':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10 bg-[#0F172A] flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-[conic-gradient(from_0deg,#E2C275,#1E293B,#C69C44,#0F172A,#E2C275)] tr-anim-swirl" />
+          </div>
+        );
+      case 'elastic-stretch':
+        return (
+          <div className="relative w-full h-11 rounded-lg overflow-hidden border border-white/10">
+            {baseBg}
+            <div className={`${nextLayerClass} tr-anim-elastic`}>B</div>
+          </div>
+        );
       default:
         return baseBg;
     }

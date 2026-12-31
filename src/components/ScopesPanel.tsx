@@ -22,7 +22,15 @@ export function ScopesPanel({ sourceCanvasRef, renderTick, locale }: ScopesPanel
   useEffect(() => {
     if (!scopeCanvasRef.current || !sourceCanvasRef.current) return;
     const nextStats = renderScopeCanvas(scopeCanvasRef.current, sourceCanvasRef.current, mode);
-    setStats(nextStats);
+    setStats((prev) =>
+      prev.avgLuma === nextStats.avgLuma &&
+      prev.minLuma === nextStats.minLuma &&
+      prev.maxLuma === nextStats.maxLuma &&
+      prev.clippedShadowsPct === nextStats.clippedShadowsPct &&
+      prev.clippedHighlightsPct === nextStats.clippedHighlightsPct
+        ? prev
+        : nextStats
+    );
   }, [mode, renderTick, sourceCanvasRef]);
 
   const modes: { id: ScopeMode; labelAr: string; labelEn: string }[] = [

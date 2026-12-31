@@ -21,18 +21,23 @@ export type BlendMode =
 
 export type TransitionType =
   | 'none'
-  // Basic & Smooth
+  // Cinema & Light
   | 'crossfade'
   | 'dip-black'
   | 'dip-white'
-  | 'wipe-right'
-  | 'wipe-left'
-  | 'wipe-up'
-  | 'wipe-down'
-  | 'iris-circle'
-  // Zoom & Slide
+  | 'light-leak'
+  | 'film-burn'
+  | 'cinema-bars'
+  | 'cinema-bars-v'
+  | 'lens-blur'
+  | 'camera-flash'
+  | 'golden-fade'
+  | 'flash-burst'
+  // Dynamic Camera & Motion
   | 'zoom-in'
   | 'zoom-out'
+  | 'whip-zoom-in'
+  | 'whip-zoom-out'
   | 'slide-left'
   | 'slide-right'
   | 'whip-right'
@@ -40,19 +45,32 @@ export type TransitionType =
   | 'whip-up'
   | 'whip-down'
   | 'spin-cw'
+  | 'spin-3d'
+  | 'impact-shake'
+  | 'motion-blur'
   // Glitch & Digital
   | 'glitch'
   | 'rgb-split'
+  | 'cyber-slice'
+  | 'pixelate'
+  | 'vhs-scanline'
+  | 'mirror-kaleido'
+  // Shapes & Splits
+  | 'wipe-right'
+  | 'wipe-left'
+  | 'wipe-up'
+  | 'wipe-down'
   | 'split-h'
   | 'split-v'
+  | 'iris-circle'
+  | 'diamond-wipe'
+  | 'venetian-blinds'
+  | 'page-flip-3d'
+  // Warp & Optics
   | 'ripple'
-  | 'pixelate'
-  // Light & Cinema
-  | 'light-leak'
-  | 'motion-blur'
-  | 'cinema-bars'
-  | 'golden-fade'
-  | 'flash-burst';
+  | 'fisheye-warp'
+  | 'swirl-vortex'
+  | 'elastic-stretch';
 
 export type SpeedRampId =
   | 'normal'

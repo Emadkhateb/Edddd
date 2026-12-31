@@ -18,6 +18,22 @@ function getPreviewAudioContext(): AudioContext | null {
   return sharedPreviewCtx;
 }
 
+/**
+ * Closes the shared caption SFX AudioContext to release audio resources when leaving the editor.
+ */
+export function closeCaptionSfxCtx(): void {
+  if (!sharedPreviewCtx) return;
+  try {
+    if (sharedPreviewCtx.state !== 'closed') {
+      sharedPreviewCtx.close().catch(() => undefined);
+    }
+  } catch {
+    // ignore close errors
+  } finally {
+    sharedPreviewCtx = null;
+  }
+}
+
 function getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const existing = noiseBufferCache.get(ctx);
   if (existing) return existing;

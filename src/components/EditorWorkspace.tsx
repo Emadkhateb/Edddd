@@ -324,6 +324,7 @@ export function EditorWorkspace({
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
   const isUserScrollingRef = useRef(false);
+  const lastProgrammaticScrollRef = useRef(0);
   const scrollIdleTimerRef = useRef<number | null>(null);
   const pinchRef = useRef<{
     active: boolean;
@@ -393,11 +394,11 @@ export function EditorWorkspace({
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      // Keep minimal hairline breathing room so the video fills virtually the entire stage height
-      setStageSize({
-        w: Math.max(80, Math.floor(rect.width - 4)),
-        h: Math.max(80, Math.floor(rect.height - 2)),
-      });
+      const nextW = Math.max(80, Math.floor(rect.width - 4));
+      const nextH = Math.max(80, Math.floor(rect.height - 2));
+      setStageSize((prev) =>
+        prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }
+      );
     };
     update();
     const ro = new ResizeObserver(update);
@@ -468,7 +469,7 @@ export function EditorWorkspace({
       }
       extractVideoFilmstrip(src, 1.5).then((frames) => {
         if (!active || frames.length === 0) return;
-        setFilmstripMap((prev) => ({ ...prev, [src]: frames }));
+        setFilmstripMap((prev) => (prev[src] ? prev : { ...prev, [src]: frames }));
       });
     });
     return () => {
@@ -534,6 +535,7 @@ export function EditorWorkspace({
     const playheadX = (currentTime / safeDuration) * stripTotalWidth;
     const viewW = scroller.clientWidth;
     if (playheadX < scroller.scrollLeft + 24 || playheadX > scroller.scrollLeft + viewW - 40) {
+      lastProgrammaticScrollRef.current = Date.now();
       scroller.scrollLeft = Math.max(0, playheadX - viewW * 0.28);
     }
   }, [currentTime, isPlaying, safeDuration, stripTotalWidth]);
@@ -561,6 +563,7 @@ export function EditorWorkspace({
       requestAnimationFrame(() => {
         if (!timelineScrollRef.current) return;
         const nextAnchorX = (timeAtAnchor / safeDuration) * nextWidth;
+        lastProgrammaticScrollRef.current = Date.now();
         timelineScrollRef.current.scrollLeft = Math.max(0, nextAnchorX - offsetX);
       });
       return;
@@ -611,6 +614,7 @@ export function EditorWorkspace({
         const nextPxPerSec = Math.max(14, Math.min(180, Math.round(basePxPerSec * nextZoom)));
         const nextWidth = Math.max(420, Math.ceil(safeDuration * nextPxPerSec));
         const nextAnchorX = (pinchRef.current.anchorTime / safeDuration) * nextWidth;
+        lastProgrammaticScrollRef.current = Date.now();
         scroller.scrollLeft = Math.max(0, nextAnchorX - pinchRef.current.anchorOffsetX);
       }
     }
@@ -652,11 +656,22 @@ export function EditorWorkspace({
 
   const handleTimelineScroll = () => {
     const scroller = timelineScrollRef.current;
-    if (!scroller || !isUserScrollingRef.current || pinchingOrScrubbing()) return;
+    if (
+      !scroller ||
+      duration <= 0.1 ||
+      !isUserScrollingRef.current ||
+      pinchingOrScrubbing() ||
+      Date.now() - lastProgrammaticScrollRef.current < 120
+    ) {
+      return;
+    }
     const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
     if (maxScroll <= 4) return;
     const ratio = Math.max(0, Math.min(1, scroller.scrollLeft / maxScroll));
-    onSeek(Number((ratio * safeDuration).toFixed(3)));
+    const nextTime = Number(Math.max(0, Math.min(duration, ratio * duration)).toFixed(3));
+    if (Math.abs(nextTime - currentTime) >= 0.04) {
+      onSeek(nextTime);
+    }
     if (scrollIdleTimerRef.current !== null) {
       window.clearTimeout(scrollIdleTimerRef.current);
     }

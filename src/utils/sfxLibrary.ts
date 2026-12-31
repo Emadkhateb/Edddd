@@ -99,6 +99,26 @@ function getPreviewCtx(): AudioContext | null {
   return sharedSfxCtx;
 }
 
+/**
+ * Suspends and closes the shared preview AudioContext to free audio hardware resources on mobile.
+ */
+export function closeSfxPreviewCtx(): void {
+  if (!sharedSfxCtx) return;
+  try {
+    if (activePreviewGain) {
+      activePreviewGain.disconnect();
+      activePreviewGain = null;
+    }
+    if (sharedSfxCtx.state !== 'closed') {
+      sharedSfxCtx.close().catch(() => undefined);
+    }
+  } catch {
+    // ignore close errors
+  } finally {
+    sharedSfxCtx = null;
+  }
+}
+
 function getLongNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const cached = noiseCache.get(ctx);
   if (cached) return cached;

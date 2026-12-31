@@ -73,7 +73,8 @@ export function CaptionQuickEditSheet({
     setDraftHighlight(caption.highlightColor || meta.defaultHighlight);
     setDraftColor(caption.color || meta.defaultColor);
     setDraftSfx(caption.sfxId !== undefined ? caption.sfxId : 'inherit');
-  }, [caption]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caption?.id]);
 
   if (!caption) return null;
 

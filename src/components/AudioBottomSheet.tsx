@@ -167,7 +167,8 @@ export function AudioBottomSheet({
         }
       }
     }
-  }, [open, initialTab, editingSfxEvent]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialTab, editingSfxEvent?.id, editingSfxEvent?.sfxId]);
 
   const filteredSfx = useMemo(() => {
     const q = query.trim().toLowerCase();

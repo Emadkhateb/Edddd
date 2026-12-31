@@ -65,10 +65,22 @@ import {
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
-import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './utils/canvasRenderer';
-import { previewCaptionSfx, resolveCaptionSfxCue } from './utils/captionSfx';
+import {
+  computePreviewCanvasDimensions,
+  getProjectDuration,
+  renderProjectFrame,
+} from './utils/canvasRenderer';
+import { closeCaptionSfxCtx, previewCaptionSfx, resolveCaptionSfxCue } from './utils/captionSfx';
 import { buildVoiceoverCaptionLines } from './utils/geminiTts';
 import {
+  idbGet,
+  idbSet,
+  safeLocalStorageGet,
+  safeLocalStorageRemove,
+  sanitizeHeavyMediaUrls,
+} from './utils/idbStorage';
+import {
+  closeSfxPreviewCtx,
   getTimelineCutPoints,
   isSfxAtCutPoint,
   previewLibrarySfx,
@@ -93,8 +105,8 @@ const LEGACY_SNAPSHOTS_KEY = 'clearcut_studio_snapshots_v1';
 function loadInitialProject(): ProjectState {
   try {
     const raw =
-      localStorage.getItem(STORAGE_PROJECT_KEY) ||
-      localStorage.getItem(LEGACY_PROJECT_KEY);
+      safeLocalStorageGet(STORAGE_PROJECT_KEY) ||
+      safeLocalStorageGet(LEGACY_PROJECT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
       if (parsed && Array.isArray(parsed.clips)) {
@@ -113,8 +125,8 @@ function loadInitialProject(): ProjectState {
 function loadSnapshots(): ProjectSnapshot[] {
   try {
     const raw =
-      localStorage.getItem(STORAGE_SNAPSHOTS_KEY) ||
-      localStorage.getItem(LEGACY_SNAPSHOTS_KEY);
+      safeLocalStorageGet(STORAGE_SNAPSHOTS_KEY) ||
+      safeLocalStorageGet(LEGACY_SNAPSHOTS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectSnapshot[];
       if (Array.isArray(parsed)) return parsed;
@@ -123,6 +135,40 @@ function loadSnapshots(): ProjectSnapshot[] {
     // ignore corrupted storage
   }
   return [];
+}
+
+function detachMediaElement(el: HTMLMediaElement | null | undefined): void {
+  if (!el) return;
+  try {
+    el.pause();
+    el.muted = true;
+    el.removeAttribute('src');
+    el.load();
+  } catch {
+    // ignore element teardown errors
+  }
+}
+
+function isUrlReferenced(
+  url: string,
+  proj: ProjectState,
+  assetsList: MediaAsset[]
+): boolean {
+  if (!url) return false;
+  if (proj.clips.some((c) => c.src === url)) return true;
+  if (proj.audio.src === url) return true;
+  if (proj.audio2?.src === url) return true;
+  if (assetsList.some((a) => a.src === url)) return true;
+  return false;
+}
+
+function safeRevokeBlobUrl(url: string | null | undefined): void {
+  if (!url || !url.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore revoke failures
+  }
 }
 
 function detectClosestAspectRatio(width: number, height: number): AspectRatio {
@@ -223,11 +269,10 @@ export default function App() {
   const previewCanvasSize = useMemo(() => {
     const ratioObj =
       ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
-    return computeCanvasDimensions(
+    return computePreviewCanvasDimensions(
       project,
       mediaMapRef.current,
       { width: ratioObj.width, height: ratioObj.height },
-      1080,
       currentTime
     );
     // renderTick intentionally included so canvasSize updates immediately when video metadata loads
@@ -298,36 +343,183 @@ export default function App() {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  // Persist project & snapshots locally
+  const idbHydratedRef = useRef(false);
+  const projectSaveTimerRef = useRef<number | null>(null);
+  const snapshotSaveTimerRef = useRef<number | null>(null);
+
+  // Hydrate saved project & snapshots from IndexedDB once on mount (keeping localStorage lightweight)
   useEffect(() => {
-    try {
-      const serializable: ProjectState = {
-        ...project,
-        clips: project.clips.filter((c) => !c.src.startsWith('blob:')),
-        audio: project.audio.src?.startsWith('blob:')
-          ? { ...project.audio, src: null, isAmbientSynth: true }
-          : project.audio,
-        audio2: project.audio2?.src?.startsWith('blob:')
-          ? { ...project.audio2, src: null, isAmbientSynth: false, muted: true }
-          : project.audio2 ?? null,
-      };
-      localStorage.setItem(STORAGE_PROJECT_KEY, JSON.stringify(serializable));
-    } catch {
-      // ignore storage quota errors
+    let active = true;
+    (async () => {
+      try {
+        const [savedProj, savedSnaps] = await Promise.all([
+          idbGet<ProjectState>(STORAGE_PROJECT_KEY),
+          idbGet<ProjectSnapshot[]>(STORAGE_SNAPSHOTS_KEY),
+        ]);
+        if (!active) return;
+
+        if (savedProj && Array.isArray(savedProj.clips)) {
+          // Only hydrate if the user hasn't already imported volatile blob clips during boot
+          setProject((prev) => {
+            const hasActiveBlob =
+              prev.clips.some((c) => c.src.startsWith('blob:')) ||
+              Boolean(prev.audio.src?.startsWith('blob:'));
+            if (hasActiveBlob) return prev;
+            return {
+              ...savedProj,
+              safeZone: 'none',
+            };
+          });
+          setSelectedClipId((prev) => prev ?? savedProj.clips[0]?.id ?? null);
+        }
+
+        if (Array.isArray(savedSnaps) && savedSnaps.length > 0) {
+          setSnapshots(savedSnaps);
+        }
+
+        // Migrate off legacy localStorage keys so quota stays free for settings & API key only
+        safeLocalStorageRemove(STORAGE_PROJECT_KEY);
+        safeLocalStorageRemove(STORAGE_SNAPSHOTS_KEY);
+        safeLocalStorageRemove(LEGACY_PROJECT_KEY);
+        safeLocalStorageRemove(LEGACY_SNAPSHOTS_KEY);
+      } catch {
+        // ignore IndexedDB hydration failures
+      } finally {
+        if (active) idbHydratedRef.current = true;
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist project metadata safely in IndexedDB (debounced; never stores heavy data in localStorage)
+  useEffect(() => {
+    if (!idbHydratedRef.current) return;
+    if (projectSaveTimerRef.current) {
+      window.clearTimeout(projectSaveTimerRef.current);
     }
+    projectSaveTimerRef.current = window.setTimeout(() => {
+      try {
+        const serializable: ProjectState = sanitizeHeavyMediaUrls({
+          ...project,
+          clips: project.clips.filter((c) => !c.src.startsWith('blob:')),
+          audio: project.audio.src?.startsWith('blob:')
+            ? { ...project.audio, src: null, isAmbientSynth: false }
+            : project.audio,
+          audio2: project.audio2?.src?.startsWith('blob:')
+            ? { ...project.audio2, src: null, isAmbientSynth: false, muted: true }
+            : project.audio2 ?? null,
+        });
+        void idbSet(STORAGE_PROJECT_KEY, serializable);
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 380);
+
+    return () => {
+      if (projectSaveTimerRef.current) {
+        window.clearTimeout(projectSaveTimerRef.current);
+      }
+    };
   }, [project]);
 
+  // Persist snapshots safely in IndexedDB (debounced)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_SNAPSHOTS_KEY, JSON.stringify(snapshots));
-    } catch {
-      // ignore storage quota errors
+    if (!idbHydratedRef.current) return;
+    if (snapshotSaveTimerRef.current) {
+      window.clearTimeout(snapshotSaveTimerRef.current);
     }
+    snapshotSaveTimerRef.current = window.setTimeout(() => {
+      try {
+        void idbSet(STORAGE_SNAPSHOTS_KEY, sanitizeHeavyMediaUrls(snapshots));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 420);
+
+    return () => {
+      if (snapshotSaveTimerRef.current) {
+        window.clearTimeout(snapshotSaveTimerRef.current);
+      }
+    };
   }, [snapshots]);
 
-  // Load media elements (images & videos) for compositor
+  // Free video/audio decoders & AudioContexts cleanly when returning home or recovering from an error
+  const releaseEditorResources = useCallback(() => {
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    lastSfxCueRef.current = null;
+    firedSfxIdsRef.current.clear();
+    firedMotionIdsRef.current.clear();
+    try {
+      synthRef.current.stop();
+    } catch {
+      // ignore synth stop errors
+    }
+    detachMediaElement(audioElRef.current);
+    audioElRef.current = null;
+    detachMediaElement(audio2ElRef.current);
+    audio2ElRef.current = null;
+    closeSfxPreviewCtx();
+    closeCaptionSfxCtx();
+
+    // Pause & detach all active HTMLVideoElement decoders so mobile RAM stays low on Home screen
+    const map = mediaMapRef.current;
+    map.forEach((media, key) => {
+      if (media instanceof HTMLVideoElement) {
+        detachMediaElement(media);
+        map.delete(key);
+      }
+    });
+  }, []);
+
+  // Listen for ErrorBoundary recovery events & pagehide cleanup
+  useEffect(() => {
+    const onRecover = () => {
+      releaseEditorResources();
+      setAutoEditOpen(false);
+      setManualSheetOpen(false);
+      setNewProjectOpen(false);
+      setSettingsOpen(false);
+      setActiveTab('home');
+    };
+    const onPageHide = () => {
+      releaseEditorResources();
+      mediaMapRef.current.forEach((_media, src) => {
+        safeRevokeBlobUrl(src);
+      });
+    };
+    window.addEventListener('editadel:recover', onRecover);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('editadel:recover', onRecover);
+      window.removeEventListener('pagehide', onPageHide);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+    };
+  }, [releaseEditorResources]);
+
+  // Load media elements (images & videos) for compositor and detach orphaned decoders immediately
   useEffect(() => {
     const map = mediaMapRef.current;
+    const activeSrcs = new Set(project.clips.map((c) => c.src));
+
+    // Free decoders for clips removed from the timeline
+    map.forEach((media, key) => {
+      if (!activeSrcs.has(key)) {
+        if (media instanceof HTMLVideoElement) {
+          detachMediaElement(media);
+        }
+        map.delete(key);
+      }
+    });
+
+    if (activeTab === 'home') {
+      return;
+    }
+
     let cancelled = false;
     const triggerDraw = () => {
       if (!cancelled) setRenderTick((n) => n + 1);
@@ -346,7 +538,7 @@ export default function App() {
         vid.crossOrigin = 'anonymous';
         vid.muted = true;
         vid.playsInline = true;
-        vid.preload = 'auto';
+        vid.preload = 'metadata';
         vid.onloadedmetadata = triggerDraw;
         vid.onloadeddata = triggerDraw;
         vid.src = clip.src;
@@ -357,45 +549,55 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [project.clips]);
+  }, [project.clips, activeTab]);
 
   // Sync HTMLMediaElement for audio track 1 (supports both audio files AND audio inside video files)
   useEffect(() => {
+    if (activeTab === 'home') {
+      detachMediaElement(audioElRef.current);
+      audioElRef.current = null;
+      return;
+    }
     if (project.audio.src && project.primaryAudioVisible !== false) {
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
-        audioElRef.current?.pause();
+        detachMediaElement(audioElRef.current);
         const mediaEl = document.createElement('video');
         mediaEl.src = project.audio.src;
         mediaEl.playsInline = true;
-        mediaEl.preload = 'auto';
+        mediaEl.preload = 'metadata';
         audioElRef.current = mediaEl;
       }
       audioElRef.current.muted = project.audio.muted;
       audioElRef.current.volume = project.audio.muted ? 0 : project.audio.volume;
     } else {
-      audioElRef.current?.pause();
+      detachMediaElement(audioElRef.current);
       if (!project.audio.src) audioElRef.current = null;
     }
-  }, [project.audio.src, project.audio.volume, project.audio.muted, project.primaryAudioVisible]);
+  }, [activeTab, project.audio.src, project.audio.volume, project.audio.muted, project.primaryAudioVisible]);
 
   // Sync HTMLMediaElement for audio track 2 (simultaneous secondary track)
   useEffect(() => {
+    if (activeTab === 'home') {
+      detachMediaElement(audio2ElRef.current);
+      audio2ElRef.current = null;
+      return;
+    }
     if (project.audio2?.src) {
       if (!audio2ElRef.current || audio2ElRef.current.src !== project.audio2.src) {
-        audio2ElRef.current?.pause();
+        detachMediaElement(audio2ElRef.current);
         const mediaEl = document.createElement('video');
         mediaEl.src = project.audio2.src;
         mediaEl.playsInline = true;
-        mediaEl.preload = 'auto';
+        mediaEl.preload = 'metadata';
         audio2ElRef.current = mediaEl;
       }
       audio2ElRef.current.muted = project.audio2.muted;
       audio2ElRef.current.volume = project.audio2.muted ? 0 : project.audio2.volume;
     } else {
-      audio2ElRef.current?.pause();
+      detachMediaElement(audio2ElRef.current);
       audio2ElRef.current = null;
     }
-  }, [project.audio2?.src, project.audio2?.volume, project.audio2?.muted]);
+  }, [activeTab, project.audio2?.src, project.audio2?.volume, project.audio2?.muted]);
 
   // Safe zone localized label
   const safeZoneLabel = useMemo(() => {
@@ -417,11 +619,10 @@ export default function App() {
       if (!canvas) return;
       const ratioObj =
         ASPECT_RATIOS.find((r) => r.id === project.aspectRatio) || ASPECT_RATIOS[1];
-      const dims = computeCanvasDimensions(
+      const dims = computePreviewCanvasDimensions(
         project,
         mediaMapRef.current,
         { width: ratioObj.width, height: ratioObj.height },
-        1080,
         time
       );
       if (canvas.width !== dims.width) canvas.width = dims.width;
@@ -1012,6 +1213,24 @@ export default function App() {
     if (!selectedClip) return;
     const isTrack2 = selectedClip.track === 2;
     const hasTrack2Clips = project.clips.some((c) => c.track === 2);
+    const deletedSrc = selectedClip.src;
+
+    const remainingProjectClips = project.clips.filter((c) => c.id !== selectedClip.id);
+    const stillUsedInTimeline =
+      remainingProjectClips.some((c) => c.src === deletedSrc) ||
+      project.audio.src === deletedSrc ||
+      project.audio2?.src === deletedSrc;
+
+    if (!stillUsedInTimeline) {
+      const existingMedia = mediaMapRef.current.get(deletedSrc);
+      if (existingMedia instanceof HTMLVideoElement) {
+        detachMediaElement(existingMedia);
+      }
+      mediaMapRef.current.delete(deletedSrc);
+      if (!assets.some((a) => a.src === deletedSrc)) {
+        safeRevokeBlobUrl(deletedSrc);
+      }
+    }
 
     commitProject((prev) => {
       if (isTrack2) {
@@ -1051,7 +1270,7 @@ export default function App() {
             ? 'تم حذف اللقطة'
             : 'Deleted clip'
     );
-  }, [selectedClip, project.clips, commitProject, locale, showToast]);
+  }, [selectedClip, project.clips, project.audio.src, project.audio2?.src, assets, commitProject, locale, showToast]);
 
   // Markers & Audio Analysis
   const handleAddMarker = useCallback(() => {
@@ -2471,11 +2690,19 @@ export default function App() {
             : 'Closed Audio Track 1'
         );
       } else {
-        audio2ElRef.current?.pause();
-        commitProject((prev) => ({
-          ...prev,
-          audio2: null,
-        }));
+        const removedSrc = project.audio2?.src || null;
+        detachMediaElement(audio2ElRef.current);
+        audio2ElRef.current = null;
+        commitProject((prev) => {
+          const next = {
+            ...prev,
+            audio2: null,
+          };
+          if (removedSrc && !isUrlReferenced(removedSrc, next, assets)) {
+            safeRevokeBlobUrl(removedSrc);
+          }
+          return next;
+        });
         showToast(
           locale === 'ar'
             ? 'تم إغلاق حقل الصوت الثاني'
@@ -2483,7 +2710,7 @@ export default function App() {
         );
       }
     },
-    [commitProject, locale, showToast]
+    [commitProject, locale, showToast, project.audio2?.src, assets]
   );
 
   const handleToggleAudioMuteSlot = useCallback((slot: 1 | 2) => {
@@ -3513,7 +3740,10 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab('home')}
+              onClick={() => {
+                releaseEditorResources();
+                setActiveTab('home');
+              }}
               className="h-9 px-3 rounded-full bg-[#13151D] border border-white/10 text-xs font-semibold text-[#C5CBD9] hover:text-white transition-colors"
             >
               {locale === 'ar' ? 'الرئيسية' : 'Home'}
@@ -3611,9 +3841,13 @@ export default function App() {
           soloAudioSlot={soloAudioSlot}
           isRecordingVoice={isRecordingVoice}
           recordingSeconds={recordingSeconds}
-          onBackHome={() => setActiveTab('home')}
+          onBackHome={() => {
+            releaseEditorResources();
+            setActiveTab('home');
+          }}
           onExportClick={() => setActiveTab('export')}
           onOpenAiModal={() => {
+            setAiInitialPresetId(null);
             setAiInitialPrompt(undefined);
             setAutoEditOpen(true);
           }}
@@ -3622,10 +3856,12 @@ export default function App() {
           onOpenAiStudio={() => setActiveTab('ai')}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
+            const clamped = Math.max(0, Math.min(duration, t));
+            if (Math.abs(clamped - timeRef.current) < 0.005) return;
             pendingSeekRef.current = true;
             firedSfxIdsRef.current.clear();
             firedMotionIdsRef.current.clear();
-            setCurrentTime(Math.max(0, Math.min(duration, t)));
+            setCurrentTime(clamped);
           }}
           onUndo={handleUndo}
           onRedo={handleRedo}

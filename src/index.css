@@ -298,6 +298,42 @@
 .tr-anim-ripple { animation: tr-prev-ripple 1.8s ease-in-out infinite; }
 .tr-anim-pixel { animation: tr-prev-pixel 1.8s steps(5, end) infinite; }
 
+@keyframes tr-prev-film-burn { 0%, 100% { opacity: 0; transform: scale(0.8); } 50% { opacity: 0.95; transform: scale(1.25); } }
+@keyframes tr-prev-bars-v { 0%, 100% { width: 0%; } 50% { width: 50%; } }
+@keyframes tr-prev-lens-blur { 0%, 100% { filter: blur(0px); opacity: 0.2; } 45%, 55% { filter: blur(5px); opacity: 0.85; } }
+@keyframes tr-prev-camera-flash { 0%, 70%, 100% { opacity: 0; } 12% { opacity: 1; } 28% { opacity: 0.1; } }
+@keyframes tr-prev-whip-zoom-in { 0% { transform: scale(0.45); filter: blur(3px); opacity: 0; } 50%, 80% { transform: scale(1); filter: blur(0); opacity: 1; } 100% { transform: scale(1.65); filter: blur(3px); opacity: 0; } }
+@keyframes tr-prev-whip-zoom-out { 0% { transform: scale(1.7); filter: blur(3px); opacity: 0; } 50%, 80% { transform: scale(1); filter: blur(0); opacity: 1; } 100% { transform: scale(0.45); filter: blur(3px); opacity: 0; } }
+@keyframes tr-prev-spin-3d { 0% { transform: perspective(120px) rotateY(90deg) rotateZ(25deg) scale(0.6); opacity: 0; } 50%, 80% { transform: perspective(120px) rotateY(0deg) rotateZ(0deg) scale(1); opacity: 1; } 100% { transform: perspective(120px) rotateY(-90deg) rotateZ(-25deg) scale(0.6); opacity: 0; } }
+@keyframes tr-prev-shake { 0%, 100% { transform: translate(0, 0) scale(1); } 15% { transform: translate(-4px, 2px) scale(1.08); } 30% { transform: translate(4px, -2px) scale(1.06); } 45% { transform: translate(-3px, -1px) scale(1.03); } 60% { transform: translate(2px, 1px) scale(1); } }
+@keyframes tr-prev-cyber-slice { 0%, 100% { clip-path: inset(0 100% 0 0); transform: skewX(-12deg); } 50%, 78% { clip-path: inset(0 0 0 0); transform: skewX(0deg); } }
+@keyframes tr-prev-vhs { 0% { transform: translateY(-100%); opacity: 0.35; } 50% { opacity: 0.85; } 100% { transform: translateY(250%); opacity: 0.35; } }
+@keyframes tr-prev-mirror { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1) scale(1.08); filter: contrast(1.3); } }
+@keyframes tr-prev-diamond { 0% { clip-path: polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%); } 55%, 80% { clip-path: polygon(50% -40%, 140% 50%, 50% 140%, -40% 50%); } 100% { clip-path: polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%); } }
+@keyframes tr-prev-blinds { 0%, 100% { transform: scaleY(0); opacity: 0; } 50%, 80% { transform: scaleY(1); opacity: 1; } }
+@keyframes tr-prev-page-flip { 0% { transform: perspective(140px) rotateY(0deg); transform-origin: left center; } 55%, 80% { transform: perspective(140px) rotateY(-88deg); transform-origin: left center; } 100% { transform: perspective(140px) rotateY(0deg); transform-origin: left center; } }
+@keyframes tr-prev-fisheye { 0%, 100% { transform: scale(1); border-radius: 0px; } 50% { transform: scale(1.25); border-radius: 50%; } }
+@keyframes tr-prev-swirl { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(180deg) scale(0.75); } }
+@keyframes tr-prev-elastic { 0%, 100% { transform: scaleX(1) scaleY(1); } 30% { transform: scaleX(1.38) scaleY(0.76); } 55% { transform: scaleX(0.86) scaleY(1.12); } 78% { transform: scaleX(1.06) scaleY(0.96); } }
+
+.tr-anim-film-burn { animation: tr-prev-film-burn 2.0s ease-in-out infinite; }
+.tr-anim-bars-v { animation: tr-prev-bars-v 2.0s ease-in-out infinite; }
+.tr-anim-lens-blur { animation: tr-prev-lens-blur 2.1s ease-in-out infinite; }
+.tr-anim-camera-flash { animation: tr-prev-camera-flash 1.8s ease-out infinite; }
+.tr-anim-whip-zoom-in { animation: tr-prev-whip-zoom-in 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.tr-anim-whip-zoom-out { animation: tr-prev-whip-zoom-out 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.tr-anim-spin-3d { animation: tr-prev-spin-3d 2.1s ease-in-out infinite; }
+.tr-anim-shake { animation: tr-prev-shake 1.6s ease-out infinite; }
+.tr-anim-cyber-slice { animation: tr-prev-cyber-slice 1.8s ease-in-out infinite; }
+.tr-anim-vhs { animation: tr-prev-vhs 1.7s linear infinite; }
+.tr-anim-mirror { animation: tr-prev-mirror 2.0s ease-in-out infinite; }
+.tr-anim-diamond { animation: tr-prev-diamond 2.0s ease-in-out infinite; }
+.tr-anim-blinds { animation: tr-prev-blinds 2.0s ease-in-out infinite; }
+.tr-anim-page-flip { animation: tr-prev-page-flip 2.1s ease-in-out infinite; }
+.tr-anim-fisheye { animation: tr-prev-fisheye 2.0s ease-in-out infinite; }
+.tr-anim-swirl { animation: tr-prev-swirl 2.1s ease-in-out infinite; }
+.tr-anim-elastic { animation: tr-prev-elastic 1.8s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

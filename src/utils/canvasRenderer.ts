@@ -1689,6 +1689,231 @@ function drawFramePass(
           const f = Math.pow(Math.sin(t * Math.PI), 1.6);
           ctx.fillStyle = `rgba(255, 255, 255, ${(f * 0.92).toFixed(3)})`;
           ctx.fillRect(0, 0, w, h);
+        } else if (tr === 'film-burn') {
+          ctx.drawImage(t < 0.5 && prevCanvas ? prevCanvas : currentCanvas, 0, 0, w, h);
+          const burn = Math.sin(t * Math.PI);
+          ctx.globalCompositeOperation = 'screen';
+          const gx = ctx.createRadialGradient(w * (0.15 + t * 0.7), h * 0.35, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
+          gx.addColorStop(0, `rgba(255, 240, 180, ${(burn * 0.95).toFixed(3)})`);
+          gx.addColorStop(0.32, `rgba(251, 146, 60, ${(burn * 0.82).toFixed(3)})`);
+          gx.addColorStop(0.65, `rgba(220, 38, 38, ${(burn * 0.58).toFixed(3)})`);
+          gx.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = gx;
+          ctx.fillRect(0, 0, w, h);
+        } else if (tr === 'cinema-bars-v') {
+          ctx.drawImage(t < 0.5 && prevCanvas ? prevCanvas : currentCanvas, 0, 0, w, h);
+          const close = Math.sin(t * Math.PI);
+          const barW = (w / 2) * close * 1.04;
+          ctx.fillStyle = '#050608';
+          ctx.fillRect(0, 0, barW, h);
+          ctx.fillRect(w - barW, 0, barW, h);
+        } else if (tr === 'lens-blur') {
+          const b = Math.sin(t * Math.PI) * 26;
+          if (b > 0.4 && typeof ctx.filter === 'string') {
+            ctx.filter = `blur(${b.toFixed(1)}px)`;
+          }
+          if (prevCanvas) {
+            ctx.globalAlpha = 1 - eased;
+            ctx.drawImage(prevCanvas, 0, 0, w, h);
+          }
+          ctx.globalAlpha = eased;
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (tr === 'camera-flash') {
+          ctx.drawImage(t < 0.35 && prevCanvas ? prevCanvas : currentCanvas, 0, 0, w, h);
+          const f = t < 0.25 ? t / 0.25 : Math.max(0, 1 - (t - 0.25) / 0.75);
+          ctx.fillStyle = `rgba(255, 252, 240, ${(Math.pow(f, 0.85) * 0.96).toFixed(3)})`;
+          ctx.fillRect(0, 0, w, h);
+        } else if (tr === 'whip-zoom-in') {
+          const blurAmt = Math.sin(t * Math.PI) * 18;
+          if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
+            ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
+          }
+          if (prevCanvas && t < 0.55) {
+            const outZ = 1 + t * 1.85;
+            ctx.save();
+            ctx.globalAlpha = 1 - eased;
+            ctx.translate(w / 2, h / 2);
+            ctx.scale(outZ, outZ);
+            ctx.drawImage(prevCanvas, -w / 2, -h / 2, w, h);
+            ctx.restore();
+          }
+          const inZ = 0.55 + 0.45 * eased;
+          ctx.save();
+          ctx.globalAlpha = eased;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(inZ, inZ);
+          ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        } else if (tr === 'whip-zoom-out') {
+          const blurAmt = Math.sin(t * Math.PI) * 18;
+          if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
+            ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
+          }
+          if (prevCanvas && t < 0.55) {
+            const outZ = Math.max(0.35, 1 - t * 0.9);
+            ctx.save();
+            ctx.globalAlpha = 1 - eased;
+            ctx.translate(w / 2, h / 2);
+            ctx.scale(outZ, outZ);
+            ctx.drawImage(prevCanvas, -w / 2, -h / 2, w, h);
+            ctx.restore();
+          }
+          const inZ = 1.9 - 0.9 * eased;
+          ctx.save();
+          ctx.globalAlpha = eased;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(inZ, inZ);
+          ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        } else if (tr === 'spin-3d') {
+          const angle = (1 - eased) * Math.PI * 1.35;
+          const squeeze = Math.max(0.18, Math.abs(Math.cos((1 - eased) * Math.PI * 0.5)));
+          const sc = 0.6 + 0.4 * eased;
+          ctx.globalAlpha = Math.min(1, t * 1.45);
+          ctx.translate(w / 2, h / 2);
+          ctx.rotate(angle);
+          ctx.scale(sc * squeeze, sc);
+          ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
+        } else if (tr === 'impact-shake') {
+          const env = Math.pow(1 - t, 1.8);
+          const sx = Math.sin(t * 58) * w * 0.045 * env;
+          const sy = Math.cos(t * 47) * h * 0.035 * env;
+          const z = 1.09 + env * 0.14;
+          ctx.translate(w / 2 + sx, h / 2 + sy);
+          ctx.scale(z, z);
+          ctx.drawImage(t < 0.2 && prevCanvas ? prevCanvas : currentCanvas, -w / 2, -h / 2, w, h);
+        } else if (tr === 'cyber-slice') {
+          ctx.drawImage(prevCanvas || currentCanvas, 0, 0, w, h);
+          const slices = 12;
+          const sH = h / slices;
+          for (let i = 0; i < slices; i++) {
+            const delay = (i % 3) * 0.12 + (i / slices) * 0.22;
+            const localT = Math.max(0, Math.min(1, (t - delay) / 0.58));
+            const slide = (i % 2 === 0 ? -1 : 1) * (1 - localT) * w;
+            ctx.drawImage(currentCanvas, 0, i * sH, w, sH, slide, i * sH, w, sH);
+          }
+          ctx.globalAlpha = Math.sin(t * Math.PI) * 0.22;
+          ctx.fillStyle = '#22D3EE';
+          ctx.fillRect(0, 0, w, 3);
+        } else if (tr === 'vhs-scanline') {
+          const base = t < 0.5 && prevCanvas ? prevCanvas : currentCanvas;
+          const jitterX = Math.sin(t * 80) * w * 0.015 * Math.sin(t * Math.PI);
+          ctx.drawImage(base, jitterX, 0, w, h);
+          // Moving horizontal VHS noise band
+          const bandY = (t * h * 1.25) % h;
+          ctx.fillStyle = `rgba(255,255,255,${(Math.sin(t * Math.PI) * 0.25).toFixed(3)})`;
+          ctx.fillRect(0, bandY, w, Math.max(6, h * 0.035));
+          // Subtle horizontal scanlines
+          ctx.fillStyle = `rgba(0,0,0,${(Math.sin(t * Math.PI) * 0.28).toFixed(3)})`;
+          for (let y = 0; y < h; y += 6) {
+            ctx.fillRect(0, y, w, 2);
+          }
+        } else if (tr === 'mirror-kaleido') {
+          const p = Math.sin(t * Math.PI);
+          const src = t < 0.5 && prevCanvas ? prevCanvas : currentCanvas;
+          const halfW = w / 2;
+          const halfH = h / 2;
+          if (p > 0.15) {
+            ctx.save();
+            // 4 mirrored quadrants meeting smoothly at center
+            ctx.drawImage(src, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
+            ctx.save();
+            ctx.translate(w, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(src, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
+            ctx.restore();
+            ctx.save();
+            ctx.translate(0, h);
+            ctx.scale(1, -1);
+            ctx.drawImage(src, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
+            ctx.restore();
+            ctx.save();
+            ctx.translate(w, h);
+            ctx.scale(-1, -1);
+            ctx.drawImage(src, 0, 0, halfW, halfH, 0, 0, halfW, halfH);
+            ctx.restore();
+            ctx.globalAlpha = 1 - p;
+            ctx.drawImage(src, 0, 0, w, h);
+            ctx.restore();
+          } else {
+            ctx.drawImage(src, 0, 0, w, h);
+          }
+        } else if (tr === 'diamond-wipe') {
+          const rx = w * 0.78 * eased;
+          const ry = h * 0.78 * eased;
+          ctx.beginPath();
+          ctx.moveTo(w / 2, h / 2 - ry);
+          ctx.lineTo(w / 2 + rx, h / 2);
+          ctx.lineTo(w / 2, h / 2 + ry);
+          ctx.lineTo(w / 2 - rx, h / 2);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (tr === 'venetian-blinds') {
+          const slats = 8;
+          const sH = h / slats;
+          ctx.beginPath();
+          for (let i = 0; i < slats; i++) {
+            const revealH = sH * Math.min(1, eased * 1.15);
+            ctx.rect(0, i * sH, w, revealH);
+          }
+          ctx.clip();
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+        } else if (tr === 'page-flip-3d') {
+          ctx.drawImage(currentCanvas, 0, 0, w, h);
+          if (prevCanvas && t < 0.99) {
+            const flipScaleX = Math.max(0.02, 1 - eased);
+            ctx.save();
+            ctx.translate(0, 0);
+            ctx.scale(flipScaleX, 1);
+            ctx.drawImage(prevCanvas, 0, 0, w, h);
+            // Realistic fold shadow gradient along right turning edge
+            const sh = ctx.createLinearGradient(w * 0.7, 0, w, 0);
+            sh.addColorStop(0, 'rgba(0,0,0,0)');
+            sh.addColorStop(1, `rgba(0,0,0,${(eased * 0.65).toFixed(3)})`);
+            ctx.fillStyle = sh;
+            ctx.fillRect(0, 0, w, h);
+            ctx.restore();
+          }
+        } else if (tr === 'fisheye-warp') {
+          const bulge = Math.sin(t * Math.PI);
+          const sc = 1 + bulge * 0.34;
+          const src = t < 0.5 && prevCanvas ? prevCanvas : currentCanvas;
+          const slices = 16;
+          const sH = h / slices;
+          for (let i = 0; i < slices; i++) {
+            const normY = (i / (slices - 1)) * 2 - 1;
+            const curve = 1 + (1 - normY * normY) * bulge * 0.28;
+            const drawW = w * curve;
+            const dx = (w - drawW) / 2;
+            ctx.drawImage(src, 0, i * sH, w, sH, dx, i * sH - (sc - 1) * h * 0.08, drawW, sH * (1 + bulge * 0.04));
+          }
+        } else if (tr === 'swirl-vortex') {
+          const p = Math.sin(t * Math.PI);
+          const src = t < 0.5 && prevCanvas ? prevCanvas : currentCanvas;
+          const rings = 6;
+          const maxR = Math.hypot(w, h) * 0.58;
+          for (let r = rings; r >= 1; r--) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(w / 2, h / 2, (r / rings) * maxR, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(((rings - r + 1) / rings) * p * 1.15);
+            const z = 1 + p * 0.12;
+            ctx.scale(z, z);
+            ctx.drawImage(src, -w / 2, -h / 2, w, h);
+            ctx.restore();
+          }
+        } else if (tr === 'elastic-stretch') {
+          const bounce = Math.sin(t * Math.PI);
+          const stretchX = 1 + bounce * 0.65;
+          const squashY = Math.max(0.55, 1 - bounce * 0.28);
+          const offsetX = (1 - eased) * w * 0.32;
+          ctx.translate(w / 2 + offsetX, h / 2);
+          ctx.scale(stretchX, squashY);
+          ctx.globalAlpha = Math.min(1, eased * 1.25);
+          ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
         } else {
           ctx.globalAlpha = eased * activeClip.opacity;
           ctx.drawImage(currentCanvas, 0, 0, w, h);
@@ -1881,6 +2106,33 @@ export function computeCanvasDimensions(
   }
   const longest = Math.max(srcW, srcH);
   const scale = longest > maxEdge ? maxEdge / longest : 1;
+  return {
+    width: toEven(srcW * scale),
+    height: toEven(srcH * scale),
+  };
+}
+
+/**
+ * Caps live editor preview dimensions to a maximum of 720p (max long edge 1280px, max short edge 720px)
+ * so smartphones never exhaust GPU/canvas memory during real-time editing. Full resolution is kept in exporters.
+ */
+export function computePreviewCanvasDimensions(
+  project: ProjectState,
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  fallbackSize: { width: number; height: number },
+  time?: number
+): { width: number; height: number } {
+  const natural = getMediaNaturalSize(project, mediaMap, time);
+  const srcW = natural?.width || fallbackSize.width;
+  const srcH = natural?.height || fallbackSize.height;
+  if (srcW <= 0 || srcH <= 0) {
+    return { width: 720, height: 1280 };
+  }
+  const longEdge = Math.max(srcW, srcH);
+  const shortEdge = Math.min(srcW, srcH);
+  const scaleLong = longEdge > 1280 ? 1280 / longEdge : 1;
+  const scaleShort = shortEdge > 720 ? 720 / shortEdge : 1;
+  const scale = Math.min(1, scaleLong, scaleShort);
   return {
     width: toEven(srcW * scale),
     height: toEven(srcH * scale),
