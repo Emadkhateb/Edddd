@@ -4,6 +4,7 @@ import {
   AudioLines,
   Box,
   ChevronLeft,
+  CheckCircle2,
   Clapperboard,
   Droplets,
   FolderOpen,
@@ -69,11 +70,13 @@ interface HomeScreenProps {
   locale: Locale;
   hasApiKey: boolean;
   currentProject: ProjectState;
+  resumeTimeSec?: number;
+  lastEditedLabel?: string;
   assets: MediaAsset[];
   recentSnapshots: ProjectSnapshot[];
   onStartManual: () => void;
   onContinueCurrentProject?: () => void;
-  onOpenAiWithPrompt: (initialPrompt?: string) => void;
+  onOpenAiWithPrompt: (initialPrompt?: string, applyToCurrent?: boolean) => void;
   onSelectAiPreset?: (preset: AiEditPreset) => void;
   onOpenProjects: () => void;
   onOpenChat: () => void;
@@ -319,6 +322,8 @@ export function HomeScreen({
   locale,
   hasApiKey,
   currentProject,
+  resumeTimeSec = 0,
+  lastEditedLabel,
   assets,
   recentSnapshots,
   onStartManual,
@@ -334,6 +339,12 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const isAr = locale === 'ar';
   const [commandText, setCommandText] = useState('');
+  const hasActiveProject = currentProject.clips.length > 0;
+  const activeProjectTitle =
+    currentProject.title || (isAr ? 'المشروع الحالي' : 'Current Project');
+  const activeProjectDuration = getProjectDuration(currentProject);
+  const activeProjectThumb = hasActiveProject ? getProjectThumb(currentProject, assets) : null;
+  const [applyToCurrent, setApplyToCurrent] = useState<boolean>(hasActiveProject);
 
   const quickShortcuts = [
     {
@@ -376,7 +387,7 @@ export function HomeScreen({
 
   const handleSubmitCommand = (e: React.FormEvent) => {
     e.preventDefault();
-    onOpenAiWithPrompt(commandText.trim() || undefined);
+    onOpenAiWithPrompt(commandText.trim() || undefined, hasActiveProject && applyToCurrent);
   };
 
   // Build "Continue where you left off" cards: current project + saved snapshots
@@ -462,6 +473,67 @@ export function HomeScreen({
             </h1>
           </section>
 
+          {/* 1.5 Prominent Active Draft Resume Bar (directly above Manual Editing card) */}
+          {hasActiveProject && (
+            <button
+              type="button"
+              onClick={() => (onContinueCurrentProject || onStartManual)()}
+              className="w-full rounded-3xl p-3.5 sm:p-4 bg-gradient-to-l from-[#241E10] via-[#151721] to-[#11131B] border border-[#E2C275]/55 hover:border-[#E2C275] shadow-xl shadow-black/40 flex items-center justify-between gap-3 sm:gap-4 text-start transition-all group"
+            >
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden bg-[#0D0F16] border border-[#E2C275]/35 shrink-0 flex items-center justify-center">
+                  {activeProjectThumb ? (
+                    <img
+                      src={activeProjectThumb}
+                      alt={activeProjectTitle}
+                      crossOrigin="anonymous"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <Clapperboard className="w-6 h-6 text-[#E2C275]" />
+                  )}
+                  <span className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-[#E2C275] ring-2 ring-[#0D0F16]" />
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-sm sm:text-base font-extrabold text-white truncate">
+                    {isAr
+                      ? `🎬 متابعة التعديل: ${activeProjectTitle}`
+                      : `🎬 Continue Editing: ${activeProjectTitle}`}
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap text-[11px] sm:text-xs text-[#B8BFCE]">
+                    <span
+                      dir="ltr"
+                      className="font-mono tabular-nums text-[#E2C275] font-bold"
+                    >
+                      {formatDurationShort(resumeTimeSec)} / {formatDurationShort(activeProjectDuration)}
+                    </span>
+                    <span className="text-white/25">•</span>
+                    <span>
+                      {lastEditedLabel
+                        ? isAr
+                          ? `آخر تعديل ${lastEditedLabel}`
+                          : `Edited ${lastEditedLabel}`
+                        : isAr
+                          ? 'مسودة نشطة'
+                          : 'Active draft'}
+                    </span>
+                    <span className="hidden sm:inline text-white/25">•</span>
+                    <span className="hidden sm:inline">
+                      {currentProject.clips.length}{' '}
+                      {isAr ? 'مقطع' : currentProject.clips.length === 1 ? 'clip' : 'clips'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <span className="h-10 sm:h-11 px-3.5 sm:px-5 rounded-2xl bg-[#E2C275] group-hover:bg-[#ECD08B] text-[#090A0F] text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-lg shadow-[#E2C275]/20 transition-colors">
+                <span>{isAr ? 'متابعة التحرير' : 'Continue'}</span>
+                <ChevronLeft className={`w-4 h-4 stroke-[2.5] ${isAr ? '' : 'rotate-180'}`} />
+              </span>
+            </button>
+          )}
+
           {/* Main 2-Column Hero Grid on Desktop / Stacked on Mobile */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
             {/* Large Gold "مونتاج يدوي" Card */}
@@ -519,7 +591,41 @@ export function HomeScreen({
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitCommand} className="space-y-4">
+              <form onSubmit={handleSubmitCommand} className="space-y-3.5">
+                {hasActiveProject && (
+                  <button
+                    type="button"
+                    onClick={() => setApplyToCurrent((prev) => !prev)}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      applyToCurrent
+                        ? 'bg-[#E2C275]/15 border-[#E2C275]/60 text-[#FDE68A]'
+                        : 'bg-[#090A0F]/60 border-white/10 text-[#98A0B3] hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0 truncate">
+                      <CheckCircle2
+                        className={`w-4 h-4 shrink-0 ${
+                          applyToCurrent ? 'text-[#E2C275]' : 'text-[#6B7280]'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {isAr
+                          ? `تطبيق على مشروعي الحالي: ${activeProjectTitle}`
+                          : `Apply to current project: ${activeProjectTitle}`}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-extrabold shrink-0 text-[#E2C275]">
+                      {applyToCurrent
+                        ? isAr
+                          ? 'مفعّل'
+                          : 'Active'
+                        : isAr
+                          ? 'جديد'
+                          : 'New'}
+                    </span>
+                  </button>
+                )}
+
                 <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-[#090A0F]/90 border border-white/10 focus-within:border-[#A855F7]/70 transition-colors">
                   <Sparkles className="w-4 h-4 text-[#4FD1C5] ms-2 shrink-0" />
                   <input
@@ -550,7 +656,9 @@ export function HomeScreen({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => onOpenAiWithPrompt(item.prompt)}
+                        onClick={() =>
+                          onOpenAiWithPrompt(item.prompt, hasActiveProject && applyToCurrent)
+                        }
                         className="h-9 px-3 rounded-xl bg-[#0F181D] hover:bg-[#17262D] border border-[#4FD1C5]/25 text-xs font-semibold text-[#D6F5F0] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                       >
                         <Icon className="w-3.5 h-3.5 text-[#4FD1C5]" />

@@ -241,6 +241,9 @@ export default function App() {
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const [aiInitialPresetId, setAiInitialPresetId] = useState<string | null>(null);
   const [autoOpenSheetNonce, setAutoOpenSheetNonce] = useState(0);
+  const [resumeTimeSec, setResumeTimeSec] = useState<number>(0);
+  const [lastEditedLabel, setLastEditedLabel] = useState<string | undefined>(undefined);
+  const [mediaViewSection, setMediaViewSection] = useState<'projects' | 'media'>('media');
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [inPoint, setInPoint] = useState<number | null>(null);
@@ -531,6 +534,14 @@ export default function App() {
   }, []);
 
   const handleBackHome = useCallback(() => {
+    const savedPos = Math.max(0, Number.isFinite(timeRef.current) ? timeRef.current : 0);
+    setResumeTimeSec(savedPos);
+    setLastEditedLabel(
+      new Date().toLocaleTimeString(locale === 'ar' ? 'ar-SA' : 'en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    );
     activeTabRef.current = 'home';
     historyPushedRef.current = false;
     releaseEditorResources();
@@ -540,7 +551,15 @@ export default function App() {
     setManualSheetOpen(false);
     setSettingsOpen(false);
     setActiveTab('home');
-  }, [releaseEditorResources]);
+  }, [releaseEditorResources, locale]);
+
+  const handleContinueCurrentProject = useCallback(() => {
+    const target = Math.max(0, Math.min(duration, resumeTimeSec || 0));
+    timeRef.current = target;
+    setCurrentTime(target);
+    pendingSeekRef.current = true;
+    setActiveTab('editor');
+  }, [duration, resumeTimeSec]);
 
   // Keep activeTabRef fresh & immediately stop playback whenever leaving the editor view
   useEffect(() => {
@@ -4054,7 +4073,14 @@ export default function App() {
               <ChevronRight className={`w-5 h-5 ${locale === 'ar' ? '' : 'rotate-180'}`} />
             </button>
             <h1 className="text-sm font-bold text-white truncate">
-              {activeTab === 'media' && (locale === 'ar' ? 'الوسائط والمشاريع' : 'Media & Projects')}
+              {activeTab === 'media' &&
+                (mediaViewSection === 'projects'
+                  ? locale === 'ar'
+                    ? 'مشاريعي والمسودات'
+                    : 'My Projects & Drafts'
+                  : locale === 'ar'
+                    ? 'الوسائط والمشاريع'
+                    : 'Media & Projects')}
               {activeTab === 'captions' && (locale === 'ar' ? 'استوديو النصوص والترجمة' : 'Captions Studio')}
               {activeTab === 'ai' && (locale === 'ar' ? 'المحادثات ومساعد الذكاء الاصطناعي' : 'AI Studio')}
               {activeTab === 'export' && (locale === 'ar' ? 'تصدير الفيديو النهائي' : 'Export Video')}
@@ -4101,13 +4127,18 @@ export default function App() {
           locale={locale}
           hasApiKey={hasApiKey}
           currentProject={project}
+          resumeTimeSec={resumeTimeSec}
+          lastEditedLabel={lastEditedLabel}
           assets={assets}
           recentSnapshots={snapshots}
           onStartManual={() => setManualSheetOpen(true)}
-          onContinueCurrentProject={() => setActiveTab('editor')}
-          onOpenAiWithPrompt={(prompt) => {
+          onContinueCurrentProject={handleContinueCurrentProject}
+          onOpenAiWithPrompt={(prompt, applyToCurrent = true) => {
             setAiInitialPresetId(null);
             setAiInitialPrompt(prompt);
+            if (applyToCurrent && project.clips.length > 0) {
+              handleContinueCurrentProject();
+            }
             setAutoEditOpen(true);
           }}
           onSelectAiPreset={(preset) => {
@@ -4115,13 +4146,16 @@ export default function App() {
             setAiInitialPrompt(locale === 'ar' ? preset.promptAr : preset.promptEn);
             setAutoEditOpen(true);
           }}
-          onOpenProjects={() => setActiveTab('media')}
+          onOpenProjects={() => {
+            setMediaViewSection('projects');
+            setActiveTab('media');
+          }}
           onOpenChat={() => setActiveTab('ai')}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFeature={(target) => {
             if (target === 'captions') setActiveTab('captions');
             else if (target === 'silence') {
-              setActiveTab('editor');
+              handleContinueCurrentProject();
               handleSmartCutSilence();
             } else if (target === 'flash') {
               handleLaunchQuickTool('flash');
@@ -4132,6 +4166,7 @@ export default function App() {
           onLaunchQuickTool={handleLaunchQuickTool}
           onRestoreSnapshot={(id) => {
             handleRestoreSnapshot(id);
+            setResumeTimeSec(0);
             setActiveTab('editor');
           }}
         />
@@ -4171,7 +4206,10 @@ export default function App() {
             setAutoEditOpen(true);
           }}
           onOpenCaptions={() => setActiveTab('captions')}
-          onOpenMedia={() => setActiveTab('media')}
+          onOpenMedia={() => {
+            setMediaViewSection('media');
+            setActiveTab('media');
+          }}
           onOpenAiStudio={() => setActiveTab('ai')}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
@@ -4364,10 +4402,18 @@ export default function App() {
           assets={assets}
           snapshots={snapshots}
           locale={locale}
+          initialSection={mediaViewSection}
+          currentProject={project}
+          resumeTimeSec={resumeTimeSec}
+          onContinueCurrentProject={handleContinueCurrentProject}
           onImportFiles={handleImportFiles}
           onAddAssetToTimeline={handleAddAssetToTimeline}
           onSaveSnapshot={handleSaveSnapshot}
-          onRestoreSnapshot={handleRestoreSnapshot}
+          onRestoreSnapshot={(id) => {
+            handleRestoreSnapshot(id);
+            setResumeTimeSec(0);
+            setActiveTab('editor');
+          }}
           onDeleteSnapshot={(id) => setSnapshots((prev) => prev.filter((s) => s.id !== id))}
           onNewProject={() => setNewProjectOpen(true)}
           onExtractAudioFromAsset={(asset) => handleExtractAudioFromAsset(asset, 0, true)}
@@ -4607,7 +4653,10 @@ export default function App() {
           setAutoEditOpen(false);
           setActiveTab('editor');
         }}
-        onImportClick={() => setActiveTab('media')}
+        onImportClick={() => {
+          setMediaViewSection('media');
+          setActiveTab('media');
+        }}
         onImportVideoDirect={async (file) => {
           const url = URL.createObjectURL(file);
           const isVideo = file.type.startsWith('video/');
