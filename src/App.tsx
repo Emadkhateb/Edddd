@@ -1323,12 +1323,16 @@ export default function App() {
         'wipe-up',
         'zoom-in',
         'slide-left',
+        'whip-right',
+        'whip-left',
       ];
       const crispTransitions: TransitionType[] = [
         'zoom-in',
+        'whip-right',
+        'crossfade',
+        'whip-left',
         'wipe-right',
         'slide-left',
-        'crossfade',
         'dip-black',
       ];
       const validRamps: SpeedRampId[] = [
@@ -1410,7 +1414,7 @@ export default function App() {
           let pos = clip.sourceIn || 0;
           const voicedRanges: { start: number; dur: number }[] = [];
           const sortedSil = [...detectedSilences]
-            .filter((s) => s.end > pos + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.48)
+            .filter((s) => s.end > pos + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.55)
             .sort((a, b) => a.start - b.start);
 
           for (const sil of sortedSil) {
@@ -1606,7 +1610,7 @@ export default function App() {
       });
 
       const totalLen = Math.max(2, Number(cursor.toFixed(2)));
-      const ctaDur = features.addCtaCard ? Math.min(2.4, totalLen * 0.25) : 0;
+      const ctaDur = features.addCtaCard ? Math.min(2.0, totalLen * 0.3) : 0;
 
       // Use ONLY real transcribed spoken captions — never invent fake editing-feature captions!
       const rawCaptions =
@@ -1667,8 +1671,7 @@ export default function App() {
                   (features.captionStyle && features.captionStyle !== 'auto'
                     ? features.captionHighlight
                     : undefined) ||
-                  styleMeta?.defaultHighlight ||
-                  '#FACC15';
+                  (features.wordByWord ? '#E2C275' : styleMeta?.defaultHighlight || '#E2C275');
                 return {
                   id: `ai-cap-${stamp}-${i}`,
                   text: c.text.trim(),
@@ -1693,21 +1696,49 @@ export default function App() {
         }
       }
 
-      const nextCaptions: CaptionItem[] = features.addCtaCard
-        ? [
-            ...baseCaptions,
-            {
-              id: `ai-cta-${stamp}`,
-              text: locale === 'ar' ? 'تابعنا للمزيد ولا تنسَ الإعجاب' : 'Follow & Like for More',
-              start: Number(Math.max(0, totalLen - ctaDur).toFixed(2)),
-              end: totalLen,
-              style: 'lower-third',
-              positionY: 78,
-              fontScale: 0.96,
-              color: '#FFFFFF',
-            },
-          ]
-        : baseCaptions;
+      const nextCaptions: CaptionItem[] = [...baseCaptions];
+
+      // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
+      if (features.autoCaptions) {
+        const rawHook =
+          (plan.hookTitle && plan.hookTitle.trim()) ||
+          (plan.transcript
+            ? plan.transcript.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(' ')
+            : '') ||
+          (project.title && project.title !== 'مشروع جديد' && project.title !== 'Untitled Project'
+            ? project.title.trim()
+            : '') ||
+          (locale === 'ar' ? 'اكتشف التفاصيل ✨' : 'Watch This ✨');
+        const hookText = rawHook.length > 38 ? `${rawHook.slice(0, 36).trim()}…` : rawHook;
+        nextCaptions.unshift({
+          id: `ai-hook-${stamp}`,
+          text: hookText,
+          start: 0.05,
+          end: Number(Math.min(2.2, totalLen * 0.45).toFixed(2)),
+          style: 'luxury-gold',
+          positionY: 20,
+          fontScale: 1.06,
+          color: '#FFFFFF',
+          highlightColor: '#E2C275',
+          animationId: 'pop',
+        });
+      }
+
+      // Dark & gold Outro CTA card during the final ~2 seconds
+      if (features.addCtaCard) {
+        nextCaptions.push({
+          id: `ai-cta-${stamp}`,
+          text: locale === 'ar' ? 'تابعنا للمزيد ✨' : 'Follow for More ✨',
+          start: Number(Math.max(0, totalLen - ctaDur).toFixed(2)),
+          end: totalLen,
+          style: 'luxury-gold',
+          positionY: 50,
+          fontScale: 1.04,
+          color: '#FFFFFF',
+          highlightColor: '#E2C275',
+          animationId: 'pop',
+        });
+      }
 
       // Place markers right on each real scene cut when auto-splitting, otherwise clamp AI markers
       const nextMarkers: TimelineMarker[] = features.autoMarkers
@@ -1745,7 +1776,7 @@ export default function App() {
         };
       }
 
-      if (voiceover?.audioBase64 && !plan.speechDetected) {
+      if (voiceover?.audioBase64) {
         try {
           const byteChars = atob(voiceover.audioBase64);
           const byteArr = new Uint8Array(byteChars.length);
@@ -1811,7 +1842,7 @@ export default function App() {
             isAmbientSynth: false,
             start: 0,
             duration: music.duration,
-            volume: plan.speechDetected ? 0.18 : addedVoiceover || hasExistingRealAudio ? 0.25 : 0.68,
+            volume: plan.speechDetected || addedVoiceover || hasExistingRealAudio ? 0.15 : 0.45,
             fadeIn: 0.3,
             fadeOut: 0.65,
             muted: false,

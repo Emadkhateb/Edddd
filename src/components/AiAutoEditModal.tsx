@@ -77,6 +77,7 @@ export interface AutoEditFeatures {
 
 export interface AutoEditPlan {
   projectTitle?: string;
+  hookTitle?: string;
   summary?: string;
   clipEdits?: {
     clipId: string;
@@ -208,7 +209,7 @@ export function AiAutoEditModal({
     autoMarkers: true,
     addCtaCard: true,
     captionStyle: 'auto',
-    captionHighlight: '#FACC15',
+    captionHighlight: '#E2C275',
     captionSfxEnabled: false,
     captionSfxType: 'soft-pop',
     captionSfxVolume: 1.0,
@@ -340,7 +341,7 @@ export function AiAutoEditModal({
     }
     return {
       style: features.wordByWord ? 'bold-pop' : 'cinema',
-      highlightColor: features.wordByWord ? '#FACC15' : '#FFFFFF',
+      highlightColor: features.wordByWord ? '#E2C275' : '#FFFFFF',
     };
   };
 
@@ -383,7 +384,15 @@ export function AiAutoEditModal({
   ): AutoEditPlan => {
     const isFast = pacing === 'fast';
     const isCalm = pacing === 'cinematic';
-    const transitions: TransitionType[] = ['zoom-in', 'dip-white', 'wipe-right', 'slide-left', 'crossfade', 'dip-black'];
+    const transitions: TransitionType[] = [
+      'zoom-in',
+      'whip-right',
+      'crossfade',
+      'whip-left',
+      'wipe-right',
+      'slide-left',
+      'dip-black',
+    ];
     const ramps: SpeedRampId[] = isFast
       ? ['flash-in', 'montage', 'hyper']
       : isCalm
@@ -419,9 +428,21 @@ export function AiAutoEditModal({
     }));
 
     const realCaptions = applyOffsetToGeminiCaptions(geminiCaptions, analyzedDur);
+    const derivedHook = (() => {
+      const fromSpeech = realTranscript.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(' ');
+      if (fromSpeech.length >= 4) return fromSpeech.length > 36 ? `${fromSpeech.slice(0, 34).trim()}…` : fromSpeech;
+      const fromPrompt = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(' ');
+      if (fromPrompt.length >= 4) return fromPrompt.length > 36 ? `${fromPrompt.slice(0, 34).trim()}…` : fromPrompt;
+      const fromTitle = (project.title || '').trim();
+      if (fromTitle && fromTitle !== 'مشروع جديد' && fromTitle !== 'Untitled Project') {
+        return fromTitle.length > 36 ? `${fromTitle.slice(0, 34).trim()}…` : fromTitle;
+      }
+      return isAr ? 'اكتشف التفاصيل ✨' : 'Watch This ✨';
+    })();
 
     return {
       projectTitle: project.title,
+      hookTitle: derivedHook,
       summary:
         realCaptions.length > 0
           ? isAr
@@ -536,17 +557,26 @@ export function AiAutoEditModal({
         ? '- Base projectTitle, summary, and marker labels strictly on the REAL spoken transcript below. NEVER invent generic editing-feature descriptions as captions.'
         : '- Leave captions empty ([]). NEVER invent fake generic marketing or editing-feature descriptions as captions.';
 
+      const lowerPrompt = prompt.trim().toLowerCase();
+      const promptRequestsVoiceover =
+        /(تعليق صوتي|فويس اوفر|فويس أوفر|voiceover|voice over|narrat|راوي)/i.test(lowerPrompt);
+
       const planRes = await callGeminiInteractionDirect(
         cleanKey,
         {
           model: 'gemini-3.5-flash-lite',
           system_instruction: `You are an elite film editor performing an automatic full montage. Return STRICTLY valid JSON matching the schema. Language: ${langLabel}.
-Allowed transitionIn: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left".
+Allowed transitionIn: "none", "crossfade", "dip-black", "dip-white", "wipe-right", "wipe-up", "zoom-in", "slide-left", "whip-right", "whip-left".
 Allowed motionEffect: "zoom-in", "zoom-out", "punch-zoom", "pan-left", "pan-right", "handheld". Vary motionEffect dynamically across scenes (slow zoom-in/pan for calm shots, punch-zoom/handheld for energetic or opening shots).
 Allowed speedRamp: "normal", "slow-mo", "hyper", "flash-in", "hero-slow", "ease-out", "montage".
 Use noticeable panXStart/panXEnd (-6..6), scaleStart (1.0..1.04), scaleEnd (1.18..1.26), and visible color grading (contrast 18..30, saturation 14..28, vignette 18..30).
+Also generate a catchy, short 2-5 word "hookTitle" to display during the first 2 seconds of the video as an opening title hook.
 ${transcriptInstruction}
-Write voiceoverScript only if there is NO spoken transcript; otherwise set voiceoverScript to "".`,
+${
+  promptRequestsVoiceover
+    ? 'The user explicitly requested a voiceover — ALWAYS write a concise, engaging voiceoverScript matching the video topic.'
+    : 'Write voiceoverScript only if there is NO spoken transcript; otherwise set voiceoverScript to "".'
+}`,
           input: `Clips:\n${clipSummary}\n\n${
             realTranscript
               ? `ACTUAL SPOKEN TRANSCRIPT:\n"""\n${realTranscript.slice(0, 6000)}\n"""\n\n`
@@ -559,6 +589,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
               type: 'object',
               properties: {
                 projectTitle: { type: 'string' },
+                hookTitle: { type: 'string' },
                 summary: { type: 'string' },
                 clipEdits: {
                   type: 'array',
@@ -611,7 +642,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
                   },
                 },
               },
-              required: ['projectTitle', 'summary', 'clipEdits', 'captions', 'voiceoverScript', 'markers'],
+              required: ['projectTitle', 'hookTitle', 'summary', 'clipEdits', 'captions', 'voiceoverScript', 'markers'],
             },
           },
           store: false,
@@ -640,6 +671,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
+            hookTitle: (plan.hookTitle && plan.hookTitle.trim()) || fallbackPlan.hookTitle,
             captions: syncedCaptions,
             transcript: realTranscript,
             speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
@@ -656,7 +688,7 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
 
       const hasRealSpeech = realTranscript.length > 2;
       if (
-        !hasRealSpeech &&
+        (!hasRealSpeech || promptRequestsVoiceover) &&
         features.autoVoiceover &&
         finalPlan.voiceoverScript &&
         finalPlan.voiceoverScript.trim().length > 3
@@ -711,7 +743,6 @@ Write voiceoverScript only if there is NO spoken transcript; otherwise set voice
         }
       }
 
-      const lowerPrompt = prompt.trim().toLowerCase();
       const promptRequestsTransitionSfx =
         /(ووش|whoosh|مؤثرات صوتي|مؤثر صوتي|أصوات انتقال|صوت انتقال|اصوات انتقال|sfx|transition sound|sound effect)/i.test(
           lowerPrompt
