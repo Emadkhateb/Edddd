@@ -66,7 +66,8 @@ function applyGpuColorOverlays(
   clip: VideoClip,
   w: number,
   h: number,
-  seed: number
+  seed: number,
+  fastPlayback = false
 ) {
   const g = clip.grade;
 
@@ -120,8 +121,8 @@ function applyGpuColorOverlays(
     ctx.restore();
   }
 
-  // Subtle deterministic film grain speckles (pure GPU composite, never reads pixels)
-  if (g.grain > 0) {
+  // Subtle deterministic film grain speckles (skip during live playback to preserve locked 60fps on mobile)
+  if (g.grain > 0 && !fastPlayback) {
     const alpha = Math.min(0.16, (g.grain / 100) * 0.16);
     const count = Math.min(180, Math.round((g.grain / 100) * 180));
     let rng = (Math.floor(seed * 997) ^ 0x5f3759df) >>> 0;
@@ -182,7 +183,8 @@ function drawTransformedMedia(
   clip: VideoClip,
   w: number,
   h: number,
-  localProgress: number
+  localProgress: number,
+  fastPlayback = false
 ) {
   const mw = media instanceof HTMLVideoElement ? media.videoWidth || w : media.naturalWidth || w;
   const mh = media instanceof HTMLVideoElement ? media.videoHeight || h : media.naturalHeight || h;
@@ -254,23 +256,40 @@ function drawTransformedMedia(
     clip.motion.fitMode === 'contain' || aspectMismatch > 0.22;
 
   if (useBlurredContain) {
-    // Pass 1: Elegant GPU-blurred cover fill background ("Blur Pillars" / Letterbox blur)
+    // Pass 1: Silky-smooth Blur Pillars via tiny low-res offscreen canvas (100x faster than full-res Gaussian blur)
     const bgRatio = Math.max(w / mw, h / mh) * 1.08;
     const bgW = mw * bgRatio;
     const bgH = mh * bgRatio;
     ctx.save();
     ctx.fillStyle = '#090A0F';
     ctx.fillRect(0, 0, w, h);
-    if (typeof ctx.filter === 'string') {
-      ctx.filter = 'blur(24px) brightness(0.56) saturate(1.18)';
+
+    const blurW = Math.max(24, Math.min(80, Math.round(w * 0.08)));
+    const blurH = Math.max(24, Math.min(80, Math.round(h * 0.08)));
+    const tiny = getOffscreen(7, blurW, blurH);
+    const tCtx = tiny.getContext('2d');
+    if (tCtx) {
+      tCtx.clearRect(0, 0, blurW, blurH);
+      const sx = ((w - bgW) / 2) * (blurW / w);
+      const sy = ((h - bgH) / 2) * (blurH / h);
+      const sw = bgW * (blurW / w);
+      const sh = bgH * (blurH / h);
+      if (!fastPlayback && typeof tCtx.filter === 'string') {
+        tCtx.filter = 'blur(3px) brightness(0.62) saturate(1.18)';
+      }
+      tCtx.drawImage(media, sx, sy, sw, sh);
+      tCtx.filter = 'none';
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'low';
+      ctx.drawImage(tiny, 0, 0, w, h);
+    } else {
+      ctx.drawImage(media, (w - bgW) / 2, (h - bgH) / 2, bgW, bgH);
     }
-    ctx.drawImage(media, (w - bgW) / 2, (h - bgH) / 2, bgW, bgH);
-    ctx.filter = 'none';
-    ctx.fillStyle = 'rgba(9, 10, 15, 0.24)';
+    ctx.fillStyle = fastPlayback ? 'rgba(9, 10, 15, 0.42)' : 'rgba(9, 10, 15, 0.24)';
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
 
-    // Pass 2: Sharp centered video using object-fit: contain with subtle depth shadow
+    // Pass 2: Sharp centered video using object-fit: contain (skip expensive shadowBlur during live playback)
     const containRatio = Math.min(w / mw, h / mh);
     const drawW = mw * containRatio;
     const drawH = mh * containRatio;
@@ -280,8 +299,13 @@ function drawTransformedMedia(
       ctx.rotate((rotDeg * Math.PI) / 180);
     }
     ctx.scale(scale, scale);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    ctx.shadowBlur = 28;
+    if (!fastPlayback) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 28;
+    } else {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.fillRect(-drawW / 2 - 2, -drawH / 2 - 2, drawW + 4, drawH + 4);
+    }
     ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
     return;
@@ -392,14 +416,14 @@ function renderClipToOffscreen(
   if (applyGrade) {
     oCtx.filter = buildFastCssFilter(clip);
   }
-  drawTransformedMedia(oCtx, media, clip, w, h, progress);
+  drawTransformedMedia(oCtx, media, clip, w, h, progress, fastPlayback);
   oCtx.filter = 'none';
 
   if (applyGrade) {
     if (clip.chromaKey.enabled) {
       applyChromaKeySafely(oCtx, clip, w, h);
     }
-    applyGpuColorOverlays(oCtx, clip, w, h, timelineTime);
+    applyGpuColorOverlays(oCtx, clip, w, h, timelineTime, fastPlayback);
     drawVignette(oCtx, w, h, clip.grade.vignette);
   }
   oCtx.restore();
@@ -1511,18 +1535,26 @@ function drawFramePass(
       if (inTransition && prevClip) {
         const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
         const prevMedia = mediaMap.get(prevClip.id) || mediaMap.get(prevClip.src);
-        const prevCanvas = prevMedia
-          ? renderClipToOffscreen(
-              prevClip,
-              prevMedia,
-              w,
-              h,
-              prevClip.start + prevClip.duration - 0.02,
-              applyGrade,
-              1,
-              fastPlayback
-            )
-          : null;
+        const sameLiveVideo =
+          fastPlayback &&
+          prevClip.kind === 'video' &&
+          activeClip.kind === 'video' &&
+          prevClip.src === activeClip.src &&
+          prevMedia === media;
+        const prevCanvas = sameLiveVideo
+          ? currentCanvas
+          : prevMedia
+            ? renderClipToOffscreen(
+                prevClip,
+                prevMedia,
+                w,
+                h,
+                prevClip.start + prevClip.duration - 0.02,
+                applyGrade,
+                1,
+                fastPlayback
+              )
+            : null;
 
         if (prevCanvas) {
           ctx.drawImage(prevCanvas, 0, 0, w, h);
@@ -1601,7 +1633,7 @@ function drawFramePass(
           ctx.drawImage(currentCanvas, -(1 - eased) * w, 0, w, h);
         } else if (tr === 'whip-right' || tr === 'whip-left') {
           const dir = tr === 'whip-right' ? 1 : -1;
-          const blurAmt = Math.sin(t * Math.PI) * 14;
+          const blurAmt = Math.sin(t * Math.PI) * (fastPlayback ? 6 : 14);
           if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
           }
@@ -1609,7 +1641,7 @@ function drawFramePass(
           ctx.drawImage(currentCanvas, -dir * (1 - eased) * w, 0, w, h);
         } else if (tr === 'whip-up' || tr === 'whip-down') {
           const dir = tr === 'whip-up' ? -1 : 1;
-          const blurAmt = Math.sin(t * Math.PI) * 14;
+          const blurAmt = Math.sin(t * Math.PI) * (fastPlayback ? 6 : 14);
           if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
           }
@@ -1702,7 +1734,7 @@ function drawFramePass(
           ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
         } else if (tr === 'motion-blur') {
-          const b = Math.sin(t * Math.PI) * 18;
+          const b = Math.sin(t * Math.PI) * (fastPlayback ? 7 : 18);
           if (b > 0.5 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${b.toFixed(1)}px)`;
           }
@@ -1753,7 +1785,7 @@ function drawFramePass(
           ctx.fillRect(0, 0, barW, h);
           ctx.fillRect(w - barW, 0, barW, h);
         } else if (tr === 'lens-blur') {
-          const b = Math.sin(t * Math.PI) * 26;
+          const b = Math.sin(t * Math.PI) * (fastPlayback ? 8 : 26);
           if (b > 0.4 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${b.toFixed(1)}px)`;
           }
@@ -1769,7 +1801,7 @@ function drawFramePass(
           ctx.fillStyle = `rgba(255, 252, 240, ${(Math.pow(f, 0.85) * 0.96).toFixed(3)})`;
           ctx.fillRect(0, 0, w, h);
         } else if (tr === 'whip-zoom-in') {
-          const blurAmt = Math.sin(t * Math.PI) * 18;
+          const blurAmt = Math.sin(t * Math.PI) * (fastPlayback ? 7 : 18);
           if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
           }
@@ -1790,7 +1822,7 @@ function drawFramePass(
           ctx.drawImage(currentCanvas, -w / 2, -h / 2, w, h);
           ctx.restore();
         } else if (tr === 'whip-zoom-out') {
-          const blurAmt = Math.sin(t * Math.PI) * 18;
+          const blurAmt = Math.sin(t * Math.PI) * (fastPlayback ? 7 : 18);
           if (blurAmt > 0.5 && typeof ctx.filter === 'string') {
             ctx.filter = `blur(${blurAmt.toFixed(1)}px)`;
           }

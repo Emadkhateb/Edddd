@@ -424,7 +424,7 @@ export function EditorWorkspace({
     setLiveCanvasSize((prev) =>
       prev && prev.w === c.width && prev.h === c.height ? prev : { w: c.width, h: c.height }
     );
-  }, [canvasRef, propWidth, propHeight, renderTick, project.aspectRatio, project.clips, currentTime]);
+  }, [canvasRef, propWidth, propHeight, renderTick, project.aspectRatio, project.clips]);
 
   // Always follow the selected project aspect ratio immediately (propWidth/propHeight)
   const displayWidth = propWidth || liveCanvasSize?.w || 720;
@@ -456,18 +456,29 @@ export function EditorWorkspace({
     [project.clips]
   );
 
-  // Extract real sequential filmstrip thumbnails for video clips on Track 1
+  const requestedFilmstripSrcsRef = useRef<Set<string>>(new Set());
+  const track1VideoSrcKey = useMemo(
+    () =>
+      Array.from(
+        new Set(track1Clips.filter((c) => c.kind === 'video' && c.src).map((c) => c.src))
+      ).join('|'),
+    [track1Clips]
+  );
+
+  // Extract real sequential filmstrip thumbnails ONCE per source video — never during live playback!
   useEffect(() => {
+    if (isPlaying || !track1VideoSrcKey) return;
     let active = true;
-    const videoSrcs = Array.from(
-      new Set(track1Clips.filter((c) => c.kind === 'video' && c.src).map((c) => c.src))
-    );
+    const videoSrcs = track1VideoSrcKey.split('|').filter(Boolean);
     videoSrcs.forEach((src) => {
       const cached = getCachedFilmstrip(src);
       if (cached && cached.length > 0) {
         setFilmstripMap((prev) => (prev[src] ? prev : { ...prev, [src]: cached }));
+        requestedFilmstripSrcsRef.current.add(src);
         return;
       }
+      if (requestedFilmstripSrcsRef.current.has(src)) return;
+      requestedFilmstripSrcsRef.current.add(src);
       extractVideoFilmstrip(src, 1.5).then((frames) => {
         if (!active || frames.length === 0) return;
         setFilmstripMap((prev) => (prev[src] ? prev : { ...prev, [src]: frames }));
@@ -476,7 +487,7 @@ export function EditorWorkspace({
     return () => {
       active = false;
     };
-  }, [track1Clips]);
+  }, [track1VideoSrcKey, isPlaying]);
 
   const safeDuration = Math.max(duration, 4);
   const clampedZoom = Math.max(0.5, Math.min(4.0, zoom || 1));
@@ -1122,9 +1133,13 @@ export function EditorWorkspace({
                   width: `${fittedFrameSize.width}px`,
                   height: `${fittedFrameSize.height}px`,
                   aspectRatio: `${displayWidth} / ${displayHeight}`,
+                  willChange: 'transform',
+                  transform: 'translateZ(0)',
                 }
               : {
                   aspectRatio: `${displayWidth} / ${displayHeight}`,
+                  willChange: 'transform',
+                  transform: 'translateZ(0)',
                 }
           }
         >
@@ -1133,6 +1148,7 @@ export function EditorWorkspace({
             width={propWidth}
             height={propHeight}
             className="w-full h-full block"
+            style={{ willChange: 'transform', transform: 'translateZ(0)' }}
           />
 
           {project.clips.length === 0 && (

@@ -246,7 +246,10 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const lastActiveClipIdBySrcRef = useRef<Map<string, string>>(new Map());
+  const lastSeekTimeBySrcRef = useRef<Map<string, number>>(new Map());
+  const inFlightPlayBySrcRef = useRef<Set<string>>(new Set());
   const pendingSeekRef = useRef<boolean>(false);
+  const drawFrameRef = useRef<(time: number, playingOverride?: boolean) => void>(() => undefined);
   const audioElRef = useRef<HTMLMediaElement | null>(null);
   const audio2ElRef = useRef<HTMLMediaElement | null>(null);
   const synthRef = useRef<AmbientSynthEngine>(new AmbientSynthEngine());
@@ -459,6 +462,9 @@ export default function App() {
     lastSfxCueRef.current = null;
     firedSfxIdsRef.current.clear();
     firedMotionIdsRef.current.clear();
+    lastActiveClipIdBySrcRef.current.clear();
+    lastSeekTimeBySrcRef.current.clear();
+    inFlightPlayBySrcRef.current.clear();
     try {
       synthRef.current.stop();
     } catch {
@@ -699,6 +705,38 @@ export default function App() {
       const audio1ActiveNow =
         audio1AllowedNow && project.primaryAudioVisible !== false && !project.audio.muted;
 
+      const nowMs = performance.now();
+      const safePlayVideo = (src: string, vid: HTMLVideoElement) => {
+        if (!vid.paused || inFlightPlayBySrcRef.current.has(src)) return;
+        inFlightPlayBySrcRef.current.add(src);
+        vid.play().then(
+          () => {
+            inFlightPlayBySrcRef.current.delete(src);
+          },
+          () => {
+            inFlightPlayBySrcRef.current.delete(src);
+          }
+        );
+      };
+
+      const safeSeekVideo = (
+        src: string,
+        vid: HTMLVideoElement,
+        targetSec: number,
+        force = false
+      ) => {
+        if (!force && vid.seeking) return;
+        const lastSeekMs = lastSeekTimeBySrcRef.current.get(src) ?? 0;
+        if (!force && nowMs - lastSeekMs < 350) return;
+        if (!force && Math.abs(vid.currentTime - targetSec) < 0.15) return;
+        lastSeekTimeBySrcRef.current.set(src, nowMs);
+        try {
+          vid.currentTime = targetSec;
+        } catch {
+          // ignore seek before metadata
+        }
+      };
+
       activeClips.forEach((activeClip) => {
         activeVideoSrcs.add(activeClip.src);
         const vid = mediaMapRef.current.get(activeClip.src);
@@ -715,12 +753,15 @@ export default function App() {
           const prevClipObj =
             clipSwitched && prevClipId ? project.clips.find((c) => c.id === prevClipId) ?? null : null;
           const prevSpeed = prevClipObj ? Math.max(0.25, Math.min(4, prevClipObj.motion.speed || 1)) : 1;
+          const prevSourceEnd = prevClipObj
+            ? (prevClipObj.sourceIn || 0) + prevClipObj.duration * prevSpeed
+            : -1;
           const isContinuousFromPrev = Boolean(
             prevClipObj &&
               prevClipObj.kind === 'video' &&
               prevClipObj.src === activeClip.src &&
               Math.abs(activeClip.start - (prevClipObj.start + prevClipObj.duration)) < 0.15 &&
-              Math.abs((activeClip.sourceIn || 0) - ((prevClipObj.sourceIn || 0) + prevClipObj.duration * prevSpeed)) < 0.15
+              Math.abs((activeClip.sourceIn || 0) - prevSourceEnd) < 0.15
           );
           lastActiveClipIdBySrcRef.current.set(activeClip.src, activeClip.id);
 
@@ -743,35 +784,38 @@ export default function App() {
             }
             const explicitSeek = pendingSeekRef.current;
             const drift = Math.abs(vid.currentTime - safeTarget);
-            if (vid.paused || vid.ended) {
-              try {
-                if (explicitSeek || (clipSwitched && !isContinuousFromPrev) || drift > 0.22 || vid.ended) {
-                  vid.currentTime = safeTarget;
-                }
-              } catch {
-                // ignore seek before metadata
+
+            if (explicitSeek) {
+              // Explicit user scrub / loop restart — seek cleanly once
+              safeSeekVideo(activeClip.src, vid, safeTarget, true);
+              safePlayVideo(activeClip.src, vid);
+            } else if (clipSwitched && isContinuousFromPrev) {
+              // Adjacent clips from the same source video with continuous timing (< 0.15s):
+              // NEVER reset video.currentTime — let native hardware playback flow seamlessly!
+              if (vid.paused) safePlayVideo(activeClip.src, vid);
+            } else if (clipSwitched && !isContinuousFromPrev) {
+              // Real timeline jump (e.g., deleted long silence interval) — seek once only if jump >= 0.15s
+              if (drift >= 0.15) {
+                safeSeekVideo(activeClip.src, vid, safeTarget, false);
               }
-              vid.play().catch(() => undefined);
-            } else if (explicitSeek || (clipSwitched && !isContinuousFromPrev && drift > 0.22)) {
-              // Seek smoothly on the shared single <video> when crossing a non-continuous cut or explicit scrub
-              try {
-                vid.currentTime = safeTarget;
-              } catch {
-                // ignore
+              if (vid.paused || vid.ended) safePlayVideo(activeClip.src, vid);
+            } else if (vid.ended) {
+              safeSeekVideo(activeClip.src, vid, safeTarget, true);
+              safePlayVideo(activeClip.src, vid);
+            } else if (vid.paused) {
+              // Resume decoder without thrashing currentTime while an async seek is already running
+              if (!vid.seeking && drift > 0.6) {
+                safeSeekVideo(activeClip.src, vid, safeTarget, false);
               }
-              vid.play().catch(() => undefined);
-            } else if (drift > 1.8) {
-              // Desync safety recovery (prevents drifting across long cut timelines)
-              try {
-                vid.currentTime = safeTarget;
-              } catch {
-                // ignore
-              }
+              safePlayVideo(activeClip.src, vid);
+            } else if (drift > 2.0 && !vid.seeking) {
+              // Emergency desync recovery only for extreme drift (> 2s)
+              safeSeekVideo(activeClip.src, vid, safeTarget, false);
             }
           } else {
             if (!vid.paused) vid.pause();
             vid.muted = true;
-            if (Math.abs(vid.currentTime - safeTarget) > 0.08) {
+            if (Math.abs(vid.currentTime - safeTarget) > 0.08 && !vid.seeking) {
               try {
                 vid.currentTime = safeTarget;
               } catch {
@@ -813,13 +857,17 @@ export default function App() {
     [project, compareSplit, copy.compareOriginal, copy.compareGraded, safeZoneLabel, locale, soloAudioSlot]
   );
 
-  // Draw immediately on scrub/edit; avoid triggering expensive React Scope re-renders on every playback frame
+  // Keep drawFrameRef updated so requestAnimationFrame paints directly without blocking on React renders
   useEffect(() => {
+    drawFrameRef.current = drawFrame;
+  }, [drawFrame]);
+
+  // Draw immediately on scrub/edit/pause; during active playback the rAF loop owns Canvas drawing directly
+  useEffect(() => {
+    if (isPlaying) return;
     timeRef.current = currentTime;
-    drawFrame(currentTime, isPlaying);
-    if (!isPlaying) {
-      setRenderTick((t) => t + 1);
-    }
+    drawFrame(currentTime, false);
+    setRenderTick((t) => t + 1);
   }, [currentTime, isPlaying, project, compareSplit, activeTab, drawFrame]);
 
   // Keep live caption & SFX refs fresh without restarting the playback loop
@@ -910,6 +958,10 @@ export default function App() {
 
     let rafId = 0;
     let lastTs = performance.now();
+    let lastUiSyncTs = 0;
+
+    // Immediately kick off the first painted frame so playback starts without waiting a render cycle
+    drawFrameRef.current(timeRef.current, true);
 
     const loop = (now: number) => {
       const dt = Math.min(0.08, (now - lastTs) / 1000) * playbackSpeedRef.current;
@@ -1073,7 +1125,13 @@ export default function App() {
       }
 
       timeRef.current = next;
-      setCurrentTime(next);
+      // Draw directly onto the Canvas every single rAF tick without waiting for React or onseeked!
+      drawFrameRef.current(next, true);
+      // Throttle React UI clock/playhead updates to ~25fps so component tree re-renders never stall playback
+      if (now - lastUiSyncTs >= 40 || next >= rangeEnd || next === rangeStart) {
+        lastUiSyncTs = now;
+        setCurrentTime(next);
+      }
       rafId = requestAnimationFrame(loop);
     };
 
@@ -1772,8 +1830,8 @@ export default function App() {
 
         if (clip.kind === 'video' && canAutoSplit && clip.duration >= splitThreshold) {
           const segCount = Math.min(maxSegs, Math.max(3, Math.round(clip.duration / targetSegDur)));
-          // Never punch blind 0.22s holes when an uncut audio track is playing from 0s (causes early captions + lip drift!)
-          const silenceTrim = allowTimelineSilenceCut ? 0.22 : 0;
+          // Keep fallback dynamic splits strictly continuous (zero artificial gaps) so <video> never seeks/stutters
+          const silenceTrim = 0;
           const totalGap = silenceTrim * (segCount - 1);
           const usableTotal = Math.max(segCount * 1.6, clip.duration - totalGap);
           const segDur = Number((usableTotal / segCount).toFixed(2));
@@ -2218,6 +2276,8 @@ export default function App() {
       resumeSfxPreviewCtx();
       resumeCaptionSfxCtx();
       lastActiveClipIdBySrcRef.current.clear();
+      lastSeekTimeBySrcRef.current.clear();
+      inFlightPlayBySrcRef.current.clear();
       setInPoint(null);
       setOutPoint(null);
       commitProject((prev) => {
@@ -3957,10 +4017,12 @@ export default function App() {
           onSeek={(t) => {
             const clamped = Math.max(0, Math.min(duration, t));
             if (Math.abs(clamped - timeRef.current) < 0.005) return;
+            timeRef.current = clamped;
             pendingSeekRef.current = true;
             firedSfxIdsRef.current.clear();
             firedMotionIdsRef.current.clear();
             setCurrentTime(clamped);
+            drawFrameRef.current(clamped, isPlayingRef.current);
           }}
           onUndo={handleUndo}
           onRedo={handleRedo}
