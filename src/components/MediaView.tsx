@@ -98,6 +98,7 @@ export function MediaView({
                     <img
                       src={asset.src}
                       alt={asset.name}
+                      crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />

@@ -119,6 +119,13 @@ export function closeSfxPreviewCtx(): void {
   }
 }
 
+export function resumeSfxPreviewCtx(): void {
+  const ctx = getPreviewCtx();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => undefined);
+  }
+}
+
 function getLongNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const cached = noiseCache.get(ctx);
   if (cached) return cached;

@@ -268,11 +268,15 @@ export function exportProjectJSON(project: ProjectState) {
 }
 
 export function exportCurrentFramePNG(canvas: HTMLCanvasElement, projectTitle: string) {
-  canvas.toBlob((blob) => {
-    if (blob) {
-      triggerDownload(blob, `${slugify(projectTitle)}-frame.png`);
-    }
-  }, 'image/png');
+  try {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        triggerDownload(blob, `${slugify(projectTitle)}-frame.png`);
+      }
+    }, 'image/png');
+  } catch {
+    // Gracefully ignore SecurityError if canvas contains cross-origin media without CORS headers.
+  }
 }
 
 function pickRecorderMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
@@ -305,7 +309,7 @@ function getExtFromMime(mime: string, fallback: 'mp4' | 'webm'): 'mp4' | 'webm' 
 }
 
 function applyCrossOriginIfNeeded(el: HTMLMediaElement | HTMLImageElement, src: string) {
-  if (!src.startsWith('blob:') && !src.startsWith('data:')) {
+  if (!src.startsWith('data:')) {
     el.crossOrigin = 'anonymous';
   }
 }

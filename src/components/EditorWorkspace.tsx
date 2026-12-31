@@ -426,8 +426,9 @@ export function EditorWorkspace({
     );
   }, [canvasRef, propWidth, propHeight, renderTick, project.aspectRatio, project.clips, currentTime]);
 
-  const displayWidth = liveCanvasSize?.w || propWidth;
-  const displayHeight = liveCanvasSize?.h || propHeight;
+  // Always follow the selected project aspect ratio immediately (propWidth/propHeight)
+  const displayWidth = propWidth || liveCanvasSize?.w || 720;
+  const displayHeight = propHeight || liveCanvasSize?.h || 1280;
 
   const fittedFrameSize = useMemo(() => {
     const mediaRatio = Math.max(0.1, displayWidth / Math.max(1, displayHeight));
@@ -1530,6 +1531,7 @@ export function EditorWorkspace({
                                   key={i}
                                   src={extractedFrames[srcIdx]}
                                   alt=""
+                                  crossOrigin="anonymous"
                                   draggable={false}
                                   className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 select-none pointer-events-none"
                                 />
@@ -1543,6 +1545,7 @@ export function EditorWorkspace({
                                 key={i}
                                 src={fallbackThumb}
                                 alt=""
+                                crossOrigin="anonymous"
                                 draggable={false}
                                 className="w-[36px] shrink-0 h-full object-cover border-r border-black/25 brightness-90 select-none pointer-events-none"
                               />

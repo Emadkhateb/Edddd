@@ -70,7 +70,12 @@ import {
   getProjectDuration,
   renderProjectFrame,
 } from './utils/canvasRenderer';
-import { closeCaptionSfxCtx, previewCaptionSfx, resolveCaptionSfxCue } from './utils/captionSfx';
+import {
+  closeCaptionSfxCtx,
+  previewCaptionSfx,
+  resolveCaptionSfxCue,
+  resumeCaptionSfxCtx,
+} from './utils/captionSfx';
 import { buildVoiceoverCaptionLines } from './utils/geminiTts';
 import {
   idbGet,
@@ -84,6 +89,7 @@ import {
   getTimelineCutPoints,
   isSfxAtCutPoint,
   previewLibrarySfx,
+  resumeSfxPreviewCtx,
 } from './utils/sfxLibrary';
 import {
   exportCMX3600EDL,
@@ -559,21 +565,49 @@ export default function App() {
       return;
     }
     if (project.audio.src && project.primaryAudioVisible !== false) {
+      let created = false;
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
         detachMediaElement(audioElRef.current);
         const mediaEl = document.createElement('video');
-        mediaEl.src = project.audio.src;
+        mediaEl.crossOrigin = 'anonymous';
         mediaEl.playsInline = true;
         mediaEl.preload = 'metadata';
+        mediaEl.src = project.audio.src;
         audioElRef.current = mediaEl;
+        created = true;
       }
-      audioElRef.current.muted = project.audio.muted;
-      audioElRef.current.volume = project.audio.muted ? 0 : project.audio.volume;
+      const el = audioElRef.current;
+      el.muted = project.audio.muted;
+      el.volume = project.audio.muted ? 0 : project.audio.volume;
+      if (created && isPlayingRef.current && !project.audio.muted) {
+        const sharesTrack1Vid = project.clips.some(
+          (c) =>
+            (c.track ?? 1) === 1 &&
+            c.kind === 'video' &&
+            c.src === project.audio.src &&
+            timeRef.current >= c.start &&
+            timeRef.current < c.start + c.duration
+        );
+        if (!sharesTrack1Vid) {
+          const target = Math.max(0, timeRef.current - project.audio.start);
+          const startSynced = () => {
+            if (!isPlayingRef.current || audioElRef.current !== el) return;
+            try {
+              el.currentTime = target;
+            } catch {
+              // ignore seek before ready
+            }
+            el.play().catch(() => undefined);
+          };
+          el.addEventListener('canplay', startSynced, { once: true });
+          startSynced();
+        }
+      }
     } else {
       detachMediaElement(audioElRef.current);
       if (!project.audio.src) audioElRef.current = null;
     }
-  }, [activeTab, project.audio.src, project.audio.volume, project.audio.muted, project.primaryAudioVisible]);
+  }, [activeTab, project.audio.src, project.audio.start, project.audio.volume, project.audio.muted, project.primaryAudioVisible, project.clips]);
 
   // Sync HTMLMediaElement for audio track 2 (simultaneous secondary track)
   useEffect(() => {
@@ -583,21 +617,39 @@ export default function App() {
       return;
     }
     if (project.audio2?.src) {
+      let created = false;
       if (!audio2ElRef.current || audio2ElRef.current.src !== project.audio2.src) {
         detachMediaElement(audio2ElRef.current);
         const mediaEl = document.createElement('video');
-        mediaEl.src = project.audio2.src;
+        mediaEl.crossOrigin = 'anonymous';
         mediaEl.playsInline = true;
         mediaEl.preload = 'metadata';
+        mediaEl.src = project.audio2.src;
         audio2ElRef.current = mediaEl;
+        created = true;
       }
-      audio2ElRef.current.muted = project.audio2.muted;
-      audio2ElRef.current.volume = project.audio2.muted ? 0 : project.audio2.volume;
+      const el = audio2ElRef.current;
+      el.muted = project.audio2.muted;
+      el.volume = project.audio2.muted ? 0 : project.audio2.volume;
+      if (created && isPlayingRef.current && !project.audio2.muted) {
+        const audio2Start = project.audio2.start;
+        const startSynced = () => {
+          if (!isPlayingRef.current || audio2ElRef.current !== el) return;
+          try {
+            el.currentTime = Math.max(0, timeRef.current - audio2Start);
+          } catch {
+            // ignore seek before ready
+          }
+          el.play().catch(() => undefined);
+        };
+        el.addEventListener('canplay', startSynced, { once: true });
+        startSynced();
+      }
     } else {
       detachMediaElement(audio2ElRef.current);
       audio2ElRef.current = null;
     }
-  }, [activeTab, project.audio2?.src, project.audio2?.volume, project.audio2?.muted]);
+  }, [activeTab, project.audio2?.src, project.audio2?.start, project.audio2?.volume, project.audio2?.muted]);
 
   // Safe zone localized label
   const safeZoneLabel = useMemo(() => {
@@ -690,24 +742,26 @@ export default function App() {
               vid.playbackRate = clipRate;
             }
             const explicitSeek = pendingSeekRef.current;
-            if (vid.paused) {
+            const drift = Math.abs(vid.currentTime - safeTarget);
+            if (vid.paused || vid.ended) {
               try {
-                if (explicitSeek || (clipSwitched && !isContinuousFromPrev) || Math.abs(vid.currentTime - safeTarget) > 0.35) {
+                if (explicitSeek || (clipSwitched && !isContinuousFromPrev) || drift > 0.22 || vid.ended) {
                   vid.currentTime = safeTarget;
                 }
               } catch {
                 // ignore seek before metadata
               }
               vid.play().catch(() => undefined);
-            } else if (explicitSeek || (clipSwitched && !isContinuousFromPrev && Math.abs(vid.currentTime - safeTarget) > 0.35)) {
-              // Seek only on explicit scrub or non-continuous cut (never interrupt direct same-source continuation!)
+            } else if (explicitSeek || (clipSwitched && !isContinuousFromPrev && drift > 0.22)) {
+              // Seek smoothly on the shared single <video> when crossing a non-continuous cut or explicit scrub
               try {
                 vid.currentTime = safeTarget;
               } catch {
                 // ignore
               }
-            } else if (Math.abs(vid.currentTime - safeTarget) > 3.0) {
-              // Extreme desync recovery only (prevents 3-second MP4 keyframe snap-back!)
+              vid.play().catch(() => undefined);
+            } else if (drift > 1.8) {
+              // Desync safety recovery (prevents drifting across long cut timelines)
               try {
                 vid.currentTime = safeTarget;
               } catch {
@@ -790,6 +844,9 @@ export default function App() {
       });
       return;
     }
+
+    resumeSfxPreviewCtx();
+    resumeCaptionSfxCtx();
 
     const audio1Allowed = soloAudioSlot === null || soloAudioSlot === 1;
     const audio2Allowed = soloAudioSlot === null || soloAudioSlot === 2;
@@ -923,10 +980,21 @@ export default function App() {
             audioElRef.current.playbackRate = playbackSpeedRef.current;
           }
           if (next >= project.audio.start && next < audioEnd) {
+            const targetA1 = Math.max(0, next - project.audio.start);
             audioElRef.current.volume = envVol;
-            if (audioElRef.current.paused) {
-              audioElRef.current.currentTime = Math.max(0, next - project.audio.start);
+            if (audioElRef.current.paused || audioElRef.current.ended) {
+              try {
+                audioElRef.current.currentTime = targetA1;
+              } catch {
+                // ignore seek before ready
+              }
               audioElRef.current.play().catch(() => undefined);
+            } else if (Math.abs(audioElRef.current.currentTime - targetA1) > 0.35) {
+              try {
+                audioElRef.current.currentTime = targetA1;
+              } catch {
+                // ignore seek error
+              }
             }
           } else if (!audioElRef.current.paused) {
             audioElRef.current.pause();
@@ -945,10 +1013,21 @@ export default function App() {
           audio2ElRef.current.playbackRate = playbackSpeedRef.current;
         }
         if (next >= audio2.start && next < audio2End) {
+          const targetA2 = Math.max(0, next - audio2.start);
           audio2ElRef.current.volume = envVol2;
-          if (audio2ElRef.current.paused) {
-            audio2ElRef.current.currentTime = Math.max(0, next - audio2.start);
+          if (audio2ElRef.current.paused || audio2ElRef.current.ended) {
+            try {
+              audio2ElRef.current.currentTime = targetA2;
+            } catch {
+              // ignore seek before ready
+            }
             audio2ElRef.current.play().catch(() => undefined);
+          } else if (Math.abs(audio2ElRef.current.currentTime - targetA2) > 0.35) {
+            try {
+              audio2ElRef.current.currentTime = targetA2;
+            } catch {
+              // ignore seek error
+            }
           }
         } else if (!audio2ElRef.current.paused) {
           audio2ElRef.current.pause();
@@ -1472,7 +1551,11 @@ export default function App() {
       showSafeZone: false,
       compareSplit: null,
     });
-    return off.toDataURL('image/jpeg', 0.8);
+    try {
+      return off.toDataURL('image/jpeg', 0.8);
+    } catch {
+      return null;
+    }
   }, [project]);
 
   // Apply AI Voiceover directly onto Timeline Audio Track
@@ -1620,9 +1703,15 @@ export default function App() {
         features.autoMotion ||
         features.autoCutSilence;
 
-      // Check if an uncut real audio track (e.g. extracted video audio) already drives timeline time 1:1 from 0s
+      // Check if Track 1 audio is an EXTERNAL file vs embedded audio from the primary video clip
       const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
-      const allowTimelineSilenceCut = features.autoCutSilence && !hasExistingRealAudio;
+      const firstTrack1VideoSrc = track1Clips.find((c) => c.kind === 'video')?.src || null;
+      const audioMatchesPrimaryVideo = Boolean(
+        hasExistingRealAudio && firstTrack1VideoSrc && project.audio.src === firstTrack1VideoSrc
+      );
+      const hasExternalAudio = hasExistingRealAudio && !audioMatchesPrimaryVideo;
+      // Allow real silence cutting on imported videos whose audio plays natively through the shared <video> decoder!
+      const allowTimelineSilenceCut = features.autoCutSilence && !hasExternalAudio;
 
       // Expand any long video clip into crisp dynamic scenes across its REAL sourceDuration
       const expanded: { clip: VideoClip; edit?: NonNullable<AutoEditPlan['clipEdits']>[number]; segSourceIn: number; segDur: number }[] = [];
@@ -1841,12 +1930,12 @@ export default function App() {
           ? plan.captions.filter((c) => c && typeof c.text === 'string' && c.text.trim())
           : [];
 
-      // Map source audio timestamps onto timeline time WITHOUT ever compressing timestamps earlier!
-      // When Audio 1 plays uncut from 0s, source time === timeline time 1:1.
-      // When video clips carry their own embedded audio after silence cuts, map piecewise through clip.sourceIn.
+      // When Gemini 2.5 Flash already transcribed the post-cut stitched audio (plan.captionsAlreadyPostCut),
+      // its timestamps already match 0.00s..totalLen 1:1 with ZERO drift!
+      // Otherwise map source timestamps piecewise through clip.sourceIn and skip removed silence gaps.
       const primarySrcName = updatedTrack1[0]?.src || '';
-      const mapSourceTimeToTimeline = (srcT: number): number => {
-        if (hasExistingRealAudio || !primarySrcName) return srcT;
+      const mapSourceTimeToTimeline = (srcT: number): number | null => {
+        if (plan.captionsAlreadyPostCut || hasExternalAudio || !primarySrcName) return srcT;
         const matchingClips = updatedTrack1.filter((c) => c.src === primarySrcName);
         if (!matchingClips.length) return srcT;
         for (const c of matchingClips) {
@@ -1856,27 +1945,34 @@ export default function App() {
             return c.start + (srcT - sIn);
           }
           if (srcT < sIn) {
-            // Landed inside a cut silence interval — snap to start of next voiced clip
-            return c.start;
+            // Fell strictly inside a deleted silence interval
+            return null;
           }
         }
-        const last = matchingClips[matchingClips.length - 1];
-        return Math.min(totalLen, last.start + last.duration);
+        return null;
       };
 
       const maxCaptionEnd = totalLen;
       const baseCaptions: CaptionItem[] =
         rawCaptions.length > 0
           ? rawCaptions
-              .map((c, i) => {
+              .map((c, i): CaptionItem | null => {
                 const hasRealTiming =
                   typeof c.start === 'number' && typeof c.end === 'number' && c.end > c.start + 0.08;
-                const mappedStart = hasRealTiming
+                let mappedStart: number | null = hasRealTiming
                   ? mapSourceTimeToTimeline(c.start)
                   : (i * maxCaptionEnd) / rawCaptions.length;
-                const mappedEnd = hasRealTiming
+                let mappedEnd: number | null = hasRealTiming
                   ? mapSourceTimeToTimeline(c.end)
                   : ((i + 1) * maxCaptionEnd) / rawCaptions.length - 0.05;
+
+                // If one boundary landed in a deleted silence gap, clamp to the nearest kept clip edge
+                if (hasRealTiming && mappedStart === null && mappedEnd !== null) {
+                  mappedStart = Math.max(0, mappedEnd - 0.65);
+                } else if (hasRealTiming && mappedEnd === null && mappedStart !== null) {
+                  mappedEnd = Math.min(maxCaptionEnd, mappedStart + 0.85);
+                }
+                if (mappedStart === null || mappedEnd === null) return null;
                 const start = Number(Math.max(0, Math.min(maxCaptionEnd - 0.2, mappedStart)).toFixed(3));
                 const end = Number(Math.max(start + 0.24, Math.min(maxCaptionEnd, mappedEnd)).toFixed(3));
                 const resolvedStyle = (
@@ -1907,7 +2003,7 @@ export default function App() {
                   highlightColor: resolvedHighlight,
                 };
               })
-              .filter((c) => c.end > c.start + 0.05)
+              .filter((c): c is CaptionItem => Boolean(c && c.end > c.start + 0.05))
           : [];
 
       // Keep captions strictly non-overlapping after mapping
@@ -2119,6 +2215,8 @@ export default function App() {
         }
       }
 
+      resumeSfxPreviewCtx();
+      resumeCaptionSfxCtx();
       lastActiveClipIdBySrcRef.current.clear();
       setInPoint(null);
       setOutPoint(null);
@@ -2381,6 +2479,7 @@ export default function App() {
       if (isVideo) {
         dur = await new Promise<number>((resolve) => {
           const el = document.createElement('video');
+          el.crossOrigin = 'anonymous';
           el.preload = 'metadata';
           el.onloadedmetadata = () => resolve(Number((el.duration || 5).toFixed(2)));
           el.onerror = () => resolve(5);
@@ -4276,6 +4375,7 @@ export default function App() {
         locale={locale}
         initialPrompt={aiInitialPrompt}
         initialPresetId={aiInitialPresetId}
+        onAspectChange={(ratio) => commitProject((prev) => ({ ...prev, aspectRatio: ratio }))}
         onClose={() => {
           setAutoEditOpen(false);
           setAiInitialPresetId(null);
@@ -4295,6 +4395,7 @@ export default function App() {
           if (isVideo) {
             const meta = await new Promise<{ dur: number; w?: number; h?: number }>((resolve) => {
               const el = document.createElement('video');
+              el.crossOrigin = 'anonymous';
               el.preload = 'metadata';
               el.onloadedmetadata = () =>
                 resolve({
@@ -4363,6 +4464,7 @@ export default function App() {
             if (isVideo) {
               const meta = await new Promise<{ dur: number; w?: number; h?: number }>((resolve) => {
                 const el = document.createElement('video');
+                el.crossOrigin = 'anonymous';
                 el.preload = 'metadata';
                 el.onloadedmetadata = () =>
                   resolve({

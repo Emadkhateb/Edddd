@@ -34,6 +34,13 @@ export function closeCaptionSfxCtx(): void {
   }
 }
 
+export function resumeCaptionSfxCtx(): void {
+  const ctx = getPreviewAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => undefined);
+  }
+}
+
 function getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const existing = noiseBufferCache.get(ctx);
   if (existing) return existing;

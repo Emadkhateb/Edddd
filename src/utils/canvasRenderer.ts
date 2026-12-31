@@ -36,11 +36,16 @@ function getOffscreen(slot: number, w: number, h: number): HTMLCanvasElement {
 function buildFastCssFilter(clip: VideoClip): string {
   const g = clip.grade;
   const parts: string[] = [];
-  if (g.exposure !== 0) {
-    parts.push(`brightness(${Math.max(0.15, Math.pow(2, g.exposure / 75)).toFixed(3)})`);
+  const exposureBrightness = Math.pow(2, g.exposure / 72);
+  const toneBalance = (g.shadows * 0.0022) + (g.highlights * 0.0018);
+  const combinedBrightness = Math.max(0.15, Math.min(2.8, exposureBrightness + toneBalance));
+  if (Math.abs(combinedBrightness - 1) > 0.005) {
+    parts.push(`brightness(${combinedBrightness.toFixed(3)})`);
   }
-  if (g.contrast !== 0) {
-    parts.push(`contrast(${Math.max(0.2, (g.contrast + 100) / 100).toFixed(3)})`);
+  const contrastRaw = (g.contrast + 100) / 100;
+  const contrastFactor = Math.max(0.2, Math.pow(Math.max(0.1, contrastRaw), 1.15) - g.fade * 0.0018);
+  if (Math.abs(contrastFactor - 1) > 0.005) {
+    parts.push(`contrast(${contrastFactor.toFixed(3)})`);
   }
   if (g.saturation !== 0) {
     parts.push(`saturate(${Math.max(0, (g.saturation + 100) / 100).toFixed(3)})`);
@@ -54,6 +59,85 @@ function buildFastCssFilter(clip: VideoClip): string {
     parts.push(`hue-rotate(${(g.tint * 0.25).toFixed(1)}deg)`);
   }
   return parts.length > 0 ? parts.join(' ') : 'none';
+}
+
+function applyGpuColorOverlays(
+  ctx: CanvasRenderingContext2D,
+  clip: VideoClip,
+  w: number,
+  h: number,
+  seed: number
+) {
+  const g = clip.grade;
+
+  // Temperature warmth / coolness via GPU soft-light blending (zero getImageData)
+  if (g.temperature !== 0) {
+    const tAmt = Math.min(0.32, Math.abs(g.temperature) / 260);
+    ctx.save();
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle =
+      g.temperature > 0
+        ? `rgba(255, 178, 92, ${tAmt.toFixed(3)})`
+        : `rgba(104, 174, 255, ${tAmt.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Green / Magenta tint balance via GPU soft-light blending
+  if (g.tint !== 0) {
+    const tintAmt = Math.min(0.24, Math.abs(g.tint) / 300);
+    ctx.save();
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle =
+      g.tint > 0
+        ? `rgba(235, 118, 212, ${tintAmt.toFixed(3)})`
+        : `rgba(98, 224, 152, ${tintAmt.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Shadow lift / highlight rolloff approximation via GPU overlay
+  if (g.shadows > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `rgba(38, 42, 54, ${Math.min(0.36, g.shadows / 240).toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  } else if (g.shadows < 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgba(22, 24, 30, ${Math.min(0.32, Math.abs(g.shadows) / 260).toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Matte fade (lifted blacks)
+  if (g.fade > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `rgba(28, 32, 39, ${Math.min(0.45, (g.fade / 100) * 0.45).toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Subtle deterministic film grain speckles (pure GPU composite, never reads pixels)
+  if (g.grain > 0) {
+    const alpha = Math.min(0.16, (g.grain / 100) * 0.16);
+    const count = Math.min(180, Math.round((g.grain / 100) * 180));
+    let rng = (Math.floor(seed * 997) ^ 0x5f3759df) >>> 0;
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    for (let i = 0; i < count; i++) {
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      const gx = (rng % 1000) * 0.001 * w;
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      const gy = (rng % 1000) * 0.001 * h;
+      const bright = (rng & 1) === 0 ? 255 : 0;
+      ctx.fillStyle = `rgba(${bright},${bright},${bright},${alpha.toFixed(3)})`;
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+    ctx.restore();
+  }
 }
 
 export function getClipProgress(clip: VideoClip, timelineTime: number): number {
@@ -88,20 +172,8 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
-function hasPixelGrade(clip: VideoClip): boolean {
-  const g = clip.grade;
-  return (
-    g.exposure !== 0 ||
-    g.contrast !== 0 ||
-    g.highlights !== 0 ||
-    g.shadows !== 0 ||
-    g.saturation !== 0 ||
-    g.temperature !== 0 ||
-    g.tint !== 0 ||
-    g.fade !== 0 ||
-    g.grain !== 0 ||
-    clip.chromaKey.enabled
-  );
+function hasChromaKey(clip: VideoClip): boolean {
+  return Boolean(clip.chromaKey.enabled);
 }
 
 function drawTransformedMedia(
@@ -175,15 +247,54 @@ function drawTransformedMedia(
     rotDeg += Math.sin(sec * 1.9) * 0.85 * intensity;
   }
 
+  const srcRatio = mw / Math.max(1, mh);
+  const canvasRatio = w / Math.max(1, h);
+  const aspectMismatch = Math.abs(srcRatio - canvasRatio) / Math.max(srcRatio, canvasRatio);
+  const useBlurredContain =
+    clip.motion.fitMode === 'contain' || aspectMismatch > 0.22;
+
+  if (useBlurredContain) {
+    // Pass 1: Elegant GPU-blurred cover fill background ("Blur Pillars" / Letterbox blur)
+    const bgRatio = Math.max(w / mw, h / mh) * 1.08;
+    const bgW = mw * bgRatio;
+    const bgH = mh * bgRatio;
+    ctx.save();
+    ctx.fillStyle = '#090A0F';
+    ctx.fillRect(0, 0, w, h);
+    if (typeof ctx.filter === 'string') {
+      ctx.filter = 'blur(24px) brightness(0.56) saturate(1.18)';
+    }
+    ctx.drawImage(media, (w - bgW) / 2, (h - bgH) / 2, bgW, bgH);
+    ctx.filter = 'none';
+    ctx.fillStyle = 'rgba(9, 10, 15, 0.24)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // Pass 2: Sharp centered video using object-fit: contain with subtle depth shadow
+    const containRatio = Math.min(w / mw, h / mh);
+    const drawW = mw * containRatio;
+    const drawH = mh * containRatio;
+    ctx.save();
+    ctx.translate(w / 2 + panX * 0.5, h / 2 + panY * 0.5);
+    if (rotDeg !== 0) {
+      ctx.rotate((rotDeg * Math.PI) / 180);
+    }
+    ctx.scale(scale, scale);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 28;
+    ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+    return;
+  }
+
   // Ensure overscan covers panning offsets so no black gap ever appears when zooming/panning
-  if (clip.motion.fitMode === 'cover' && (Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5)) {
+  if (Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5) {
     const minScaleX = 1 + (Math.abs(panX) * 2) / Math.max(1, w);
     const minScaleY = 1 + (Math.abs(panY) * 2) / Math.max(1, h);
     scale = Math.max(scale, minScaleX, minScaleY);
   }
 
-  const ratio =
-    clip.motion.fitMode === 'cover' ? Math.max(w / mw, h / mh) : Math.min(w / mw, h / mh);
+  const ratio = Math.max(w / mw, h / mh);
   const drawW = mw * ratio;
   const drawH = mh * ratio;
 
@@ -197,121 +308,53 @@ function drawTransformedMedia(
   ctx.restore();
 }
 
-function applyPixelGradeAndChroma(
+function applyChromaKeySafely(
   ctx: CanvasRenderingContext2D,
   clip: VideoClip,
   w: number,
-  h: number,
-  seed: number
+  h: number
 ) {
-  if (!hasPixelGrade(clip)) return;
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const d = imgData.data;
-  const g = clip.grade;
+  if (!hasChromaKey(clip)) return;
+  try {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
+    const tolDist = (clip.chromaKey.tolerance / 100) * 210 + 18;
+    const softDist = (clip.chromaKey.softness / 100) * 90 + 4;
+    const spillAmount = clip.chromaKey.spill / 100;
+    const [br, bg, bb] = hexToRgb(clip.chromaKey.backdropColor);
 
-  const expFactor = Math.pow(2, g.exposure / 60);
-  const contrastFactor = Math.pow((g.contrast + 100) / 100, 1.35);
-  const satFactor = (g.saturation + 100) / 100;
-  const tempShift = g.temperature * 0.72;
-  const tintShift = g.tint * 0.55;
-  const fadeFloor = g.fade * 0.55;
-  const shadowLift = g.shadows * 0.42;
-  const highlightLift = g.highlights * 0.42;
-  const grainAmp = g.grain * 0.36;
+    for (let i = 0; i < d.length; i += 4) {
+      let r = d[i];
+      let gr = d[i + 1];
+      let b = d[i + 2];
 
-  const chromaEnabled = clip.chromaKey.enabled;
-  const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
-  const tolDist = (clip.chromaKey.tolerance / 100) * 210 + 18;
-  const softDist = (clip.chromaKey.softness / 100) * 90 + 4;
-  const spillAmount = clip.chromaKey.spill / 100;
-  const [br, bg, bb] = hexToRgb(clip.chromaKey.backdropColor);
-
-  // Fast pseudo-random LCG for subtle deterministic film grain
-  let rng = (Math.floor(seed * 997) ^ 0x5f3759df) >>> 0;
-
-  for (let i = 0; i < d.length; i += 4) {
-    let r = d[i];
-    let gr = d[i + 1];
-    let b = d[i + 2];
-
-    let alphaFactor = 1;
-    if (chromaEnabled) {
       const dr = r - kr;
       const dg = gr - kg;
       const db = b - kb;
       const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+      let alphaFactor = 1;
       if (dist <= tolDist) {
         alphaFactor = 0;
       } else if (dist < tolDist + softDist) {
         alphaFactor = (dist - tolDist) / softDist;
       }
       if (spillAmount > 0 && alphaFactor > 0) {
-        // Reduce green/blue spill near keyed edges
         const avgRB = (r + b) * 0.5;
         if (kg >= kr && kg >= kb && gr > avgRB) {
           gr = gr - (gr - avgRB) * spillAmount * (1 - alphaFactor * 0.45);
         }
       }
+      if (alphaFactor < 1) {
+        d[i] = Math.round(br * (1 - alphaFactor) + r * alphaFactor);
+        d[i + 1] = Math.round(bg * (1 - alphaFactor) + gr * alphaFactor);
+        d[i + 2] = Math.round(bb * (1 - alphaFactor) + b * alphaFactor);
+      }
     }
-
-    // Exposure & Temperature/Tint
-    r = r * expFactor + tempShift + tintShift * 0.25;
-    gr = gr * expFactor - tintShift * 0.55;
-    b = b * expFactor - tempShift + tintShift * 0.25;
-
-    // Shadows & Highlights recovery
-    const lum = (0.2126 * r + 0.7152 * gr + 0.0722 * b) / 255;
-    const shadowWeight = Math.max(0, 1 - lum * 2);
-    const highWeight = Math.max(0, lum * 2 - 1);
-    const toneShift = shadowLift * shadowWeight + highlightLift * highWeight;
-    r += toneShift;
-    gr += toneShift;
-    b += toneShift;
-
-    // Contrast around midpoint
-    r = (r - 128) * contrastFactor + 128;
-    gr = (gr - 128) * contrastFactor + 128;
-    b = (b - 128) * contrastFactor + 128;
-
-    // Saturation
-    const newLum = 0.2126 * r + 0.7152 * gr + 0.0722 * b;
-    r = newLum + (r - newLum) * satFactor;
-    gr = newLum + (gr - newLum) * satFactor;
-    b = newLum + (b - newLum) * satFactor;
-
-    // Matte Fade (lifted blacks)
-    if (fadeFloor > 0) {
-      r = fadeFloor + r * (1 - fadeFloor / 255);
-      gr = fadeFloor + gr * (1 - fadeFloor / 255);
-      b = fadeFloor + b * (1 - fadeFloor / 255);
-    }
-
-    // Film Grain
-    if (grainAmp > 0) {
-      rng = (rng * 1664525 + 1013904223) >>> 0;
-      const noise = ((rng & 0xff) / 255 - 0.5) * grainAmp;
-      r += noise;
-      gr += noise;
-      b += noise;
-    }
-
-    // Clamp & composite chroma backdrop
-    r = r < 0 ? 0 : r > 255 ? 255 : r;
-    gr = gr < 0 ? 0 : gr > 255 ? 255 : gr;
-    b = b < 0 ? 0 : b > 255 ? 255 : b;
-
-    if (chromaEnabled && alphaFactor < 1) {
-      d[i] = Math.round(br * (1 - alphaFactor) + r * alphaFactor);
-      d[i + 1] = Math.round(bg * (1 - alphaFactor) + gr * alphaFactor);
-      d[i + 2] = Math.round(bb * (1 - alphaFactor) + b * alphaFactor);
-    } else {
-      d[i] = r;
-      d[i + 1] = gr;
-      d[i + 2] = b;
-    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch {
+    // Gracefully skip pixel-level chroma keying if the source canvas is tainted by cross-origin media.
   }
-
-  ctx.putImageData(imgData, 0, 0);
 }
 
 function drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, amount: number) {
@@ -335,7 +378,7 @@ function renderClipToOffscreen(
   fastPlayback = false
 ): HTMLCanvasElement {
   const off = getOffscreen(slot, w, h);
-  const oCtx = off.getContext('2d', { willReadFrequently: applyGrade && !fastPlayback });
+  const oCtx = off.getContext('2d');
   if (!oCtx) return off;
 
   oCtx.save();
@@ -344,24 +387,20 @@ function renderClipToOffscreen(
   oCtx.fillRect(0, 0, w, h);
 
   const progress = getClipProgress(clip, timelineTime);
-  const useGpuFilter = applyGrade && fastPlayback && !clip.chromaKey.enabled;
-  if (useGpuFilter) {
+
+  // Always use GPU-accelerated ctx.filter & blend overlays (20x faster on phones, immune to tainted canvas errors)
+  if (applyGrade) {
     oCtx.filter = buildFastCssFilter(clip);
-    drawTransformedMedia(oCtx, media, clip, w, h, progress);
-    oCtx.filter = 'none';
-    if (clip.grade.fade > 0) {
-      oCtx.fillStyle = `rgba(28, 32, 39, ${(clip.grade.fade / 100) * 0.45})`;
-      oCtx.fillRect(0, 0, w, h);
+  }
+  drawTransformedMedia(oCtx, media, clip, w, h, progress);
+  oCtx.filter = 'none';
+
+  if (applyGrade) {
+    if (clip.chromaKey.enabled) {
+      applyChromaKeySafely(oCtx, clip, w, h);
     }
+    applyGpuColorOverlays(oCtx, clip, w, h, timelineTime);
     drawVignette(oCtx, w, h, clip.grade.vignette);
-  } else {
-    drawTransformedMedia(oCtx, media, clip, w, h, progress);
-    if (applyGrade && hasPixelGrade(clip)) {
-      applyPixelGradeAndChroma(oCtx, clip, w, h, timelineTime);
-    }
-    if (applyGrade) {
-      drawVignette(oCtx, w, h, clip.grade.vignette);
-    }
   }
   oCtx.restore();
   return off;
@@ -977,7 +1016,13 @@ function drawCaptions(
     const baseAlpha = Math.max(0, Math.min(easedEnter, exitT));
     const slideOffset = (1 - easedEnter) * 20;
 
-    const baseFontSize = Math.round(Math.min(w, h) * 0.058 * cap.fontScale);
+    // Proportional font size tuned for 9:16 Reels, 16:9 YouTube, and 1:1 Square
+    const refEdge = w > h ? Math.min(w, h) * 0.94 : Math.min(w, h);
+    const baseFontSize = Math.round(refEdge * 0.058 * cap.fontScale);
+    const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
+    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 85) / 100));
+    const anchorX = normX * w;
+    const anchorY = normY * h;
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
     const highlight = cap.highlightColor;
     const richTemplate = getTextTemplateById(cap.textTemplateId);
@@ -994,8 +1039,8 @@ function drawCaptions(
     ctx.direction = isRtl ? 'rtl' : 'ltr';
 
     if (richTemplate) {
-      const cx = w / 2 + (anim ? anim.dx + anim.glitchOffset : 0);
-      const cy = (cap.positionY / 100) * h + (anim ? anim.dy : 0);
+      const cx = anchorX + (anim ? anim.dx + anim.glitchOffset : 0);
+      const cy = anchorY + (anim ? anim.dy : 0);
       if (anim && anim.blurPx > 0.2 && typeof ctx.filter === 'string') {
         ctx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
       }
@@ -1024,12 +1069,12 @@ function drawCaptions(
       ctx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
     }
     if (anim) {
-      const cx = w / 2 + anim.dx + anim.glitchOffset;
-      const cy = (cap.positionY / 100) * h + anim.dy;
+      const cx = anchorX + anim.dx + anim.glitchOffset;
+      const cy = anchorY + anim.dy;
       ctx.translate(cx, cy);
       if (anim.rotRad) ctx.rotate(anim.rotRad);
       ctx.scale(anim.scaleX, anim.scaleY);
-      ctx.translate(-w / 2, -(cap.positionY / 100) * h);
+      ctx.translate(-anchorX, -anchorY);
       if (animId === 'typewriter' && anim.typewriterProgress < 0.999) {
         const revealW = w * anim.typewriterProgress;
         ctx.beginPath();
@@ -1041,8 +1086,8 @@ function drawCaptions(
         ctx.clip();
       }
     }
-    const y = (cap.positionY / 100) * h + (anim ? 0 : effectiveStyle === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
-    const x = w / 2;
+    const y = anchorY + (anim ? 0 : effectiveStyle === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
+    const x = anchorX;
 
     if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
       // Word-by-word bouncing highlight pill (Yellow Reels #FACC15 or Neon Green #22C55E)
@@ -2088,22 +2133,19 @@ function toEven(n: number): number {
 }
 
 /**
- * Computes crisp, even-pixel canvas dimensions that preserve the exact true aspect ratio
- * of the primary video clip when loaded, or fall back to the selected project aspectRatio.
+ * Computes crisp, even-pixel canvas dimensions honoring the user's selected project aspectRatio
+ * (fallbackSize, e.g. 16:9 YouTube, 9:16 Reels, 1:1 Square, 4:5 Feed) so switching ratios
+ * instantly reshapes the canvas without reloading media.
  */
 export function computeCanvasDimensions(
-  project: ProjectState,
-  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  _project: ProjectState,
+  _mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
   fallbackSize: { width: number; height: number },
   maxEdge = 1280,
-  time?: number
+  _time?: number
 ): { width: number; height: number } {
-  const natural = getMediaNaturalSize(project, mediaMap, time);
-  const srcW = natural?.width || fallbackSize.width;
-  const srcH = natural?.height || fallbackSize.height;
-  if (srcW <= 0 || srcH <= 0) {
-    return { width: fallbackSize.width, height: fallbackSize.height };
-  }
+  const srcW = fallbackSize.width || 1080;
+  const srcH = fallbackSize.height || 1920;
   const longest = Math.max(srcW, srcH);
   const scale = longest > maxEdge ? maxEdge / longest : 1;
   return {
@@ -2113,21 +2155,17 @@ export function computeCanvasDimensions(
 }
 
 /**
- * Caps live editor preview dimensions to a maximum of 720p (max long edge 1280px, max short edge 720px)
- * so smartphones never exhaust GPU/canvas memory during real-time editing. Full resolution is kept in exporters.
+ * Caps live editor preview dimensions strictly to 720p (1280x720 for 16:9, 720x1280 for 9:16,
+ * 720x720 for 1:1, 576x720 for 4:5) while strictly honoring the selected project aspectRatio.
  */
 export function computePreviewCanvasDimensions(
-  project: ProjectState,
-  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
+  _project: ProjectState,
+  _mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>,
   fallbackSize: { width: number; height: number },
-  time?: number
+  _time?: number
 ): { width: number; height: number } {
-  const natural = getMediaNaturalSize(project, mediaMap, time);
-  const srcW = natural?.width || fallbackSize.width;
-  const srcH = natural?.height || fallbackSize.height;
-  if (srcW <= 0 || srcH <= 0) {
-    return { width: 720, height: 1280 };
-  }
+  const srcW = fallbackSize.width || 1080;
+  const srcH = fallbackSize.height || 1920;
   const longEdge = Math.max(srcW, srcH);
   const shortEdge = Math.min(srcW, srcH);
   const scaleLong = longEdge > 1280 ? 1280 / longEdge : 1;

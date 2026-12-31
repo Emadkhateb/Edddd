@@ -58,8 +58,13 @@ export function renderScopeCanvas(
   tmp.height = sampleH;
   const tCtx = tmp.getContext('2d', { willReadFrequently: true });
   if (!tCtx) return emptyStats;
-  tCtx.drawImage(sourceCanvas, 0, 0, sampleW, sampleH);
-  const imgData = tCtx.getImageData(0, 0, sampleW, sampleH);
+  let imgData: ImageData;
+  try {
+    tCtx.drawImage(sourceCanvas, 0, 0, sampleW, sampleH);
+    imgData = tCtx.getImageData(0, 0, sampleW, sampleH);
+  } catch {
+    return emptyStats;
+  }
   const { data } = imgData;
 
   const w = scopeCanvas.width;
@@ -189,8 +194,13 @@ export function computeAutoColorBalance(sourceCanvas: HTMLCanvasElement): Partia
   const ctx = tmp.getContext('2d', { willReadFrequently: true });
   if (!ctx) return {};
 
-  ctx.drawImage(sourceCanvas, 0, 0, sampleW, sampleH);
-  const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
+  let data: Uint8ClampedArray;
+  try {
+    ctx.drawImage(sourceCanvas, 0, 0, sampleW, sampleH);
+    data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+  } catch {
+    return {};
+  }
   const lumas: number[] = [];
   let sumR = 0;
   let sumG = 0;

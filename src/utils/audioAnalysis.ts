@@ -222,7 +222,8 @@ function bytesToBase64(bytes: Uint8Array): string {
  */
 export async function extractAudioForTranscription(
   url: string,
-  maxDurationSec = 95
+  maxDurationSec = 95,
+  keptRanges?: { start: number; end: number }[]
 ): Promise<ExtractedSpeechAudio | null> {
   const AudioCtx =
     window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -247,7 +248,7 @@ export async function extractAudioForTranscription(
 
     // Mix to mono and downsample via linear averaging
     const outLen = Math.max(1, Math.floor(analyzedDuration * sampleRate));
-    const mono = new Float32Array(outLen);
+    let mono = new Float32Array(outLen);
     const step = srcLen / outLen;
     const chData: Float32Array[] = [];
     for (let c = 0; c < channels; c++) chData.push(audioBuf.getChannelData(c));
@@ -270,6 +271,32 @@ export async function extractAudioForTranscription(
 
     // If audio is truly dead silence, skip transcription
     if (peakAmp < 0.0008) return null;
+
+    // Optional post-cut slicing: concatenate kept clip ranges in exact timeline order
+    // so Gemini 2.5 Flash hears 0.00s..totalLen directly with ZERO timestamp drift!
+    let effectiveDuration = analyzedDuration;
+    if (Array.isArray(keptRanges) && keptRanges.length > 0) {
+      const slices: Float32Array[] = [];
+      let totalSlicedSamples = 0;
+      for (const kr of keptRanges) {
+        const sIdx = Math.max(0, Math.min(mono.length, Math.floor(kr.start * sampleRate)));
+        const eIdx = Math.max(sIdx, Math.min(mono.length, Math.floor(kr.end * sampleRate)));
+        if (eIdx - sIdx > 0) {
+          slices.push(mono.subarray(sIdx, eIdx));
+          totalSlicedSamples += eIdx - sIdx;
+        }
+      }
+      if (totalSlicedSamples > Math.floor(sampleRate * 0.4)) {
+        const stitched = new Float32Array(totalSlicedSamples);
+        let writePos = 0;
+        for (const sl of slices) {
+          stitched.set(sl, writePos);
+          writePos += sl.length;
+        }
+        mono = stitched;
+        effectiveDuration = totalSlicedSamples / sampleRate;
+      }
+    }
 
     // Normalize quiet phone/social videos so speech is clear for STT
     if (peakAmp < 0.5) {
@@ -316,7 +343,7 @@ export async function extractAudioForTranscription(
       }
       firstVoicedIdx = energies.length;
     }
-    const leadingSilenceEnd = Math.min(analyzedDuration, firstVoicedIdx * frameSec);
+    const leadingSilenceEnd = Math.min(effectiveDuration, firstVoicedIdx * frameSec);
 
     // Coarse silences (>= 0.45s) for clean video auto-cutting
     const silences: SilenceRegion[] = [];
@@ -333,8 +360,8 @@ export async function extractAudioForTranscription(
         silStart = null;
       }
     }
-    if (silStart !== null && analyzedDuration - silStart >= 0.45) {
-      silences.push({ start: Number(silStart.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    if (silStart !== null && effectiveDuration - silStart >= 0.45) {
+      silences.push({ start: Number(silStart.toFixed(2)), end: Number(effectiveDuration.toFixed(2)) });
     }
 
     // Fine-grained speech ranges for caption alignment (catches leading silence >= 0.12s & pauses >= 0.30s)
@@ -354,8 +381,8 @@ export async function extractAudioForTranscription(
         fSilStart = null;
       }
     }
-    if (fSilStart !== null && analyzedDuration - fSilStart >= 0.25) {
-      fineSilences.push({ start: Number(fSilStart.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    if (fSilStart !== null && effectiveDuration - fSilStart >= 0.25) {
+      fineSilences.push({ start: Number(fSilStart.toFixed(2)), end: Number(effectiveDuration.toFixed(2)) });
     }
 
     const speechRanges: { start: number; end: number }[] = [];
@@ -366,8 +393,8 @@ export async function extractAudioForTranscription(
       }
       cur = Math.max(cur, s.end);
     }
-    if (analyzedDuration - cur >= 0.16) {
-      speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(analyzedDuration.toFixed(2)) });
+    if (effectiveDuration - cur >= 0.16) {
+      speechRanges.push({ start: Number(cur.toFixed(2)), end: Number(effectiveDuration.toFixed(2)) });
     }
 
     const wavBytes = encodeWavMono16Bit(mono, sampleRate);
@@ -375,7 +402,7 @@ export async function extractAudioForTranscription(
       base64: bytesToBase64(wavBytes),
       mimeType: 'audio/wav',
       duration: fullDur,
-      analyzedDuration,
+      analyzedDuration: effectiveDuration,
       silences,
       speechRanges,
     };
@@ -770,7 +797,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'فرّغ الكلام العربي المنطوق بدقة تامة كما يُنطق (سواء كان بالفصحى أو اللهجة المصرية أو الشامية أو الخليجية أو كلمات أغنية) مع تصحيح الأخطاء الإملائية وتقسيم الجمل إلى مقاطع قصيرة مناسبة للفيديو القصير (Reels/TikTok) مع التوقيت الدقيق بالثواني.';
+  'فرّغ اللهجة العربية المنطوقة بدقة إملائية عالية كما تُنطق تماماً (فصحى، مصرية، شامية/لبنانية، خليجية، أو كلمات أغنية) دون اختصار أو تحريف. قسّم الكلام إلى جمل قصيرة ومتزنة (3 إلى 5 كلمات لكل شريحة) مع توقيت دقيق بالثواني والكسور العشرية متطابق 100% مع وقت نطق كل كلمة.';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -829,18 +856,24 @@ function buildTimedTranscriptPrompt(
   const dialectLine = getDialectHint(dialect, isAr);
 
   if (isAr) {
-    return `استمع إلى ملف الصوت بدقة عالية${durHint} وأرجع مصفوفة JSON تحتوي على text (النص الكامل) ومصفوفة captions.
+    return `استمع إلى ملف الصوت بدقة عالية${durHint} وأرجع JSON يحتوي على text (النص الكامل) ومصفوفة captions.
 ${dialectLine}
-كل عنصر داخل captions يحتوي على الجملة القصيرة المناسبة للريلز وتيك توك (2 إلى 5 كلمات) مع طابعها الزمني الفعلي بالثواني والكسور العشرية (مثال: {"text": "مرحباً بكم اليوم", "start": 2.45, "end": 4.10}) وفق لحظة سماع الكلمات الفعلية داخل الملف الصوتي.
-ممنوع منعاً باتاً البدء من 0.0 إذا كان هناك صمت أو موسيقى أو مقدمة في بداية الفيديو قبل أن يتحدث المتكلم فعلياً!
-التزم بالترتيب الزمني الدقيق دون تداخل، وإذا لم يوجد أي كلام منطوق نهائياً أرجع text فارغاً و captions مصفوفة فارغة [].${rangesHint}`;
+المطلوب بصرامة:
+- تفريغ اللهجة العربية المنطوقة بدقة إملائية عالية (الهمزات، التاء المربوطة، والكلمات العامية الصحيحة كما تُلفظ).
+- تقسيم النص إلى شرائح قصيرة من 3 إلى 5 كلمات لكل شريحة فقط.
+- مطابقة start و end بالثواني والكسور العشرية تماماً مع لحظة نطق أول كلمة وآخر كلمة في كل شريحة (مثال: {"text": "اليوم راح نتعلم سر", "start": 0.45, "end": 1.85}).
+- ممنوع منعاً باتاً البدء من 0.0 إذا كان هناك صمت أو موسيقى في بداية المقطع قبل الكلام الفعلي.
+- حافظ على الترتيب الزمني دون تداخل، وإذا لم يوجد أي كلام منطوق أرجع text فارغاً و captions مصفوفة فارغة [].${rangesHint}`;
   }
 
   return `Listen carefully to this audio file${durHint} and return a JSON object with text (full transcript) and a captions array.
 ${dialectLine}
-Each item in captions must contain a short Reels/TikTok phrase (2 to 5 words) with its ACTUAL heard start and end timestamps in seconds with decimal precision (example: {"text": "Welcome back everyone", "start": 2.45, "end": 4.10}) matching the exact moment those words are spoken in the audio.
-STRICTLY FORBIDDEN: Do NOT start at 0.0 if there is silence, intro music, or ambient sound before the speaker actually begins talking!
-Keep captions chronological and non-overlapping. If there is truly zero speech, return an empty text string and captions: [].${rangesHint}`;
+Requirements:
+- High spelling accuracy preserving exact spoken phrasing.
+- Split into short Reels/TikTok segments of strictly 3 to 5 words per caption.
+- Match start and end timestamps (decimal seconds) accurately to the exact moment the first and last word of each segment are spoken (example: {"text": "Welcome back everyone today", "start": 0.45, "end": 1.85}).
+- STRICTLY FORBIDDEN: Do NOT start at 0.0 if there is silence or intro music before speech actually starts.
+- Keep captions chronological and non-overlapping. If there is zero speech, return empty text and captions: [].${rangesHint}`;
 }
 
 function isFatalGeminiAuthOrQuotaError(status: number, error: string | null): boolean {
@@ -864,8 +897,9 @@ export async function transcribeMediaUrl(
   locale: 'ar' | 'en',
   onStatus?: (msg: string) => void,
   apiKeyOverride?: string,
-  dialect: CaptionDialectMode = 'auto'
-): Promise<MediaTranscriptionResult> {
+  dialect: CaptionDialectMode = 'auto',
+  keptRanges?: { start: number; end: number }[]
+): Promise<MediaTranscriptionResult & { alignedToKeptRanges?: boolean }> {
   const isAr = locale === 'ar';
   let silences: SilenceRegion[] = [];
   let speechRanges: { start: number; end: number }[] = [];
@@ -986,7 +1020,8 @@ export async function transcribeMediaUrl(
         ? 'جاري استخراج الصوت وإرساله إلى Gemini 2.5 Flash لتفريغ الكلمات…'
         : 'Extracting audio and analyzing speech with Gemini 2.5 Flash…'
     );
-    const extracted = await extractAudioForTranscription(url, 95);
+    const extracted = await extractAudioForTranscription(url, 95, keptRanges);
+    const alignedToKeptRanges = Boolean(keptRanges && keptRanges.length > 0 && extracted);
     if (extracted) {
       silences = extracted.silences;
       speechRanges = extracted.speechRanges;
@@ -1001,13 +1036,15 @@ export async function transcribeMediaUrl(
           65000
         );
         if (timedResult && (timedResult.captions.length > 0 || timedResult.error)) {
-          if (timedResult.captions.length > 0) return timedResult;
+          if (timedResult.captions.length > 0) {
+            return { ...timedResult, alignedToKeptRanges };
+          }
           if (
             timedResult.error &&
             !timedResult.error.includes('لم يتم رصد') &&
             !timedResult.error.includes('No clear speech')
           ) {
-            return timedResult;
+            return { ...timedResult, alignedToKeptRanges };
           }
         }
 
@@ -1408,6 +1445,9 @@ export class AmbientSynthEngine {
         return osc;
       });
 
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => undefined);
+      }
       this.ctx = ctx;
       this.gain = master;
       this.oscillators = oscs;
@@ -1419,6 +1459,9 @@ export class AmbientSynthEngine {
 
   setVolume(volume: number) {
     if (this.gain && this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => undefined);
+      }
       this.gain.gain.setTargetAtTime(Math.max(0, Math.min(0.18, volume * 0.14)), this.ctx.currentTime, 0.08);
     }
   }

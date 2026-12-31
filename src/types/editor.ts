@@ -290,6 +290,7 @@ export interface CaptionItem {
   style: CaptionStyleId;
   templateId?: CaptionStyleId; // optional per-caption template override
   sfxId?: CaptionSfxType; // optional per-caption SFX override ('none' silences this line)
+  positionX?: number; // 8 to 92 (% of width, defaults to 50 center)
   positionY: number; // 10 to 92 (%)
   fontScale: number; // 0.7 to 1.6
   color: string;

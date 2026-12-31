@@ -1097,6 +1097,7 @@ export function Timeline({
                             <img
                               src={clip.src}
                               alt=""
+                              crossOrigin="anonymous"
                               draggable={false}
                               className="h-full w-9 object-cover border-e border-black/30 shrink-0 pointer-events-none"
                             />
@@ -1170,6 +1171,7 @@ export function Timeline({
                         <img
                           src={clip.src}
                           alt=""
+                          crossOrigin="anonymous"
                           draggable={false}
                           className="h-full w-10 object-cover border-e border-black/30 shrink-0 pointer-events-none"
                         />
@@ -1193,6 +1195,7 @@ export function Timeline({
                         <img
                           src={clip.src}
                           alt=""
+                          crossOrigin="anonymous"
                           draggable={false}
                           className="h-full w-10 object-cover border-s border-black/30 shrink-0 pointer-events-none"
                         />

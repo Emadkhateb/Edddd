@@ -34,6 +34,7 @@ import {
 import { AI_EDIT_PRESETS, AiEditPreset } from '../data/aiPresets';
 import { AiPresetGallery } from './AiPresetGallery';
 import {
+  AspectRatio,
   CaptionSfxType,
   CaptionStyleId,
   Locale,
@@ -115,6 +116,7 @@ export interface AutoEditPlan {
   speechDetected?: boolean;
   speechRanges?: { start: number; end: number }[];
   sourceAnalyzedDuration?: number;
+  captionsAlreadyPostCut?: boolean;
   transcribeError?: string | null;
 }
 
@@ -127,6 +129,7 @@ interface AiAutoEditModalProps {
   onClose: () => void;
   onImportClick: () => void;
   onImportVideoDirect?: (file: File) => Promise<void>;
+  onAspectChange?: (ratio: AspectRatio) => void;
   onGoManual?: () => void;
   onApplyAutoEdit: (
     plan: AutoEditPlan,
@@ -172,6 +175,7 @@ export function AiAutoEditModal({
   onClose,
   onImportClick,
   onImportVideoDirect,
+  onAspectChange,
   onGoManual,
   onApplyAutoEdit,
 }: AiAutoEditModalProps) {
@@ -221,6 +225,9 @@ export function AiAutoEditModal({
     setPrompt(isAr ? preset.promptAr : preset.promptEn);
     setMood(isAr ? preset.config.moodAr : preset.config.moodEn);
     setPacing(preset.config.pacing);
+    if (preset.aspectRatio && preset.aspectRatio !== project.aspectRatio) {
+      onAspectChange?.(preset.aspectRatio);
+    }
     setFeatures((prev) => ({
       ...prev,
       autoCutSilence: preset.config.autoCutSilence,
@@ -534,29 +541,68 @@ export function AiAutoEditModal({
         (project.audio2?.src && !project.audio2.isAmbientSynth ? project.audio2.src : null);
 
       let transcribeWarning: string | null = null;
+      let captionsAlreadyPostCut = false;
+      let precomputedKeptRanges: { start: number; end: number }[] | undefined = undefined;
 
+      // Step 1: Detect real silences BEFORE transcription so Gemini 2.5 Flash transcribes the post-cut timeline 1:1
+      if (analyzeSrc && features.autoCutSilence && firstVideo && firstVideo.duration >= 4) {
+        try {
+          setStepText(
+            isAr
+              ? '1/4 — جاري تحليل الصمت وبناء نقاط القص الدقيقة…'
+              : '1/4 — Detecting silence and computing cut points…'
+          );
+          const preAnalysis = await analyzeAudioBuffer(analyzeSrc, 96);
+          detectedSilences = preAnalysis.silences;
+
+          const clipStart = firstVideo.sourceIn || 0;
+          const clipEnd = clipStart + firstVideo.duration;
+          const sortedSil = [...detectedSilences]
+            .filter((s) => s.end > clipStart + 0.1 && s.start < clipEnd - 0.1 && s.end - s.start >= 0.55)
+            .sort((a, b) => a.start - b.start);
+
+          const voiced: { start: number; end: number }[] = [];
+          let pos = clipStart;
+          for (const sil of sortedSil) {
+            const segEnd = Math.max(pos, Math.min(clipEnd, sil.start + 0.08));
+            if (segEnd - pos >= 0.8) {
+              voiced.push({ start: Number(pos.toFixed(2)), end: Number(segEnd.toFixed(2)) });
+            }
+            pos = Math.max(pos, sil.end - 0.06);
+          }
+          if (clipEnd - pos >= 0.8) {
+            voiced.push({ start: Number(pos.toFixed(2)), end: Number(clipEnd.toFixed(2)) });
+          }
+
+          if (voiced.length >= 2) {
+            precomputedKeptRanges = voiced;
+          }
+        } catch {
+          detectedSilences = [];
+        }
+      }
+
+      // Step 2: Run Gemini 2.5 Flash transcription AFTER computing silence cuts so timestamps match 100%
       if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
         const result = await transcribeMediaUrl(
           analyzeSrc,
           locale,
           (status) => {
-            setStepText(isAr ? `1/4 — ${status}` : `1/4 — ${status}`);
+            setStepText(isAr ? `2/4 — ${status}` : `2/4 — ${status}`);
           },
-          cleanKey
+          cleanKey,
+          'auto',
+          precomputedKeptRanges
         );
         realTranscript = result.text;
         geminiCaptions = result.captions?.length ? result.captions : result.segments || [];
-        detectedSilences = result.silences;
+        if (detectedSilences.length === 0) {
+          detectedSilences = result.silences;
+        }
         speechRanges = result.speechRanges;
         if (result.duration > 0.3) analyzedDuration = result.duration;
+        captionsAlreadyPostCut = Boolean(result.alignedToKeptRanges);
         transcribeWarning = result.error;
-      } else if (analyzeSrc && features.autoCutSilence) {
-        try {
-          const analysis = await analyzeAudioBuffer(analyzeSrc, 96);
-          detectedSilences = analysis.silences;
-        } catch {
-          detectedSilences = [];
-        }
       }
 
       if (transcribeWarning && !realTranscript) {
@@ -702,10 +748,12 @@ ${
             speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
+            captionsAlreadyPostCut,
             transcribeError: transcribeWarning,
           }
         : {
             ...fallbackPlan,
+            captionsAlreadyPostCut,
             transcribeError: transcribeWarning,
           };
 

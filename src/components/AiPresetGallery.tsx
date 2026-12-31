@@ -3,15 +3,23 @@ import {
   BookOpen,
   Check,
   Clapperboard,
+  Clock,
   Compass,
   Crown,
+  Film,
   Flame,
+  Gamepad2,
+  Laptop,
   Lightbulb,
   MessageSquareQuote,
   Mic,
+  Music,
+  Newspaper,
   Plane,
   ShoppingBag,
   Sparkles,
+  Square,
+  Utensils,
   Zap,
 } from 'lucide-react';
 import {
@@ -55,6 +63,20 @@ function renderPresetIcon(icon: AiPresetIconKey, className: string) {
       return <Crown className={className} />;
     case 'compass':
       return <Compass className={className} />;
+    case 'gamepad':
+      return <Gamepad2 className={className} />;
+    case 'laptop':
+      return <Laptop className={className} />;
+    case 'newspaper':
+      return <Newspaper className={className} />;
+    case 'utensils':
+      return <Utensils className={className} />;
+    case 'film':
+      return <Film className={className} />;
+    case 'square':
+      return <Square className={className} />;
+    case 'music':
+      return <Music className={className} />;
     case 'sparkles':
     default:
       return <Sparkles className={className} />;
@@ -73,6 +95,9 @@ export function AiPresetGallery({
 
   const visiblePresets = useMemo(() => {
     if (category === 'all') return AI_EDIT_PRESETS;
+    if (category === 'youtube') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '16:9');
+    if (category === 'reels') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '9:16');
+    if (category === 'square') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '1:1');
     return AI_EDIT_PRESETS.filter((p) => p.category === category);
   }, [category]);
 
@@ -86,11 +111,11 @@ export function AiPresetGallery({
           } font-extrabold text-white flex items-center gap-1.5`}
         >
           <Sparkles className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#E2C275]`} />
-          <span>{isAr ? 'قوالب المونتاج الذكية' : 'Smart AI Presets'}</span>
+          <span>{isAr ? 'المشاريع والقوالب الجاهزة' : 'Ready Templates & Projects'}</span>
         </h3>
         <span className="text-[11px] font-bold text-[#98A0B3] tabular-nums">
           {visiblePresets.length}{' '}
-          {isAr ? (visiblePresets.length === 1 ? 'قالب' : 'قوالب') : 'presets'}
+          {isAr ? (visiblePresets.length === 1 ? 'قالب' : 'قوالب') : 'templates'}
         </span>
       </div>
 
@@ -122,7 +147,7 @@ export function AiPresetGallery({
       <div
         className={`grid gap-2.5 ${
           compact
-            ? 'grid-cols-1 sm:grid-cols-2 max-h-[268px] overflow-y-auto studio-scroll pe-0.5'
+            ? 'grid-cols-1 sm:grid-cols-2 max-h-[290px] overflow-y-auto studio-scroll pe-0.5'
             : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
         }`}
       >
@@ -134,7 +159,7 @@ export function AiPresetGallery({
               type="button"
               disabled={disabled}
               onClick={() => onSelectPreset(preset)}
-              className={`group relative rounded-2xl text-start border transition-all flex items-start gap-2.5 ${
+              className={`group relative rounded-2xl text-start border transition-all flex flex-col justify-between gap-2.5 ${
                 compact ? 'p-2.5' : 'p-3.5'
               } ${
                 isSelected
@@ -142,45 +167,84 @@ export function AiPresetGallery({
                   : 'bg-[#13151D] border-white/10 hover:border-[#E2C275]/55 hover:bg-[#171A24]'
               }`}
             >
-              {/* Icon Badge */}
-              <span
-                className={`${
-                  compact ? 'w-9 h-9 rounded-xl' : 'w-10 h-10 rounded-xl'
-                } shrink-0 border flex items-center justify-center transition-transform group-hover:scale-105`}
-                style={{
-                  backgroundColor: `${preset.accent}1A`,
-                  borderColor: isSelected ? '#E2C275' : `${preset.accent}4D`,
-                  color: isSelected ? '#E2C275' : preset.accent,
-                }}
-              >
-                {renderPresetIcon(preset.icon, compact ? 'w-4 h-4' : 'w-4.5 h-4.5')}
-              </span>
-
-              {/* Title + 1-line description */}
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span
-                    className={`${
-                      compact ? 'text-xs' : 'text-[13px]'
-                    } font-extrabold leading-snug truncate ${
-                      isSelected ? 'text-[#FDE68A]' : 'text-white'
-                    }`}
-                  >
-                    {isAr ? preset.nameAr : preset.nameEn}
-                  </span>
-                  {isSelected && (
-                    <span className="w-4.5 h-4.5 rounded-full bg-[#E2C275] text-[#090A0F] flex items-center justify-center shrink-0">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </span>
-                  )}
-                </div>
-                <p
+              <div className="flex items-start gap-2.5 w-full">
+                {/* Icon Badge */}
+                <span
                   className={`${
-                    compact ? 'text-[10.5px]' : 'text-[11px]'
-                  } text-[#98A0B3] leading-snug line-clamp-1`}
+                    compact ? 'w-9 h-9 rounded-xl' : 'w-10 h-10 rounded-xl'
+                  } shrink-0 border flex items-center justify-center transition-transform group-hover:scale-105`}
+                  style={{
+                    backgroundColor: `${preset.accent}1A`,
+                    borderColor: isSelected ? '#E2C275' : `${preset.accent}4D`,
+                    color: isSelected ? '#E2C275' : preset.accent,
+                  }}
                 >
-                  {isAr ? preset.descAr : preset.descEn}
-                </p>
+                  {renderPresetIcon(preset.icon, compact ? 'w-4 h-4' : 'w-4.5 h-4.5')}
+                </span>
+
+                {/* Title + Meta + Description */}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={`${
+                        compact ? 'text-xs' : 'text-[13px]'
+                      } font-extrabold leading-snug truncate ${
+                        isSelected ? 'text-[#FDE68A]' : 'text-white'
+                      }`}
+                    >
+                      {isAr ? preset.nameAr : preset.nameEn}
+                    </span>
+                    {isSelected && (
+                      <span className="w-4.5 h-4.5 rounded-full bg-[#E2C275] text-[#090A0F] flex items-center justify-center shrink-0">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Aspect Ratio + Suggested Duration Badges */}
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                    <span
+                      dir="ltr"
+                      className="px-1.5 py-0.5 rounded-md border border-[#E2C275]/35 bg-[#E2C275]/10 text-[#E2C275]"
+                    >
+                      {preset.aspectRatio}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 text-[#98A0B3]">
+                      <Clock className="w-2.5 h-2.5" />
+                      {isAr ? preset.suggestedDurationAr : preset.suggestedDurationEn}
+                    </span>
+                  </div>
+
+                  <p
+                    className={`${
+                      compact ? 'text-[10.5px]' : 'text-[11px]'
+                    } text-[#98A0B3] leading-snug line-clamp-2`}
+                  >
+                    {isAr ? preset.descAr : preset.descEn}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action Footer */}
+              <div className="w-full pt-1.5 border-t border-white/5 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[#8E95A8] truncate">
+                  {isAr ? preset.config.moodAr : preset.config.moodEn}
+                </span>
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors shrink-0 ${
+                    isSelected
+                      ? 'bg-[#E2C275] text-[#090A0F]'
+                      : 'bg-[#E2C275]/15 text-[#E2C275] group-hover:bg-[#E2C275] group-hover:text-[#090A0F]'
+                  }`}
+                >
+                  {isSelected
+                    ? isAr
+                      ? 'تم التحديد'
+                      : 'Selected'
+                    : isAr
+                      ? 'استخدام المشروع الآن'
+                      : 'Use Project Now'}
+                </span>
               </div>
             </button>
           );

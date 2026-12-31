@@ -264,6 +264,7 @@ export function InspectorPanel({
                         <img
                           src={asset.src}
                           alt={asset.name}
+                          crossOrigin="anonymous"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
                         />
