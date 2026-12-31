@@ -5,6 +5,7 @@ import {
   Flag,
   Layers,
   Maximize2,
+  Minus,
   Music2,
   Pause,
   Play,
@@ -320,7 +321,23 @@ export function EditorWorkspace({
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const videoForAudioInputRef = useRef<HTMLInputElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
+  const isUserScrollingRef = useRef(false);
+  const scrollIdleTimerRef = useRef<number | null>(null);
+  const pinchRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    anchorTime: number;
+    anchorOffsetX: number;
+  }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+    anchorTime: 0,
+    anchorOffsetX: 0,
+  });
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [proTimelineOpen, setProTimelineOpen] = useState(false);
@@ -460,19 +477,32 @@ export function EditorWorkspace({
   }, [track1Clips]);
 
   const safeDuration = Math.max(duration, 4);
-  // Balanced timeline zoom: wider overview of the video with crisp 36px sequential frames
-  const pxPerSec = safeDuration > 60 ? 22 : safeDuration > 25 ? 30 : 38;
+  const clampedZoom = Math.max(0.5, Math.min(4.0, zoom || 1));
+  // Balanced timeline zoom scaled smoothly by `zoom` (supports pinch-to-zoom & +/- buttons)
+  const basePxPerSec = safeDuration > 60 ? 22 : safeDuration > 25 ? 30 : 38;
+  const pxPerSec = Math.max(14, Math.min(180, Math.round(basePxPerSec * clampedZoom)));
   const TILE_WIDTH_PX = 36;
   const stripTotalWidth = Math.max(420, Math.ceil(safeDuration * pxPerSec));
 
   const rulerMarks = useMemo(() => {
-    const step = safeDuration > 90 ? 10 : safeDuration > 35 ? 5 : safeDuration > 15 ? 4 : 2;
+    const step =
+      pxPerSec >= 90
+        ? 1
+        : pxPerSec >= 48
+          ? 2
+          : safeDuration > 90
+            ? 10
+            : safeDuration > 35
+              ? 5
+              : safeDuration > 15
+                ? 4
+                : 2;
     const arr: number[] = [];
     for (let t = 0; t <= Math.ceil(safeDuration); t += step) {
       arr.push(t);
     }
     return arr;
-  }, [safeDuration]);
+  }, [safeDuration, pxPerSec]);
 
   const waveformBars = useMemo(() => {
     const sourcePeaks = project.audio.peaks?.length
@@ -480,7 +510,7 @@ export function EditorWorkspace({
       : project.audio2?.peaks?.length
         ? project.audio2.peaks
         : [];
-    const targetCount = Math.min(180, Math.max(64, Math.floor(stripTotalWidth / 7)));
+    const targetCount = Math.min(320, Math.max(64, Math.floor(stripTotalWidth / 7)));
     if (sourcePeaks.length > 0) {
       return Array.from({ length: targetCount }, (_, i) => {
         const idx = Math.floor((i / targetCount) * sourcePeaks.length);
@@ -496,6 +526,166 @@ export function EditorWorkspace({
     });
   }, [project.audio.peaks, project.audio2?.peaks, stripTotalWidth]);
 
+  // Keep playhead in view while playing back on zoomed timelines
+  useEffect(() => {
+    if (!isPlaying || isUserScrollingRef.current || pinchRef.current.active) return;
+    const scroller = timelineScrollRef.current;
+    if (!scroller) return;
+    const playheadX = (currentTime / safeDuration) * stripTotalWidth;
+    const viewW = scroller.clientWidth;
+    if (playheadX < scroller.scrollLeft + 24 || playheadX > scroller.scrollLeft + viewW - 40) {
+      scroller.scrollLeft = Math.max(0, playheadX - viewW * 0.28);
+    }
+  }, [currentTime, isPlaying, safeDuration, stripTotalWidth]);
+
+  // Cleanup scroll idle timer on unmount
+  useEffect(() => {
+    return () => {
+      if (scrollIdleTimerRef.current !== null) {
+        window.clearTimeout(scrollIdleTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyTimelineZoom = (nextZoomRaw: number, anchorClientX?: number) => {
+    const nextZoom = Number(Math.max(0.5, Math.min(4.0, nextZoomRaw)).toFixed(2));
+    const scroller = timelineScrollRef.current;
+    if (scroller && anchorClientX !== undefined) {
+      const rect = scroller.getBoundingClientRect();
+      const offsetX = Math.max(0, Math.min(rect.width, anchorClientX - rect.left));
+      const timeAtAnchor =
+        ((scroller.scrollLeft + offsetX) / Math.max(1, stripTotalWidth)) * safeDuration;
+      onZoomChange(nextZoom);
+      const nextPxPerSec = Math.max(14, Math.min(180, Math.round(basePxPerSec * nextZoom)));
+      const nextWidth = Math.max(420, Math.ceil(safeDuration * nextPxPerSec));
+      requestAnimationFrame(() => {
+        if (!timelineScrollRef.current) return;
+        const nextAnchorX = (timeAtAnchor / safeDuration) * nextWidth;
+        timelineScrollRef.current.scrollLeft = Math.max(0, nextAnchorX - offsetX);
+      });
+      return;
+    }
+    onZoomChange(nextZoom);
+  };
+
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const scroller = timelineScrollRef.current;
+      if (!scroller) return;
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const rect = scroller.getBoundingClientRect();
+      const offsetX = Math.max(0, Math.min(rect.width, midX - rect.left));
+      pinchRef.current = {
+        active: true,
+        startDist: Math.max(10, dist),
+        startZoom: clampedZoom,
+        anchorTime:
+          ((scroller.scrollLeft + offsetX) / Math.max(1, stripTotalWidth)) * safeDuration,
+        anchorOffsetX: offsetX,
+      };
+      isUserScrollingRef.current = false;
+      return;
+    }
+    isUserScrollingRef.current = true;
+    if (scrollIdleTimerRef.current !== null) {
+      window.clearTimeout(scrollIdleTimerRef.current);
+      scrollIdleTimerRef.current = null;
+    }
+  };
+
+  const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current.active) {
+      const scroller = timelineScrollRef.current;
+      if (!scroller) return;
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      const ratio = dist / Math.max(10, pinchRef.current.startDist);
+      const nextZoom = Number(
+        Math.max(0.5, Math.min(4.0, pinchRef.current.startZoom * ratio)).toFixed(2)
+      );
+      if (Math.abs(nextZoom - clampedZoom) >= 0.03) {
+        onZoomChange(nextZoom);
+        const nextPxPerSec = Math.max(14, Math.min(180, Math.round(basePxPerSec * nextZoom)));
+        const nextWidth = Math.max(420, Math.ceil(safeDuration * nextPxPerSec));
+        const nextAnchorX = (pinchRef.current.anchorTime / safeDuration) * nextWidth;
+        scroller.scrollLeft = Math.max(0, nextAnchorX - pinchRef.current.anchorOffsetX);
+      }
+    }
+  };
+
+  // Prevent browser page-zoom during two-finger pinch or Ctrl/Cmd+Wheel inside the timeline
+  useEffect(() => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const onNativeTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length === 2 && pinchRef.current.active) {
+        ev.preventDefault();
+      }
+    };
+    const onNativeWheel = (ev: WheelEvent) => {
+      if (ev.ctrlKey || ev.metaKey) {
+        ev.preventDefault();
+      }
+    };
+    el.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onNativeTouchMove);
+      el.removeEventListener('wheel', onNativeWheel);
+    };
+  }, []);
+
+  const handleTimelineTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2 && pinchRef.current.active) {
+      pinchRef.current.active = false;
+    }
+    if (scrollIdleTimerRef.current !== null) {
+      window.clearTimeout(scrollIdleTimerRef.current);
+    }
+    scrollIdleTimerRef.current = window.setTimeout(() => {
+      isUserScrollingRef.current = false;
+    }, 220);
+  };
+
+  const handleTimelineScroll = () => {
+    const scroller = timelineScrollRef.current;
+    if (!scroller || !isUserScrollingRef.current || pinchingOrScrubbing()) return;
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    if (maxScroll <= 4) return;
+    const ratio = Math.max(0, Math.min(1, scroller.scrollLeft / maxScroll));
+    onSeek(Number((ratio * safeDuration).toFixed(3)));
+    if (scrollIdleTimerRef.current !== null) {
+      window.clearTimeout(scrollIdleTimerRef.current);
+    }
+    scrollIdleTimerRef.current = window.setTimeout(() => {
+      isUserScrollingRef.current = false;
+    }, 220);
+  };
+
+  const pinchingOrScrubbing = () =>
+    pinchRef.current.active ||
+    scrubbingRef.current ||
+    audioDragRef.current !== null ||
+    captionDragRef.current !== null;
+
+  const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      const delta = e.deltaY < 0 ? 0.2 : -0.2;
+      applyTimelineZoom(clampedZoom + delta, e.clientX);
+      return;
+    }
+    isUserScrollingRef.current = true;
+    if (scrollIdleTimerRef.current !== null) {
+      window.clearTimeout(scrollIdleTimerRef.current);
+    }
+    scrollIdleTimerRef.current = window.setTimeout(() => {
+      isUserScrollingRef.current = false;
+    }, 220);
+  };
+
   const seekFromClientX = (clientX: number) => {
     const el = stripRef.current;
     if (!el) return;
@@ -505,21 +695,35 @@ export function EditorWorkspace({
     onSeek(Number((ratio * safeDuration).toFixed(3)));
   };
 
-  const handleStripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     scrubbingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
     seekFromClientX(e.clientX);
   };
 
-  const handleStripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleRulerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!scrubbingRef.current) return;
+    e.stopPropagation();
     seekFromClientX(e.clientX);
   };
 
-  const handleStripPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleRulerPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!scrubbingRef.current) return;
     scrubbingRef.current = false;
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore release errors
+    }
+  };
+
+  const handleStripClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (audioDragRef.current || captionDragRef.current || pinchRef.current.active) return;
+    if (e.target === e.currentTarget) {
+      setSelectedTimelineAudio(null);
+    }
+    seekFromClientX(e.clientX);
   };
 
   const hasAudio1Clip = Boolean(
@@ -1042,9 +1246,36 @@ export function EditorWorkspace({
               dir={isAr ? 'rtl' : 'ltr'}
               className="w-[104px] sm:w-[116px] shrink-0 bg-[#10121B] border-e border-white/[0.08] flex flex-col z-30"
             >
-              {/* Ruler corner */}
-              <div className="sticky top-0 z-30 h-5 px-2 bg-[#10121B] border-b border-white/[0.06] flex items-center justify-between text-[9px] font-bold text-[#6E768A]">
-                <span>{isAr ? 'المسارات' : 'Tracks'}</span>
+              {/* Ruler corner with compact timeline zoom controls */}
+              <div className="sticky top-0 z-30 h-5 px-1 bg-[#10121B] border-b border-white/[0.06] flex items-center justify-between gap-0.5 text-[8.5px] font-bold text-[#8B949E]">
+                <button
+                  type="button"
+                  onClick={() => applyTimelineZoom(clampedZoom - 0.3)}
+                  disabled={clampedZoom <= 0.5}
+                  title={isAr ? 'تصغير الخط الزمني' : 'Zoom out timeline'}
+                  aria-label={isAr ? 'تصغير الخط الزمني' : 'Zoom out'}
+                  className="w-4 h-4 rounded flex items-center justify-center text-[#E2C275] hover:bg-white/10 disabled:opacity-30 shrink-0"
+                >
+                  <Minus className="w-2.5 h-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimelineZoom(1)}
+                  title={isAr ? 'إعادة ضبط التكبير' : 'Reset zoom'}
+                  className="font-mono tabular-nums text-[8.5px] text-[#E2C275]/90 hover:text-white px-0.5 shrink-0"
+                >
+                  {clampedZoom.toFixed(1)}×
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimelineZoom(clampedZoom + 0.3)}
+                  disabled={clampedZoom >= 4.0}
+                  title={isAr ? 'تكبير الخط الزمني' : 'Zoom in timeline'}
+                  aria-label={isAr ? 'تكبير الخط الزمني' : 'Zoom in'}
+                  className="w-4 h-4 rounded flex items-center justify-center text-[#E2C275] hover:bg-white/10 disabled:opacity-30 shrink-0"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                </button>
               </div>
 
               {/* Video Track Header + Mute Original Audio Button */}
@@ -1142,23 +1373,54 @@ export function EditorWorkspace({
                 </button>
               </div>
 
-              {/* Extra Music / Voiceover rail row when both audio clips and SFX exist */}
-              {(hasAudio1Clip || hasAudio2Clip) && (
-                <div className="h-8 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0D1915]">
-                  <span className="text-[9.5px] font-bold text-emerald-300 truncate">
-                    {hasAudio2Clip ? (isAr ? 'تعليق / موسيقى' : 'VO / Music') : isAr ? 'موسيقى' : 'Music'}
+              {/* Separate Music / Original Audio Row Header */}
+              {hasAudio1Clip && (
+                <div className="h-8 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0D1915]">
+                  <span className="text-[9px] font-bold text-emerald-300 truncate min-w-0 flex-1">
+                    {project.audio.isAmbientSynth
+                      ? isAr
+                        ? 'موسيقى'
+                        : 'Music'
+                      : isAr
+                        ? 'صوت / موسيقى'
+                        : 'Audio 1'}
                   </span>
                   <button
                     type="button"
-                    onClick={() => onToggleAudioMuteSlot(hasAudio1Clip ? 1 : 2)}
-                    className={`w-5 h-5 rounded flex items-center justify-center ${
-                      (hasAudio1Clip ? project.audio.muted : project.audio2?.muted)
+                    onClick={() => onToggleAudioMuteSlot(1)}
+                    className={`w-5 h-5 rounded flex items-center justify-center shrink-0 ${
+                      project.audio.muted
                         ? 'text-rose-300'
                         : 'text-emerald-300 hover:text-white'
                     }`}
                     title={isAr ? 'كتم/تشغيل الصوت' : 'Toggle mute'}
                   >
-                    {(hasAudio1Clip ? project.audio.muted : project.audio2?.muted) ? (
+                    {project.audio.muted ? (
+                      <VolumeX className="w-3 h-3" />
+                    ) : (
+                      <Volume2 className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* Separate Voiceover / Audio 2 Row Header (no overlap with Audio 1!) */}
+              {hasAudio2Clip && (
+                <div className="h-8 px-1.5 border-b border-white/[0.06] flex items-center justify-between gap-1 shrink-0 bg-[#0B1719]">
+                  <span className="text-[9px] font-bold text-teal-300 truncate min-w-0 flex-1">
+                    {isAr ? 'تعليق / صوت 2' : 'VO / Track 2'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleAudioMuteSlot(2)}
+                    className={`w-5 h-5 rounded flex items-center justify-center shrink-0 ${
+                      project.audio2?.muted
+                        ? 'text-rose-300'
+                        : 'text-teal-300 hover:text-white'
+                    }`}
+                    title={isAr ? 'كتم/تشغيل الصوت الثاني' : 'Toggle mute track 2'}
+                  >
+                    {project.audio2?.muted ? (
                       <VolumeX className="w-3 h-3" />
                     ) : (
                       <Volume2 className="w-3 h-3" />
@@ -1168,24 +1430,33 @@ export function EditorWorkspace({
               )}
             </div>
 
-            {/* LEFT: Horizontally Scrollable Time Lanes (0:00, 0:05, 0:10...) */}
-            <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar" dir="ltr">
+            {/* LEFT: Horizontally Scrollable & Pinch-Zoomable Time Lanes (0:00, 0:05, 0:10...) */}
+            <div
+              ref={timelineScrollRef}
+              onTouchStart={handleTimelineTouchStart}
+              onTouchMove={handleTimelineTouchMove}
+              onTouchEnd={handleTimelineTouchEnd}
+              onTouchCancel={handleTimelineTouchEnd}
+              onScroll={handleTimelineScroll}
+              onWheel={handleTimelineWheel}
+              className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x touch-pan-y overscroll-x-contain"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              dir="ltr"
+            >
               <div
                 ref={stripRef}
-                onPointerDown={(e) => {
-                  if (e.target === e.currentTarget) {
-                    setSelectedTimelineAudio(null);
-                  }
-                  handleStripPointerDown(e);
-                }}
-                onPointerMove={handleStripPointerMove}
-                onPointerUp={handleStripPointerUp}
-                onPointerCancel={handleStripPointerUp}
-                className="relative select-none touch-none"
+                onClick={handleStripClick}
+                className="relative select-none touch-pan-x touch-pan-y"
                 style={{ width: `${stripTotalWidth}px` }}
               >
-                {/* Sticky Time Ruler (0:00, 0:05, 0:10...) */}
-                <div className="sticky top-0 z-20 h-5 bg-[#0D0F16]/95 backdrop-blur-sm border-b border-white/[0.06] text-[10px] font-mono tabular-nums text-[#8B949E]">
+                {/* Sticky Time Ruler (0:00, 0:05, 0:10...) — Direct Touch Scrubbing */}
+                <div
+                  onPointerDown={handleRulerPointerDown}
+                  onPointerMove={handleRulerPointerMove}
+                  onPointerUp={handleRulerPointerUp}
+                  onPointerCancel={handleRulerPointerUp}
+                  className="sticky top-0 z-20 h-5 bg-[#0D0F16]/95 backdrop-blur-sm border-b border-white/[0.06] text-[10px] font-mono tabular-nums text-[#8B949E] cursor-ew-resize touch-none"
+                >
                   {rulerMarks.map((tick) => {
                     const leftPct = (tick / safeDuration) * 100;
                     return (
@@ -1483,24 +1754,34 @@ export function EditorWorkspace({
                   )}
                 </div>
 
-                {/* LANE 4: Dark Emerald Green Music / Voiceover Track (shown when present) */}
-                {(hasAudio1Clip || hasAudio2Clip) && (
-                  <div className="h-8 border-b border-white/[0.06] bg-[#0B1612] relative">
-                    {hasAudio1Clip && (() => {
+                {/* LANE 4A: Primary Audio / Music Track (separate non-overlapping row) */}
+                {hasAudio1Clip && (
+                  <div className="h-8 border-b border-white/[0.06] bg-[#0B1612] relative overflow-hidden">
+                    {(() => {
                       const dur = Math.max(0.5, project.audio.duration || safeDuration);
                       const leftPct = (project.audio.start / safeDuration) * 100;
                       const widthPct = Math.max(6, (dur / safeDuration) * 100);
                       const isSel = selectedTimelineAudio?.kind === 'audio1';
+                      const audioLabel = project.audio.name || (isAr ? 'موسيقى الخلفية' : 'Music');
                       return (
                         <div
-                          onPointerDown={(e) =>
-                            startTrackAudioDrag(e, 'audio1', project.audio.start)
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTimelineAudio({ kind: 'audio1' });
+                          }}
+                          onPointerDown={
+                            isSel
+                              ? (e) => startTrackAudioDrag(e, 'audio1', project.audio.start)
+                              : undefined
                           }
-                          onPointerMove={moveTrackAudioDrag}
-                          onPointerUp={endTrackAudioDrag}
-                          onPointerCancel={endTrackAudioDrag}
+                          onPointerMove={isSel ? moveTrackAudioDrag : undefined}
+                          onPointerUp={isSel ? endTrackAudioDrag : undefined}
+                          onPointerCancel={isSel ? endTrackAudioDrag : undefined}
+                          title={audioLabel}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1.5 transition-colors ${
+                            isSel ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer touch-pan-x touch-pan-y'
+                          } ${
                             project.audio.muted
                               ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
                               : isSel
@@ -1508,7 +1789,7 @@ export function EditorWorkspace({
                                 : 'bg-emerald-950/90 border-emerald-400/55 hover:border-emerald-300'
                           }`}
                         >
-                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
+                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-35 pointer-events-none">
                             {(project.audio.peaks?.length
                               ? project.audio.peaks.slice(0, 64)
                               : waveformBars.slice(0, 48)
@@ -1523,35 +1804,53 @@ export function EditorWorkspace({
                           <Music2 className="w-3 h-3 text-emerald-300 shrink-0 relative z-10" />
                           <span
                             dir="auto"
-                            className="text-[9.5px] font-bold text-emerald-50 truncate relative z-10 drop-shadow"
+                            className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis text-[9.5px] font-bold text-emerald-50 relative z-10 bg-black/25 px-1 py-0.5 rounded"
                           >
-                            {project.audio.name || (isAr ? 'موسيقى الخلفية' : 'Music')}
+                            {audioLabel}
                           </span>
                         </div>
                       );
                     })()}
-                    {hasAudio2Clip && project.audio2 && (() => {
+                  </div>
+                )}
+
+                {/* LANE 4B: Secondary Audio / Voiceover Track (dedicated row, zero overlap with Audio 1!) */}
+                {hasAudio2Clip && project.audio2 && (
+                  <div className="h-8 border-b border-white/[0.06] bg-[#0A1517] relative overflow-hidden">
+                    {(() => {
                       const a2 = project.audio2;
                       const dur = Math.max(0.5, a2.duration || safeDuration);
                       const leftPct = (a2.start / safeDuration) * 100;
                       const widthPct = Math.max(6, (dur / safeDuration) * 100);
                       const isSel = selectedTimelineAudio?.kind === 'audio2';
+                      const audio2Label = a2.name || (isAr ? 'تعليق صوتي' : 'Voiceover');
                       return (
                         <div
-                          onPointerDown={(e) => startTrackAudioDrag(e, 'audio2', a2.start)}
-                          onPointerMove={moveTrackAudioDrag}
-                          onPointerUp={endTrackAudioDrag}
-                          onPointerCancel={endTrackAudioDrag}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTimelineAudio({ kind: 'audio2' });
+                          }}
+                          onPointerDown={
+                            isSel
+                              ? (e) => startTrackAudioDrag(e, 'audio2', a2.start)
+                              : undefined
+                          }
+                          onPointerMove={isSel ? moveTrackAudioDrag : undefined}
+                          onPointerUp={isSel ? endTrackAudioDrag : undefined}
+                          onPointerCancel={isSel ? endTrackAudioDrag : undefined}
+                          title={audio2Label}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1 cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                          className={`absolute top-1 bottom-1 rounded-[5px] border overflow-hidden flex items-center px-1.5 gap-1.5 transition-colors ${
+                            isSel ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer touch-pan-x touch-pan-y'
+                          } ${
                             a2.muted
-                              ? 'bg-emerald-950/35 border-emerald-500/20 opacity-50'
+                              ? 'bg-teal-950/35 border-teal-500/20 opacity-50'
                               : isSel
                                 ? 'bg-teal-900/95 border-[#E2C275] ring-1 ring-[#E2C275]/70 z-20'
-                                : 'bg-emerald-950/90 border-teal-400/55 hover:border-teal-300'
+                                : 'bg-teal-950/90 border-teal-400/55 hover:border-teal-300'
                           }`}
                         >
-                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-45 pointer-events-none">
+                          <div className="absolute inset-0 flex items-center gap-[1.5px] px-0.5 opacity-35 pointer-events-none">
                             {(a2.peaks?.length
                               ? a2.peaks.slice(0, 64)
                               : waveformBars.slice(0, 48)
@@ -1566,9 +1865,9 @@ export function EditorWorkspace({
                           <Volume2 className="w-3 h-3 text-teal-200 shrink-0 relative z-10" />
                           <span
                             dir="auto"
-                            className="text-[9.5px] font-bold text-emerald-50 truncate relative z-10 drop-shadow"
+                            className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis text-[9.5px] font-bold text-teal-50 relative z-10 bg-black/25 px-1 py-0.5 rounded"
                           >
-                            {a2.name || (isAr ? 'تعليق صوتي' : 'Voiceover')}
+                            {audio2Label}
                           </span>
                         </div>
                       );

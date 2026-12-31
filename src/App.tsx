@@ -98,7 +98,10 @@ function loadInitialProject(): ProjectState {
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
       if (parsed && Array.isArray(parsed.clips)) {
-        return parsed;
+        return {
+          ...parsed,
+          safeZone: 'none',
+        };
       }
     }
   } catch {
@@ -3346,7 +3349,7 @@ export default function App() {
           commitProject((prev) => ({
             ...prev,
             aspectRatio: '9:16',
-            safeZone: 'reels',
+            safeZone: 'none',
           }));
           setAiInitialPrompt(
             isArNow
@@ -4215,7 +4218,7 @@ export default function App() {
             ...prev,
             title: newAssets[0]?.name || prev.title,
             aspectRatio: chosenAspect,
-            safeZone: chosenAspect === '9:16' ? 'reels' : 'none',
+            safeZone: 'none',
             clips: newClips,
             captions: [],
             markers: [],
