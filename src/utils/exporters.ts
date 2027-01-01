@@ -6,6 +6,7 @@ import { AudioTrackState, CaptionItem, ProjectState, VideoClip } from '../types/
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
 import { tryExportTimelineMP4 } from './mp4Exporter';
+import { ensureVideoElementLoaded, resolveClipSourceUrl } from './projectMediaStore';
 import { triggerLibrarySfx } from './sfxLibrary';
 import { remuxWebmWithSeekIndex } from './webmFixer';
 
@@ -319,31 +320,6 @@ function applyCrossOriginIfNeeded(el: HTMLMediaElement | HTMLImageElement, src: 
   }
 }
 
-function waitForMediaReady(el: HTMLVideoElement, timeoutMs = 6000): Promise<void> {
-  if (el.readyState >= 2) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      el.removeEventListener('loadeddata', done);
-      el.removeEventListener('canplay', done);
-      el.removeEventListener('error', done);
-      resolve();
-    };
-    const timer = window.setTimeout(done, timeoutMs);
-    el.addEventListener('loadeddata', done, { once: true });
-    el.addEventListener('canplay', done, { once: true });
-    el.addEventListener('error', done, { once: true });
-    try {
-      el.load();
-    } catch {
-      done();
-    }
-  });
-}
-
 function waitForAudioReady(el: HTMLMediaElement, timeoutMs = 4000): Promise<void> {
   if (el.readyState >= 2) return Promise.resolve();
   return new Promise((resolve) => {
@@ -491,9 +467,24 @@ export async function exportTimelineWebM(
     }
   });
 
+  // Normalize clip sources against the persistent Master Media Registry so no clip ever exports with an empty/stale src
+  const normalizedClips: VideoClip[] = project.clips.map((c) => {
+    const resolvedSrc = resolveClipSourceUrl(c);
+    if (!resolvedSrc) return c;
+    return {
+      ...c,
+      src: resolvedSrc,
+      sourceUrl: c.sourceUrl || resolvedSrc,
+    };
+  });
+  const exportProject: ProjectState = {
+    ...project,
+    clips: normalizedClips,
+  };
+
   // Fast-start MP4 path (WebCodecs + mp4-muxer): exact duration, moov at front, forced 1s keyframes
   try {
-    const mp4Res = await tryExportTimelineMP4(project, mediaMap, onProgress);
+    const mp4Res = await tryExportTimelineMP4(exportProject, mediaMap, onProgress);
     if (mp4Res) {
       const mp4FileName = buildSafeVideoFileName(mp4Res.ext);
       if (isNative) {
@@ -558,7 +549,7 @@ export async function exportTimelineWebM(
     return { ok: false, isNative, error: 'CANVAS_CONTEXT_UNAVAILABLE' };
   }
 
-  const totalDur = Math.max(0.5, getProjectDuration(project));
+  const totalDur = Math.max(0.5, getProjectDuration(exportProject));
   const exportMap = new Map<string, HTMLImageElement | HTMLVideoElement>();
   const videoPoolBySrc = new Map<string, HTMLVideoElement>();
   const uniqueVideos: HTMLVideoElement[] = [];
@@ -634,34 +625,43 @@ export async function exportTimelineWebM(
     onProgress(4);
 
     // 2) Create DOM-mounted, unmuted <video> elements (1 per unique src unless overlapping transition)
-    const videoClips = project.clips.filter((c) => c.kind === 'video');
-    for (const clip of project.clips) {
+    const videoClips = exportProject.clips.filter((c) => c.kind === 'video');
+    for (const clip of exportProject.clips) {
+      const resolvedSrc = resolveClipSourceUrl(clip);
       if (clip.kind === 'image') {
-        const fb = mediaMap.get(clip.id) || mediaMap.get(clip.src);
+        const fb = mediaMap.get(clip.id) || mediaMap.get(clip.src) || mediaMap.get(resolvedSrc);
         if (fb) {
           exportMap.set(clip.id, fb);
-        } else {
+          if (resolvedSrc) exportMap.set(resolvedSrc, fb);
+        } else if (resolvedSrc) {
           const img = new Image();
-          applyCrossOriginIfNeeded(img, clip.src);
+          applyCrossOriginIfNeeded(img, resolvedSrc);
           await new Promise<void>((resolve) => {
             img.onload = () => resolve();
             img.onerror = () => resolve();
-            img.src = clip.src;
+            img.src = resolvedSrc;
           });
           exportMap.set(clip.id, img);
+          exportMap.set(resolvedSrc, img);
         }
         continue;
       }
 
-      const needsDedicated = hasOverlappingSameSrc(project, clip);
-      const existing = !needsDedicated ? videoPoolBySrc.get(clip.src) : undefined;
+      if (!resolvedSrc) continue;
+
+      const needsDedicated = hasOverlappingSameSrc(exportProject, clip);
+      const existing = !needsDedicated ? videoPoolBySrc.get(resolvedSrc) : undefined;
       if (existing) {
+        if (existing.readyState < 2 || !(existing.getAttribute('src') || '')) {
+          await ensureVideoElementLoaded(existing, resolvedSrc, 7000);
+        }
         exportMap.set(clip.id, existing);
+        exportMap.set(resolvedSrc, existing);
         continue;
       }
 
       const vid = document.createElement('video');
-      applyCrossOriginIfNeeded(vid, clip.src);
+      applyCrossOriginIfNeeded(vid, resolvedSrc);
       vid.playsInline = true;
       vid.setAttribute('playsinline', '');
       vid.setAttribute('webkit-playsinline', '');
@@ -669,23 +669,28 @@ export async function exportTimelineWebM(
       vid.muted = false;
       vid.volume = 1;
       vid.style.cssText = 'width:4px;height:4px;display:block;';
-      vid.src = clip.src;
+      vid.src = resolvedSrc;
       host.appendChild(vid);
 
-      await waitForMediaReady(vid, 7000);
+      const loaded = await ensureVideoElementLoaded(vid, resolvedSrc, 7000);
+      if (!loaded) {
+        // One extra load retry with fresh attribute binding before giving up
+        await ensureVideoElementLoaded(vid, resolvedSrc, 5000);
+      }
       vid.muted = false;
       vid.volume = 1;
 
       uniqueVideos.push(vid);
-      if (!needsDedicated && !videoPoolBySrc.has(clip.src)) {
-        videoPoolBySrc.set(clip.src, vid);
+      if (!needsDedicated && !videoPoolBySrc.has(resolvedSrc)) {
+        videoPoolBySrc.set(resolvedSrc, vid);
       }
       exportMap.set(clip.id, vid);
+      exportMap.set(resolvedSrc, vid);
     }
 
     // Recompute dims from the freshly loaded video dimensions if available
     const freshDims = computeCanvasDimensions(
-      project,
+      exportProject,
       exportMap,
       { width: ratio.width, height: ratio.height },
       1280
@@ -728,13 +733,17 @@ export async function exportTimelineWebM(
       await waitForAudioReady(audio2El, 4000);
     }
 
-    // 4) Seek initial video clip cleanly to exact start frame while still paused
-    const initial = getActiveTrack1Clip(project, 0);
+    // 4) Export Guard: verify initial video clip has valid `src` and readyState >= 2, then seek cleanly before frame 0
+    const initial = getActiveTrack1Clip(exportProject, 0);
     let initVid: HTMLVideoElement | null = null;
     if (initial.clip && initial.clip.kind === 'video') {
-      const candidate = exportMap.get(initial.clip.id);
+      const initSrc = resolveClipSourceUrl(initial.clip);
+      const candidate = exportMap.get(initial.clip.id) || (initSrc ? exportMap.get(initSrc) : undefined);
       if (candidate instanceof HTMLVideoElement) {
         initVid = candidate;
+        if (initSrc && (initVid.readyState < 2 || !(initVid.getAttribute('src') || ''))) {
+          await ensureVideoElementLoaded(initVid, initSrc, 7000);
+        }
         initVid.muted = false;
         initVid.playbackRate = Math.max(0.25, Math.min(4, initial.clip.motion?.speed || 1));
         await waitForSeeked(initVid, initial.clip.sourceIn || 0, 1800);
@@ -764,15 +773,15 @@ export async function exportTimelineWebM(
       }
 
       for (const vid of uniqueVideos) {
-        const matchingClip = project.clips.find(
+        const matchingClip = exportProject.clips.find(
           (c) => c.kind === 'video' && exportMap.get(c.id) === vid && c.start <= 0.05
         );
-        const startVol = matchingClip ? getEffectiveClipVolume(project, matchingClip) : 0;
+        const startVol = matchingClip ? getEffectiveClipVolume(exportProject, matchingClip) : 0;
         const gNode = attachElementToAudio(vid, startVol);
         if (gNode) videoGains.set(vid, gNode);
       }
       if (audio1El) {
-        audio1Gain = attachElementToAudio(audio1El, project.audio.start <= 0.05 ? project.audio.volume : 0);
+        audio1Gain = attachElementToAudio(audio1El, exportProject.audio.start <= 0.05 ? exportProject.audio.volume : 0);
       }
       if (audio2El && audio2) {
         audio2Gain = attachElementToAudio(audio2El, audio2.start <= 0.05 ? audio2.volume : 0);
@@ -780,7 +789,7 @@ export async function exportTimelineWebM(
     }
 
     // Paint frame 0 cleanly
-    renderProjectFrame(ctx, project, 0, {
+    renderProjectFrame(ctx, exportProject, 0, {
       mediaMap: exportMap,
       showSafeZone: false,
       compareSplit: null,
@@ -924,7 +933,7 @@ export async function exportTimelineWebM(
       };
 
       const syncVideoClips = (t: number) => {
-        const { clip: curClip, idx, sorted } = getActiveTrack1Clip(project, t);
+        const { clip: curClip, idx, sorted } = getActiveTrack1Clip(exportProject, t);
         const keepPlayingIds = new Set<string>();
         if (curClip) keepPlayingIds.add(curClip.id);
 
@@ -940,8 +949,8 @@ export async function exportTimelineWebM(
         }
 
         // Keep active Track 2 overlays alive
-        if (project.secondaryVideoEnabled !== false && project.secondaryVideoVisible !== false) {
-          for (const ov of project.clips) {
+        if (exportProject.secondaryVideoEnabled !== false && exportProject.secondaryVideoVisible !== false) {
+          for (const ov of exportProject.clips) {
             if (ov.track === 2 && t >= ov.start && t < ov.start + ov.duration) {
               keepPlayingIds.add(ov.id);
             }
@@ -967,7 +976,7 @@ export async function exportTimelineWebM(
         }
 
         // Activate & play current clip(s) seamlessly
-        for (const clip of project.clips) {
+        for (const clip of exportProject.clips) {
           if (!keepPlayingIds.has(clip.id) || clip.kind !== 'video') continue;
           const el = exportMap.get(clip.id);
           if (!(el instanceof HTMLVideoElement)) continue;
@@ -990,7 +999,7 @@ export async function exportTimelineWebM(
 
           // Keep audio smooth across transitions: never hard-zero same-speaker speech;
           // use a tiny 0.03s crossfade only when swapping between distinct clips.
-          let vol = getEffectiveClipVolume(project, clip);
+          let vol = getEffectiveClipVolume(exportProject, clip);
           if (prevTransitionClip && curClip && clip.id === prevTransitionClip.id && !isSameSpeakerTransition) {
             const elapsedIn = Math.max(0, t - curClip.start);
             vol = elapsedIn < 0.03 ? vol * (1 - elapsedIn / 0.03) : 0;
@@ -1010,7 +1019,7 @@ export async function exportTimelineWebM(
 
           const switchedClip = curClip && clip.id === curClip.id && activeClipId !== curClip.id;
           if (switchedClip) {
-            const prevClipObj = project.clips.find((c) => c.id === activeClipId) ?? null;
+            const prevClipObj = exportProject.clips.find((c) => c.id === activeClipId) ?? null;
             const continuousCut =
               isDirectContinuation(prevClipObj, curClip) &&
               exportMap.get(prevClipObj?.id || '') === el;
@@ -1076,7 +1085,7 @@ export async function exportTimelineWebM(
         lastWallMs = nowMs;
 
         // Use the live playing Track 1 <video> element as the master clock when possible
-        const { clip: activeClip } = getActiveTrack1Clip(project, timelineTime);
+        const { clip: activeClip } = getActiveTrack1Clip(exportProject, timelineTime);
         const activeVid =
           activeClip && activeClip.kind === 'video' ? exportMap.get(activeClip.id) : null;
 
@@ -1111,9 +1120,9 @@ export async function exportTimelineWebM(
         // Bake Caption Motion SFX (honoring per-caption sfxId overrides) directly into export AudioContext
         if (audioCtx && audioDest) {
           const resolvedSfx = resolveCaptionSfxCue(
-            project.captions,
+            exportProject.captions,
             timelineTime,
-            project.captionSfx
+            exportProject.captionSfx
           );
           if (resolvedSfx.cueKey !== lastSfxCueKey) {
             lastSfxCueKey = resolvedSfx.cueKey;
@@ -1123,7 +1132,7 @@ export async function exportTimelineWebM(
           }
 
           // Bake standalone SFX Library events placed on the timeline
-          const sfxList = project.sfxEvents || [];
+          const sfxList = exportProject.sfxEvents || [];
           for (const ev of sfxList) {
             if (
               !firedSfxEventIds.has(ev.id) &&
@@ -1136,7 +1145,7 @@ export async function exportTimelineWebM(
           }
 
           // Bake Motion Graphics paired entrance SFX
-          const mgList = project.motionGraphics || [];
+          const mgList = exportProject.motionGraphics || [];
           for (const mg of mgList) {
             if (
               !firedMotionIds.has(mg.id) &&
@@ -1151,7 +1160,7 @@ export async function exportTimelineWebM(
           }
         }
 
-        renderProjectFrame(ctx, project, Math.min(timelineTime, Math.max(0, totalDur - 0.005)), {
+        renderProjectFrame(ctx, exportProject, Math.min(timelineTime, Math.max(0, totalDur - 0.005)), {
           mediaMap: exportMap,
           showSafeZone: false,
           compareSplit: null,

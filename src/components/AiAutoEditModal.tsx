@@ -56,6 +56,7 @@ import {
   transcribeMediaUrl,
 } from '../utils/audioAnalysis';
 import { previewCaptionSfx } from '../utils/captionSfx';
+import { getLatestMasterVideo, resolveClipSourceUrl } from '../utils/projectMediaStore';
 
 export interface AutoEditFeatures {
   autoPacing: boolean;
@@ -287,6 +288,11 @@ export function AiAutoEditModal({
   if (!open) return null;
 
   const track1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
+  const preservedMasterVideo = getLatestMasterVideo();
+  const hasExistingProjectVideo =
+    track1Clips.some((c) => c.kind === 'video') ||
+    project.clips.some((c) => c.kind === 'video') ||
+    Boolean(preservedMasterVideo?.blobUrl);
 
   const toggleFeature = (key: keyof AutoEditFeatures) => {
     setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -496,7 +502,7 @@ export function AiAutoEditModal({
 
   const handleRunAutoEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (track1Clips.length === 0) {
+    if (track1Clips.length === 0 && !preservedMasterVideo?.blobUrl) {
       if (onImportVideoDirect) {
         fileInputRef.current?.click();
       } else {
@@ -535,8 +541,10 @@ export function AiAutoEditModal({
       const firstVideo =
         track1Clips.find((c) => c.kind === 'video') ||
         project.clips.find((c) => c.kind === 'video');
+      const resolvedFirstVideoSrc = firstVideo ? resolveClipSourceUrl(firstVideo) : '';
       const analyzeSrc =
-        firstVideo?.src ||
+        resolvedFirstVideoSrc ||
+        preservedMasterVideo?.blobUrl ||
         (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null) ||
         (project.audio2?.src && !project.audio2.isAmbientSynth ? project.audio2.src : null);
 
@@ -1005,13 +1013,17 @@ ${
               <div className="text-xs text-[#98A0B3] flex items-center gap-1.5 mt-0.5 truncate">
                 <Lock className="w-3 h-3 shrink-0" />
                 <span>
-                  {track1Clips.length > 0
+                  {hasExistingProjectVideo
                     ? isAr
-                      ? `${track1Clips.length} لقطة جاهزة على الخط الزمني — اضغط لإضافة المزيد`
-                      : `${track1Clips.length} clip(s) loaded — tap to add more`
-                    : isAr
-                      ? 'فيديو واحد أو أكثر من جهازك'
-                      : 'One or more videos from your device'}
+                      ? 'الفيديو الأصلي محفوظ — سيتم تطبيق التعديلات الجديدة عليه مباشرة'
+                      : 'Original video preserved — new edits will apply directly to it'
+                    : track1Clips.length > 0
+                      ? isAr
+                        ? `${track1Clips.length} لقطة جاهزة على الخط الزمني — اضغط لإضافة المزيد`
+                        : `${track1Clips.length} clip(s) loaded — tap to add more`
+                      : isAr
+                        ? 'فيديو واحد أو أكثر من جهازك'
+                        : 'One or more videos from your device'}
                 </span>
               </div>
             </div>
@@ -1483,14 +1495,14 @@ ${
             type="submit"
             disabled={busy}
             className={`w-full h-13 rounded-2xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-60 ${
-              track1Clips.length > 0
+              track1Clips.length > 0 || hasExistingProjectVideo
                 ? 'ai-cta-gradient text-white shadow-lg shadow-[#8B5CF6]/25'
                 : 'bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F]'
             }`}
           >
             {busy ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : track1Clips.length > 0 ? (
+            ) : track1Clips.length > 0 || hasExistingProjectVideo ? (
               <Wand2 className="w-4 h-4" />
             ) : (
               <Plus className="w-4 h-4" />
@@ -1500,7 +1512,7 @@ ${
                 ? isAr
                   ? 'جاري تنفيذ المونتاج…'
                   : 'Editing…'
-                : track1Clips.length > 0
+                : track1Clips.length > 0 || hasExistingProjectVideo
                   ? isAr
                     ? 'ابدأ المونتاج'
                     : 'Start Montage'

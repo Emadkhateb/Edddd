@@ -103,6 +103,15 @@ import {
   shareExportedVideo,
 } from './utils/exporters';
 import { computeAutoColorBalance } from './utils/scopes';
+import {
+  attachMediaElementToStore,
+  getLatestMasterVideo,
+  isProtectedMediaUrl,
+  pauseRegisteredVideos,
+  registerProjectMedia,
+  resolveClipMediaEntry,
+  resolveClipSourceUrl,
+} from './utils/projectMediaStore';
 
 const STORAGE_PROJECT_KEY = 'edit_adel_project_v1';
 const STORAGE_SNAPSHOTS_KEY = 'edit_adel_snapshots_v1';
@@ -177,6 +186,8 @@ function isUrlReferenced(
 
 function safeRevokeBlobUrl(url: string | null | undefined): void {
   if (!url || !url.startsWith('blob:')) return;
+  // NEVER revoke any video/image/audio URL registered in projectMediaStore while the project is open
+  if (isProtectedMediaUrl(url)) return;
   try {
     URL.revokeObjectURL(url);
   } catch {
@@ -469,7 +480,7 @@ export default function App() {
     };
   }, [snapshots]);
 
-  // Free video/audio decoders, rAF loops, recorders & AudioContexts cleanly when returning home or recovering
+  // Pause playback, audio, rAF loops & recorders safely WITHOUT detaching video src or clearing projectMediaStore
   const releaseEditorResources = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
@@ -504,21 +515,31 @@ export default function App() {
     } catch {
       // ignore synth stop errors
     }
-    detachMediaElement(audioElRef.current);
-    audioElRef.current = null;
-    detachMediaElement(audio2ElRef.current);
-    audio2ElRef.current = null;
+    try {
+      audioElRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    try {
+      audio2ElRef.current?.pause();
+    } catch {
+      // ignore
+    }
     closeSfxPreviewCtx();
     closeCaptionSfxCtx();
 
-    // Pause & detach all active HTMLVideoElement decoders so mobile RAM stays low on Home screen
-    const map = mediaMapRef.current;
-    map.forEach((media, key) => {
+    // Pause active HTMLVideoElement decoders while KEEPING their `src` and projectMediaStore registry intact!
+    mediaMapRef.current.forEach((media) => {
       if (media instanceof HTMLVideoElement) {
-        detachMediaElement(media);
-        map.delete(key);
+        try {
+          media.pause();
+          media.muted = true;
+        } catch {
+          // ignore
+        }
       }
     });
+    pauseRegisteredVideos();
 
     // Final DOM sweep: ensure zero stray <video> or <audio> elements continue playing in the background
     if (typeof document !== 'undefined') {
@@ -527,7 +548,6 @@ export default function App() {
           const mediaEl = node as HTMLMediaElement;
           mediaEl.pause();
           mediaEl.muted = true;
-          mediaEl.volume = 0;
         } catch {
           // ignore
         }
@@ -667,10 +687,8 @@ export default function App() {
       setNewProjectOpen(false);
     };
     const onPageHide = () => {
+      // Pause media cleanly on background/hide WITHOUT revoking protected project blob URLs
       releaseEditorResources();
-      mediaMapRef.current.forEach((_media, src) => {
-        safeRevokeBlobUrl(src);
-      });
     };
     window.addEventListener('editadel:recover', onRecover);
     window.addEventListener('pagehide', onPageHide);
@@ -682,14 +700,21 @@ export default function App() {
     };
   }, [handleBackHome, releaseEditorResources]);
 
-  // Load media elements (images & videos) for compositor and detach orphaned decoders immediately
+  // Load media elements (images & videos) for compositor backed by persistent projectMediaStore
   useEffect(() => {
     const map = mediaMapRef.current;
-    const activeSrcs = new Set(project.clips.map((c) => c.src));
+    const activeKeys = new Set<string>();
+    project.clips.forEach((c) => {
+      const resolvedSrc = resolveClipSourceUrl(c);
+      if (c.src) activeKeys.add(c.src);
+      if (resolvedSrc) activeKeys.add(resolvedSrc);
+      if (c.sourceUrl) activeKeys.add(c.sourceUrl);
+      if (c.mediaId) activeKeys.add(c.mediaId);
+    });
 
-    // Free decoders for clips removed from the timeline
+    // Only remove non-protected orphaned elements from the active compositor map
     map.forEach((media, key) => {
-      if (!activeSrcs.has(key)) {
+      if (!activeKeys.has(key) && !isProtectedMediaUrl(key)) {
         if (media instanceof HTMLVideoElement) {
           detachMediaElement(media);
         }
@@ -697,33 +722,86 @@ export default function App() {
       }
     });
 
-    if (activeTab === 'home') {
-      return;
-    }
-
     let cancelled = false;
     const triggerDraw = () => {
       if (!cancelled) setRenderTick((n) => n + 1);
     };
 
     project.clips.forEach((clip) => {
-      if (map.has(clip.src)) return;
+      const resolvedSrc = resolveClipSourceUrl(clip);
+      if (!resolvedSrc) return;
+
+      // Ensure every project clip is registered in projectMediaStore (without overwriting existing File refs)
+      const registered = registerProjectMedia({
+        mediaId: clip.mediaId || clip.assetId || clip.id,
+        name: clip.name,
+        kind: clip.kind,
+        blobUrl: resolvedSrc,
+        duration: Math.max(clip.sourceDuration || 0, clip.duration || 0),
+        isMasterVideo: clip.kind === 'video' && (clip.track ?? 1) === 1,
+      });
+
+      const existing =
+        map.get(resolvedSrc) ||
+        map.get(clip.src) ||
+        (clip.mediaId ? map.get(clip.mediaId) : undefined) ||
+        registered.element;
+
+      if (existing) {
+        // Re-bind video src if browser cleared it or element is uninitialized
+        if (clip.kind === 'video' && existing instanceof HTMLVideoElement) {
+          const curAttr = existing.getAttribute('src') || '';
+          if (!curAttr || (curAttr !== resolvedSrc && existing.currentSrc !== resolvedSrc)) {
+            if (!resolvedSrc.startsWith('data:')) existing.crossOrigin = 'anonymous';
+            existing.src = resolvedSrc;
+            existing.onloadedmetadata = triggerDraw;
+            existing.onloadeddata = triggerDraw;
+            try {
+              existing.load();
+            } catch {
+              // ignore
+            }
+          } else if (existing.readyState === 0 && activeTab !== 'home') {
+            existing.onloadedmetadata = triggerDraw;
+            existing.onloadeddata = triggerDraw;
+            try {
+              existing.load();
+            } catch {
+              // ignore
+            }
+          }
+          attachMediaElementToStore(registered.mediaId, existing);
+        }
+        if (clip.src) map.set(clip.src, existing);
+        map.set(resolvedSrc, existing);
+        if (clip.mediaId) map.set(clip.mediaId, existing);
+        return;
+      }
+
+      if (activeTab === 'home') return;
+
       if (clip.kind === 'image') {
         const img = new Image();
-        img.crossOrigin = 'anonymous';
+        if (!resolvedSrc.startsWith('data:')) img.crossOrigin = 'anonymous';
         img.onload = triggerDraw;
-        img.src = clip.src;
-        map.set(clip.src, img);
+        img.src = resolvedSrc;
+        attachMediaElementToStore(registered.mediaId, img);
+        if (clip.src) map.set(clip.src, img);
+        map.set(resolvedSrc, img);
+        if (clip.mediaId) map.set(clip.mediaId, img);
       } else {
         const vid = document.createElement('video');
-        vid.crossOrigin = 'anonymous';
+        if (!resolvedSrc.startsWith('data:')) vid.crossOrigin = 'anonymous';
         vid.muted = true;
         vid.playsInline = true;
-        vid.preload = 'metadata';
+        vid.preload = 'auto';
         vid.onloadedmetadata = triggerDraw;
         vid.onloadeddata = triggerDraw;
-        vid.src = clip.src;
-        map.set(clip.src, vid);
+        vid.src = resolvedSrc;
+        attachMediaElementToStore(registered.mediaId, vid);
+        if (clip.src) map.set(clip.src, vid);
+        map.set(resolvedSrc, vid);
+        if (clip.mediaId) map.set(clip.mediaId, vid);
       }
     });
 
@@ -1547,10 +1625,16 @@ export default function App() {
     if (!stillUsedInTimeline) {
       const existingMedia = mediaMapRef.current.get(deletedSrc);
       if (existingMedia instanceof HTMLVideoElement) {
-        detachMediaElement(existingMedia);
+        if (isProtectedMediaUrl(deletedSrc)) {
+          existingMedia.pause();
+        } else {
+          detachMediaElement(existingMedia);
+          mediaMapRef.current.delete(deletedSrc);
+        }
+      } else {
+        mediaMapRef.current.delete(deletedSrc);
       }
-      mediaMapRef.current.delete(deletedSrc);
-      if (!assets.some((a) => a.src === deletedSrc)) {
+      if (!assets.some((a) => a.src === deletedSrc) && !isProtectedMediaUrl(deletedSrc)) {
         safeRevokeBlobUrl(deletedSrc);
       }
     }
@@ -1921,9 +2005,89 @@ export default function App() {
         return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
       };
 
-      // Keep Track 2 overlay clips untouched while intelligently editing Track 1
-      const overlayClips = project.clips.filter((c) => c.track === 2);
-      const track1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
+      // Preserve the original master video from projectMediaStore across AI re-edits
+      const rawTrack1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
+      const rawOverlayClips = project.clips.filter((c) => c.track === 2);
+      const firstExistingVideo =
+        rawTrack1Clips.find((c) => c.kind === 'video') ||
+        project.clips.find((c) => c.kind === 'video') ||
+        null;
+      const masterVideoEntry =
+        resolveClipMediaEntry(firstExistingVideo) || getLatestMasterVideo() || null;
+      const preservedMasterUrl =
+        masterVideoEntry?.blobUrl ||
+        (firstExistingVideo ? resolveClipSourceUrl(firstExistingVideo) : '') ||
+        '';
+      const preservedMasterId =
+        masterVideoEntry?.mediaId ||
+        firstExistingVideo?.mediaId ||
+        firstExistingVideo?.assetId ||
+        '';
+      const preservedMasterDuration = Math.max(
+        masterVideoEntry?.duration || 0,
+        firstExistingVideo?.sourceDuration || 0,
+        firstExistingVideo?.duration || 0
+      );
+
+      // Keep Track 2 overlay clips untouched while guaranteeing their mediaId & sourceUrl stay valid
+      const overlayClips: VideoClip[] = rawOverlayClips.map((c) => {
+        const entry = resolveClipMediaEntry(c);
+        const resolvedUrl =
+          entry?.blobUrl || resolveClipSourceUrl(c) || (c.kind === 'video' ? preservedMasterUrl : c.src);
+        return {
+          ...c,
+          mediaId: c.mediaId || entry?.mediaId || c.assetId,
+          sourceUrl: resolvedUrl || c.sourceUrl || c.src,
+          src: resolvedUrl || c.src,
+        };
+      });
+
+      // Normalize Track 1 clips so every video clip retains valid mediaId & sourceUrl on re-edit
+      let track1Clips: VideoClip[] = rawTrack1Clips.map((c) => {
+        if (c.kind !== 'video') return c;
+        const entry = resolveClipMediaEntry(c) || masterVideoEntry;
+        const resolvedUrl = entry?.blobUrl || resolveClipSourceUrl(c) || preservedMasterUrl;
+        const resolvedId = entry?.mediaId || c.mediaId || preservedMasterId || c.assetId;
+        return {
+          ...c,
+          assetId: c.assetId || resolvedId,
+          mediaId: resolvedId,
+          sourceUrl: resolvedUrl || c.sourceUrl || c.src,
+          src: resolvedUrl || c.src,
+          sourceDuration: Math.max(c.sourceDuration || 0, entry?.duration || 0, c.duration || 0),
+        };
+      });
+
+      // If Track 1 lost its video clip during a previous edit, restore it automatically from projectMediaStore
+      if (track1Clips.length === 0 && masterVideoEntry && preservedMasterUrl) {
+        const restoredDur = Math.max(2, preservedMasterDuration || 5);
+        track1Clips = [
+          {
+            id: `clip-restored-${Date.now()}`,
+            assetId: preservedMasterId || masterVideoEntry.mediaId,
+            mediaId: preservedMasterId || masterVideoEntry.mediaId,
+            sourceUrl: preservedMasterUrl,
+            name: masterVideoEntry.name || project.title,
+            kind: 'video',
+            src: preservedMasterUrl,
+            start: 0,
+            duration: restoredDur,
+            sourceIn: 0,
+            sourceDuration: restoredDur,
+            opacity: 1,
+            blendMode: 'source-over',
+            transitionIn: 'none',
+            transitionDuration: 0.45,
+            grade: { ...DEFAULT_GRADE },
+            chromaKey: { ...DEFAULT_CHROMA },
+            motion: { ...DEFAULT_MOTION },
+            volume: 1,
+            muted: false,
+            track: 1,
+          },
+        ];
+      }
+
       const existingMap = new Map<string, VideoClip>(track1Clips.map((c) => [c.id, c]));
       const orderedIds: string[] = [];
       const editMap = new Map<string, NonNullable<AutoEditPlan['clipEdits']>[number]>();
@@ -2148,13 +2312,31 @@ export default function App() {
             }
           : clip.grade;
 
+        const resolvedEntry = clip.kind === 'video' ? resolveClipMediaEntry(clip) || masterVideoEntry : undefined;
+        const resolvedUrl =
+          clip.kind === 'video'
+            ? resolvedEntry?.blobUrl || clip.sourceUrl || clip.src || preservedMasterUrl
+            : clip.src;
+        const resolvedMediaId =
+          clip.kind === 'video'
+            ? clip.mediaId || resolvedEntry?.mediaId || preservedMasterId || clip.assetId
+            : clip.mediaId || clip.assetId;
+
         const outClip: VideoClip = {
           ...clip,
           id: expanded.length > track1Clips.length ? `ai-scene-${stamp}-${idx}` : clip.id,
+          assetId: clip.assetId || resolvedMediaId,
+          mediaId: resolvedMediaId,
+          sourceUrl: resolvedUrl,
+          src: resolvedUrl,
           start: Number(cursor.toFixed(2)),
           duration: segDur,
           sourceIn: segSourceIn,
-          sourceDuration: Math.max(clip.sourceDuration || clip.duration, segSourceIn + segDur),
+          sourceDuration: Math.max(
+            clip.sourceDuration || clip.duration,
+            resolvedEntry?.duration || 0,
+            segSourceIn + segDur
+          ),
           transitionIn,
           transitionDuration,
           motion,
@@ -2348,6 +2530,14 @@ export default function App() {
           }
           const blob = new Blob([byteArr], { type: voiceover.mimeType || 'audio/wav' });
           const audioUrl = URL.createObjectURL(blob);
+          registerProjectMedia({
+            mediaId: `ai-vo-${stamp}`,
+            name: locale === 'ar' ? 'تعليق صوتي ذكي' : 'AI Voiceover',
+            kind: 'audio',
+            blobUrl: audioUrl,
+            duration: totalLen,
+            isMasterVideo: false,
+          });
           let peaks = project.audio.peaks;
           let audioDur = totalLen;
           try {
@@ -2552,8 +2742,20 @@ export default function App() {
           mediaW = meta.w;
           mediaH = meta.h;
         }
+        const assetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        registerProjectMedia({
+          mediaId: assetId,
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          kind,
+          file,
+          blobUrl: url,
+          duration: dur,
+          width: mediaW,
+          height: mediaH,
+          isMasterVideo: kind === 'video',
+        });
         addedAssets.push({
-          id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: assetId,
           name: file.name.replace(/\.[^/.]+$/, ''),
           kind,
           src: url,
@@ -2639,8 +2841,18 @@ export default function App() {
         el.onerror = () => resolve(5);
         el.src = url;
       });
+      const newAssetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      registerProjectMedia({
+        mediaId: newAssetId,
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        kind: isVideo ? 'video' : 'audio',
+        file,
+        blobUrl: url,
+        duration: dur,
+        isMasterVideo: isVideo,
+      });
       const newAsset: MediaAsset = {
-        id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newAssetId,
         name: file.name.replace(/\.[^/.]+$/, ''),
         kind: isVideo ? 'video' : 'audio',
         src: url,
@@ -2732,8 +2944,18 @@ export default function App() {
           el.src = url;
         });
       }
+      const newAssetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      registerProjectMedia({
+        mediaId: newAssetId,
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        kind: isVideo ? 'video' : 'image',
+        file,
+        blobUrl: url,
+        duration: dur,
+        isMasterVideo: false,
+      });
       const newAsset: MediaAsset = {
-        id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newAssetId,
         name: file.name.replace(/\.[^/.]+$/, ''),
         kind: isVideo ? 'video' : 'image',
         src: url,
@@ -2745,6 +2967,8 @@ export default function App() {
       const newClip: VideoClip = {
         id: `clip-t2-${Date.now()}`,
         assetId: newAsset.id,
+        mediaId: newAsset.id,
+        sourceUrl: newAsset.src,
         name: newAsset.name,
         kind: isVideo ? 'video' : 'image',
         src: newAsset.src,
@@ -3079,16 +3303,28 @@ export default function App() {
         .filter((c) => (c.track ?? 1) === 1)
         .reduce((m, c) => Math.max(m, c.start + c.duration), 0);
       const clipDuration = Math.max(1.5, Math.min(180, asset.duration));
+      const registered = registerProjectMedia({
+        mediaId: asset.id,
+        name: asset.name,
+        kind: asset.kind,
+        blobUrl: asset.src,
+        duration: asset.duration,
+        width: asset.width,
+        height: asset.height,
+        isMasterVideo: asset.kind === 'video',
+      });
       const newClip: VideoClip = {
         id: `clip-${Date.now()}`,
         assetId: asset.id,
+        mediaId: registered.mediaId,
+        sourceUrl: registered.blobUrl || asset.src,
         name: asset.name,
         kind: asset.kind,
-        src: asset.src,
+        src: registered.blobUrl || asset.src,
         start: Number(startAt.toFixed(2)),
         duration: clipDuration,
         sourceIn: 0,
-        sourceDuration: asset.duration,
+        sourceDuration: Math.max(asset.duration, registered.duration || 0),
         opacity: 1,
         blendMode: 'source-over',
         transitionIn: 'crossfade',
@@ -4685,8 +4921,20 @@ export default function App() {
             mediaW = meta.w;
             mediaH = meta.h;
           }
+          const newAssetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          registerProjectMedia({
+            mediaId: newAssetId,
+            name: file.name.replace(/\.[^/.]+$/, ''),
+            kind: isVideo ? 'video' : 'image',
+            file,
+            blobUrl: url,
+            duration: dur,
+            width: mediaW,
+            height: mediaH,
+            isMasterVideo: isVideo,
+          });
           const newAsset: MediaAsset = {
-            id: `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: newAssetId,
             name: file.name.replace(/\.[^/.]+$/, ''),
             kind: isVideo ? 'video' : 'image',
             src: url,
@@ -4756,6 +5004,17 @@ export default function App() {
             }
 
             const assetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            registerProjectMedia({
+              mediaId: assetId,
+              name: file.name.replace(/\.[^/.]+$/, ''),
+              kind: isVideo ? 'video' : 'image',
+              file,
+              blobUrl: url,
+              duration: dur,
+              width: mediaW,
+              height: mediaH,
+              isMasterVideo: isVideo,
+            });
             const asset: MediaAsset = {
               id: assetId,
               name: file.name.replace(/\.[^/.]+$/, ''),
@@ -4772,6 +5031,8 @@ export default function App() {
             newClips.push({
               id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               assetId,
+              mediaId: assetId,
+              sourceUrl: asset.src,
               name: asset.name,
               kind: isVideo ? 'video' : 'image',
               src: asset.src,
@@ -4864,14 +5125,34 @@ export default function App() {
         locale={locale}
         onClose={() => setPhotoToVideoOpen(false)}
         onComplete={(result) => {
+          result.assets.forEach((asset) => {
+            registerProjectMedia({
+              mediaId: asset.id,
+              name: asset.name,
+              kind: asset.kind,
+              blobUrl: asset.src,
+              duration: asset.duration,
+              width: asset.width,
+              height: asset.height,
+              isMasterVideo: asset.kind === 'video',
+            });
+          });
+          const normalizedProject: ProjectState = {
+            ...result.project,
+            clips: result.project.clips.map((c) => ({
+              ...c,
+              mediaId: c.mediaId || c.assetId,
+              sourceUrl: c.sourceUrl || c.src,
+            })),
+          };
           setAssets((prev) => [...result.assets, ...prev]);
           setIsPlaying(false);
           setCurrentTime(0);
           timeRef.current = 0;
           setResumeTimeSec(0);
           setLastEditedLabel(locale === 'ar' ? 'الآن' : 'Just now');
-          commitProject(() => result.project);
-          setSelectedClipId(result.project.clips[0]?.id ?? null);
+          commitProject(() => normalizedProject);
+          setSelectedClipId(normalizedProject.clips[0]?.id ?? null);
           setSelectedCaptionId(null);
           setActiveTab('editor');
           showToast(

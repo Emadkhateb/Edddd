@@ -1602,7 +1602,11 @@ function drawFramePass(
   const activeClip = currentIdx >= 0 ? sorted[currentIdx] : null;
 
   if (activeClip) {
-    const media = mediaMap.get(activeClip.id) || mediaMap.get(activeClip.src);
+    const media =
+      mediaMap.get(activeClip.id) ||
+      mediaMap.get(activeClip.src) ||
+      (activeClip.sourceUrl ? mediaMap.get(activeClip.sourceUrl) : undefined) ||
+      (activeClip.mediaId ? mediaMap.get(activeClip.mediaId) : undefined);
     if (!media) {
       ctx.fillStyle = '#141921';
       ctx.fillRect(0, 0, w, h);
@@ -1621,7 +1625,11 @@ function drawFramePass(
 
       if (inTransition && prevClip) {
         const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
-        const prevMedia = mediaMap.get(prevClip.id) || mediaMap.get(prevClip.src);
+        const prevMedia =
+          mediaMap.get(prevClip.id) ||
+          mediaMap.get(prevClip.src) ||
+          (prevClip.sourceUrl ? mediaMap.get(prevClip.sourceUrl) : undefined) ||
+          (prevClip.mediaId ? mediaMap.get(prevClip.mediaId) : undefined);
         const sameLiveVideo =
           fastPlayback &&
           prevClip.kind === 'video' &&
@@ -2101,7 +2109,11 @@ function drawFramePass(
 
     for (let idx = 0; idx < overlayClips.length; idx++) {
       const overlay = overlayClips[idx];
-      const oMedia = mediaMap.get(overlay.id) || mediaMap.get(overlay.src);
+      const oMedia =
+        mediaMap.get(overlay.id) ||
+        mediaMap.get(overlay.src) ||
+        (overlay.sourceUrl ? mediaMap.get(overlay.sourceUrl) : undefined) ||
+        (overlay.mediaId ? mediaMap.get(overlay.mediaId) : undefined);
       if (!oMedia) continue;
       const oCanvas = renderClipToOffscreen(overlay, oMedia, w, h, time, applyGrade, 2 + (idx % 2), fastPlayback);
       ctx.save();
@@ -2237,7 +2249,11 @@ export function getMediaNaturalSize(
       ? track1.find((c) => time >= c.start && time < c.start + c.duration) || track1[0]
       : track1.find((c) => c.kind === 'video') || track1[0];
 
-  const el = mediaMap.get(active.id) || mediaMap.get(active.src);
+  const el =
+    mediaMap.get(active.id) ||
+    mediaMap.get(active.src) ||
+    (active.sourceUrl ? mediaMap.get(active.sourceUrl) : undefined) ||
+    (active.mediaId ? mediaMap.get(active.mediaId) : undefined);
   if (el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0) {
     return { width: el.videoWidth, height: el.videoHeight };
   }

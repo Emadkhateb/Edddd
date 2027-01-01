@@ -249,6 +249,8 @@ export interface MotionSettings {
 export interface VideoClip {
   id: string;
   assetId: string;
+  mediaId?: string; // persistent key in projectMediaStore
+  sourceUrl?: string; // preserved master blob/source URL in projectMediaStore
   name: string;
   kind: 'image' | 'video';
   src: string;

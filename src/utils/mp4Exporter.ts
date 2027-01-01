@@ -3,6 +3,7 @@ import { ASPECT_RATIOS } from '../data/presets';
 import { AudioTrackState, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
+import { ensureVideoElementLoaded, resolveClipSourceUrl } from './projectMediaStore';
 import { triggerLibrarySfx } from './sfxLibrary';
 
 export interface Mp4MuxExportResult {
@@ -70,31 +71,6 @@ function hasOverlappingSameSrc(project: ProjectState, targetClip: VideoClip): bo
       (Math.abs(tStart - oEnd) < 0.08 && targetClip.transitionIn !== 'none') ||
       (Math.abs(oStart - tEnd) < 0.08 && other.transitionIn !== 'none')
     );
-  });
-}
-
-function waitForVideoReady(el: HTMLVideoElement, timeoutMs = 6000): Promise<void> {
-  if (el.readyState >= 2) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      el.removeEventListener('loadeddata', done);
-      el.removeEventListener('canplay', done);
-      el.removeEventListener('error', done);
-      resolve();
-    };
-    const timer = window.setTimeout(done, timeoutMs);
-    el.addEventListener('loadeddata', done, { once: true });
-    el.addEventListener('canplay', done, { once: true });
-    el.addEventListener('error', done, { once: true });
-    try {
-      el.load();
-    } catch {
-      done();
-    }
   });
 }
 
@@ -543,33 +519,49 @@ export async function tryExportTimelineMP4(
 
   try {
     // 1) Prepare DOM-mounted muted <video> elements (audio is already mixed offline)
-    for (const clip of project.clips) {
+    const normalizedClips: VideoClip[] = project.clips.map((c) => {
+      const resolvedSrc = resolveClipSourceUrl(c);
+      if (!resolvedSrc) return c;
+      return { ...c, src: resolvedSrc, sourceUrl: c.sourceUrl || resolvedSrc };
+    });
+    const exportProject: ProjectState = { ...project, clips: normalizedClips };
+
+    for (const clip of exportProject.clips) {
+      const resolvedSrc = resolveClipSourceUrl(clip);
       if (clip.kind === 'image') {
-        const fb = mediaMap.get(clip.id) || mediaMap.get(clip.src);
+        const fb = mediaMap.get(clip.id) || mediaMap.get(clip.src) || mediaMap.get(resolvedSrc);
         if (fb) {
           exportMap.set(clip.id, fb);
-        } else {
+          if (resolvedSrc) exportMap.set(resolvedSrc, fb);
+        } else if (resolvedSrc) {
           const img = new Image();
-          applyCrossOrigin(img, clip.src);
+          applyCrossOrigin(img, resolvedSrc);
           await new Promise<void>((resolve) => {
             img.onload = () => resolve();
             img.onerror = () => resolve();
-            img.src = clip.src;
+            img.src = resolvedSrc;
           });
           exportMap.set(clip.id, img);
+          exportMap.set(resolvedSrc, img);
         }
         continue;
       }
 
-      const needsDedicated = hasOverlappingSameSrc(project, clip);
-      const existing = !needsDedicated ? videoPoolBySrc.get(clip.src) : undefined;
+      if (!resolvedSrc) continue;
+
+      const needsDedicated = hasOverlappingSameSrc(exportProject, clip);
+      const existing = !needsDedicated ? videoPoolBySrc.get(resolvedSrc) : undefined;
       if (existing) {
+        if (existing.readyState < 2 || !(existing.getAttribute('src') || '')) {
+          await ensureVideoElementLoaded(existing, resolvedSrc, 7000);
+        }
         exportMap.set(clip.id, existing);
+        exportMap.set(resolvedSrc, existing);
         continue;
       }
 
       const vid = document.createElement('video');
-      applyCrossOrigin(vid, clip.src);
+      applyCrossOrigin(vid, resolvedSrc);
       vid.playsInline = true;
       vid.setAttribute('playsinline', '');
       vid.setAttribute('webkit-playsinline', '');
@@ -577,27 +569,35 @@ export async function tryExportTimelineMP4(
       vid.muted = true;
       vid.volume = 0;
       vid.style.cssText = 'width:4px;height:4px;display:block;';
-      vid.src = clip.src;
+      vid.src = resolvedSrc;
       host.appendChild(vid);
-      await waitForVideoReady(vid, 7000);
+      const loaded = await ensureVideoElementLoaded(vid, resolvedSrc, 7000);
+      if (!loaded) {
+        await ensureVideoElementLoaded(vid, resolvedSrc, 5000);
+      }
 
       uniqueVideos.push(vid);
-      if (!needsDedicated && !videoPoolBySrc.has(clip.src)) {
-        videoPoolBySrc.set(clip.src, vid);
+      if (!needsDedicated && !videoPoolBySrc.has(resolvedSrc)) {
+        videoPoolBySrc.set(resolvedSrc, vid);
       }
       exportMap.set(clip.id, vid);
+      exportMap.set(resolvedSrc, vid);
     }
 
     // 2) Configure H.264 encoder
     videoEncoder.configure(videoConfig);
 
-    // 3) Seek initial clip cleanly to start frame
-    const initial = getActiveTrack1Clip(project, 0);
+    // 3) Export Guard: ensure initial video clip is bound & loadeddata-ready before seeking frame 0
+    const initial = getActiveTrack1Clip(exportProject, 0);
     let initVid: HTMLVideoElement | null = null;
     if (initial.clip && initial.clip.kind === 'video') {
-      const candidate = exportMap.get(initial.clip.id);
+      const initSrc = resolveClipSourceUrl(initial.clip);
+      const candidate = exportMap.get(initial.clip.id) || (initSrc ? exportMap.get(initSrc) : undefined);
       if (candidate instanceof HTMLVideoElement) {
         initVid = candidate;
+        if (initSrc && (initVid.readyState < 2 || !(initVid.getAttribute('src') || ''))) {
+          await ensureVideoElementLoaded(initVid, initSrc, 7000);
+        }
         initVid.playbackRate = Math.max(0.25, Math.min(4, initial.clip.motion?.speed || 1));
         await waitForSeeked(initVid, initial.clip.sourceIn || 0, 1500);
       }
@@ -612,7 +612,7 @@ export async function tryExportTimelineMP4(
     let seekBusy = false;
 
     const syncVideos = (t: number) => {
-      const { clip: curClip, idx, sorted } = getActiveTrack1Clip(project, t);
+      const { clip: curClip, idx, sorted } = getActiveTrack1Clip(exportProject, t);
       const keepIds = new Set<string>();
       if (curClip) keepIds.add(curClip.id);
 
@@ -626,8 +626,8 @@ export async function tryExportTimelineMP4(
         }
       }
 
-      if (project.secondaryVideoEnabled !== false && project.secondaryVideoVisible !== false) {
-        for (const ov of project.clips) {
+      if (exportProject.secondaryVideoEnabled !== false && exportProject.secondaryVideoVisible !== false) {
+        for (const ov of exportProject.clips) {
           if (ov.track === 2 && t >= ov.start && t < ov.start + ov.duration) {
             keepIds.add(ov.id);
           }
@@ -643,7 +643,7 @@ export async function tryExportTimelineMP4(
         if (!activeEls.has(v) && !v.paused) v.pause();
       }
 
-      for (const clip of project.clips) {
+      for (const clip of exportProject.clips) {
         if (!keepIds.has(clip.id) || clip.kind !== 'video') continue;
         const el = exportMap.get(clip.id);
         if (!(el instanceof HTMLVideoElement)) continue;
@@ -656,7 +656,7 @@ export async function tryExportTimelineMP4(
 
         const switched = curClip && clip.id === curClip.id && activeClipId !== curClip.id;
         if (switched) {
-          const prevClipObj = project.clips.find((c) => c.id === activeClipId) ?? null;
+          const prevClipObj = exportProject.clips.find((c) => c.id === activeClipId) ?? null;
           const continuous =
             isDirectContinuation(prevClipObj, curClip) &&
             exportMap.get(prevClipObj?.id || '') === el;
@@ -724,7 +724,7 @@ export async function tryExportTimelineMP4(
         syncVideos(t);
 
         if (frameIdx < targetFrameIdx) {
-          renderProjectFrame(ctx, project, t, {
+          renderProjectFrame(ctx, exportProject, t, {
             mediaMap: exportMap,
             showSafeZone: false,
             compareSplit: null,
