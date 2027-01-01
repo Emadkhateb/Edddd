@@ -666,6 +666,62 @@ function parseTimedTranscriptJson(
 }
 
 /**
+ * Splits any overly long caption line (> maxWords) into balanced 3-5 word chunks
+ * while proportionally preserving exact audio start/end timing.
+ */
+export function splitLongCaptionSegments(
+  segments: TimedCaptionSegment[],
+  maxWords = 5
+): TimedCaptionSegment[] {
+  const out: TimedCaptionSegment[] = [];
+  for (const seg of segments) {
+    const words = (seg.text || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    const totalDur = Math.max(0.2, seg.end - seg.start);
+    if (words.length <= maxWords) {
+      out.push({
+        text: words.join(' '),
+        start: Number(seg.start.toFixed(3)),
+        end: Number(seg.end.toFixed(3)),
+      });
+      continue;
+    }
+
+    const chunkCount = Math.ceil(words.length / maxWords);
+    const baseSize = Math.floor(words.length / chunkCount);
+    const remainder = words.length % chunkCount;
+    const chunks: string[][] = [];
+    let wCursor = 0;
+    for (let i = 0; i < chunkCount; i++) {
+      const sz = baseSize + (i < remainder ? 1 : 0);
+      chunks.push(words.slice(wCursor, wCursor + sz));
+      wCursor += sz;
+    }
+
+    const chunkWeights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+    const totalWeight = chunkWeights.reduce((sum, w) => sum + w, 0);
+    let tCursor = seg.start;
+    chunks.forEach((ch, idx) => {
+      const isLast = idx === chunks.length - 1;
+      const dur = isLast
+        ? Math.max(0.18, seg.end - tCursor)
+        : Math.max(0.18, (chunkWeights[idx] / totalWeight) * totalDur);
+      const cStart = Number(tCursor.toFixed(3));
+      const cEnd = Number(
+        Math.min(seg.end, isLast ? seg.end : Math.max(cStart + 0.18, tCursor + dur - 0.02)).toFixed(3)
+      );
+      out.push({
+        text: ch.join(' '),
+        start: cStart,
+        end: Math.max(cStart + 0.15, cEnd),
+      });
+      tCursor = Math.min(seg.end, tCursor + dur);
+    });
+  }
+  return out;
+}
+
+/**
  * Snaps caption timestamps to detected active speechRanges so captions NEVER appear
  * during leading silence or jump early inside pauses between spoken phrases.
  */
@@ -731,7 +787,21 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    return clamped;
+    const chunkedFallback = splitLongCaptionSegments(clamped, 5);
+    for (let i = 1; i < chunkedFallback.length; i++) {
+      const prev = chunkedFallback[i - 1];
+      const cur = chunkedFallback[i];
+      if (cur.start < prev.start + 0.05) {
+        cur.start = Number(Math.min(maxDur - 0.18, prev.start + 0.2).toFixed(3));
+      }
+      if (prev.end > cur.start - 0.02) {
+        prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
+      }
+      if (cur.end < cur.start + 0.18) {
+        cur.end = Number(Math.min(maxDur, cur.start + 0.22).toFixed(3));
+      }
+    }
+    return chunkedFallback;
   }
 
   const firstSpeechStart = validRanges[0].start;
@@ -783,22 +853,23 @@ export function alignCaptionsToSpeechRanges(
     };
   });
 
-  // 4. Enforce non-overlapping chronological order
-  for (let i = 1; i < aligned.length; i++) {
-    const prev = aligned[i - 1];
-    const cur = aligned[i];
+  // 4. Split overly long lines (> 5 words) and enforce non-overlapping chronological order
+  const chunked = splitLongCaptionSegments(aligned, 5);
+  for (let i = 1; i < chunked.length; i++) {
+    const prev = chunked[i - 1];
+    const cur = chunked[i];
     if (cur.start < prev.start + 0.05) {
-      cur.start = Number(Math.min(maxDur - 0.2, prev.start + 0.22).toFixed(3));
+      cur.start = Number(Math.min(maxDur - 0.18, prev.start + 0.2).toFixed(3));
     }
     if (prev.end > cur.start - 0.02) {
-      prev.end = Number(Math.max(prev.start + 0.2, cur.start - 0.02).toFixed(3));
+      prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
     }
-    if (cur.end < cur.start + 0.22) {
-      cur.end = Number(Math.min(maxDur, cur.start + 0.26).toFixed(3));
+    if (cur.end < cur.start + 0.18) {
+      cur.end = Number(Math.min(maxDur, cur.start + 0.22).toFixed(3));
     }
   }
 
-  return aligned;
+  return chunked;
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
@@ -838,7 +909,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (جملة قصيرة واضحة من 3 إلى 6 كلمات).';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة مقروءة من 3 إلى 5 كلمات فقط كحد أقصى).';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -915,9 +986,9 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}
 تعليمات التوقيت الإلزامية:
-- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر جديد"}].
-- كل جملة من 3 إلى 6 كلمات واضحة فقط دون تأليف أو تخمين كلمات غير موجودة في الصوت.
-- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل جملة دون أي تأخير أو تداخل.
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر"}].
+- كل شريحة تحتوي على 3 إلى 5 كلمات فقط كحد أقصى (ممنوع وضع جمل طويلة في شريحة واحدة).
+- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة دون أي تأخير أو تداخل.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
@@ -926,7 +997,7 @@ ${dialectLine}${ctxLine}
 ${dialectLine}${ctxLine}
 Timing requirements:
 - Return strictly JSON Array format: [{"start": 0.45, "end": 1.92, "text": "Welcome back everyone today"}].
-- Short clear phrases of strictly 3 to 6 words, verbatim with zero fabricated words.
+- Short readable phrases of strictly 3 to 5 words MAX per caption (never long sentences), verbatim with zero fabricated words.
 - Match start and end decimal timestamps accurately to exact moment of speech/singing with zero delay.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;

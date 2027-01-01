@@ -1139,6 +1139,43 @@ function drawRichTextTemplate(
   }
 }
 
+function wrapCaptionLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines = 2
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return words.length ? [words[0]] : [];
+
+  const fullWidth = ctx.measureText(words.join(' ')).width;
+  if (fullWidth <= maxWidth || words.length <= 2) {
+    // Still split 2-word huge phrases only if wider than canvas
+    if (fullWidth <= maxWidth) return [words.join(' ')];
+  }
+
+  // Prefer balanced 2-line split for 3-6 word Arabic subtitles so text stays big & centered
+  if (maxLines >= 2) {
+    let bestSplit = Math.ceil(words.length / 2);
+    let bestScore = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const l1 = words.slice(0, i).join(' ');
+      const l2 = words.slice(i).join(' ');
+      const w1 = ctx.measureText(l1).width;
+      const w2 = ctx.measureText(l2).width;
+      const overflowPenalty = Math.max(0, w1 - maxWidth) * 6 + Math.max(0, w2 - maxWidth) * 6;
+      const score = Math.abs(w1 - w2) + overflowPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestSplit = i;
+      }
+    }
+    return [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+  }
+
+  return [words.join(' ')];
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   captions: CaptionItem[],
@@ -1146,23 +1183,29 @@ function drawCaptions(
   w: number,
   h: number
 ) {
-  const active = captions.filter((c) => timelineTime >= c.start && timelineTime <= c.end);
+  // Strictly ONE active caption per timestamp to prevent duplicate/overlapping text layers
+  const active = captions
+    .filter((c) => timelineTime >= c.start && timelineTime < c.end)
+    .sort((a, b) => b.start - a.start);
   if (!active.length) return;
+  const activeSingle = [active[0]];
 
-  for (const cap of active) {
+  for (const cap of activeSingle) {
     const elapsed = Math.max(0, timelineTime - cap.start);
     const remaining = Math.max(0, cap.end - timelineTime);
-    const enterT = Math.min(1, elapsed / 0.24);
+    const enterT = Math.min(1, elapsed / 0.2);
     const easedEnter = 1 - Math.pow(1 - enterT, 3);
-    const exitT = Math.min(1, remaining / 0.18);
+    const exitT = Math.min(1, remaining / 0.14);
     const baseAlpha = Math.max(0, Math.min(easedEnter, exitT));
-    const slideOffset = (1 - easedEnter) * 20;
+    const slideOffset = (1 - easedEnter) * 16;
 
-    // Proportional font size tuned for 9:16 Reels, 16:9 YouTube, and 1:1 Square
-    const refEdge = w > h ? Math.min(w, h) * 0.94 : Math.min(w, h);
-    const baseFontSize = Math.round(refEdge * 0.058 * cap.fontScale);
+    // Large, bold phone-friendly font size (~36-42px at 720x1280 for default fontScale = 1.0)
+    const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
+    const scaled = Math.round(refEdge * 0.056 * cap.fontScale);
+    const baseFontSize =
+      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.048), scaled) : Math.max(18, scaled);
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
-    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 85) / 100));
+    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 84) / 100));
     const anchorX = normX * w;
     const anchorY = normY * h;
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
@@ -1232,10 +1275,10 @@ function drawCaptions(
     const x = anchorX;
 
     if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
-      // Word-by-word bouncing highlight pill (Yellow Reels #FACC15 or Neon Green #22C55E)
+      // Bold multi-line wrapped word-by-word highlight pill with crisp rgba(0,0,0,0.72) dark backdrop
       const isGreen = effectiveStyle === 'neon-green';
       const pillColor = highlight || (isGreen ? '#22C55E' : '#FACC15');
-      const fontSize = Math.round(baseFontSize * 1.18);
+      const fontSize = Math.round(baseFontSize * 1.06);
       ctx.font = `900 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const words = cap.text.trim().split(/\s+/).filter(Boolean);
       const totalDur = Math.max(0.2, cap.end - cap.start);
@@ -1245,65 +1288,98 @@ function drawCaptions(
       const wordLocalT = wordSlot - activeIdx;
       const bounce =
         wordLocalT < 0.22
-          ? 1 + (wordLocalT / 0.22) * 0.22
-          : Math.max(1.06, 1.22 - ((wordLocalT - 0.22) / 0.45) * 0.16);
+          ? 1 + (wordLocalT / 0.22) * 0.16
+          : Math.max(1.04, 1.16 - ((wordLocalT - 0.22) / 0.45) * 0.12);
 
-      const spaceW = ctx.measureText(' ').width * 1.38;
-      const widths = words.map((word) => ctx.measureText(word).width);
-      const totalTextW = widths.reduce((sum, mw) => sum + mw, 0) + spaceW * Math.max(0, words.length - 1);
-      const scaleX = totalTextW > w * 0.86 ? (w * 0.86) / totalTextW : 1;
+      const spaceW = ctx.measureText(' ').width * 1.32;
+      const maxLineW = w * 0.86;
+      const linesText = wrapCaptionLines(ctx, words.join(' '), maxLineW, 2);
+
+      // Map each wrapped line back to its original word indices
+      const wordLines: Array<Array<{ word: string; idx: number; width: number }>> = [];
+      let wIdx = 0;
+      for (const lt of linesText) {
+        const lineWords = lt.split(/\s+/).filter(Boolean);
+        const mapped = lineWords.map((word) => {
+          const item = { word, idx: wIdx, width: ctx.measureText(word).width };
+          wIdx++;
+          return item;
+        });
+        wordLines.push(mapped);
+      }
+
+      const lineWidths = wordLines.map(
+        (ln) =>
+          ln.reduce((sum, it) => sum + it.width, 0) + spaceW * Math.max(0, ln.length - 1)
+      );
+      const widest = Math.max(...lineWidths, fontSize * 2);
+      const fitScale = widest > maxLineW ? maxLineW / widest : 1;
+      const lineStep = fontSize * 1.48;
+      const padX = Math.round(fontSize * 0.65);
+      const padY = Math.round(fontSize * 0.34);
+      const boxW = Math.min(w * 0.94, widest * fitScale + padX * 2);
+      const boxH = Math.round(wordLines.length * lineStep * fitScale + padY * 2);
 
       ctx.save();
       ctx.translate(x, y);
-      ctx.scale(scaleX, scaleX);
+
+      // Soft rounded dark backdrop for razor-sharp readability over any bright video
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(20, boxH * 0.32));
+      ctx.fill();
+
+      ctx.scale(fitScale, fitScale);
       ctx.direction = isRtl ? 'rtl' : 'ltr';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
 
-      let cursor = isRtl ? totalTextW / 2 : -totalTextW / 2;
-      for (let i = 0; i < words.length; i++) {
-        const mw = widths[i];
-        const wordCenter = isRtl ? cursor - mw / 2 : cursor + mw / 2;
-        if (i === activeIdx) {
-          ctx.save();
-          ctx.translate(wordCenter, 0);
-          ctx.scale(bounce, bounce);
-          ctx.shadowColor = pillColor;
-          ctx.shadowBlur = Math.round(fontSize * 0.55);
-          ctx.fillStyle = pillColor;
-          roundRect(ctx, -mw / 2 - 12, -fontSize * 0.72, mw + 24, fontSize * 1.44, 11);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          if (isGreen) {
-            ctx.strokeStyle = '#090A0F';
-            ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
-            ctx.strokeText(words[i], 0, 1);
-            ctx.fillStyle = cap.color || '#FFFFFF';
+      wordLines.forEach((ln, lineIndex) => {
+        const lineW = lineWidths[lineIndex];
+        const lineY = (lineIndex - (wordLines.length - 1) / 2) * lineStep;
+        let cursor = isRtl ? lineW / 2 : -lineW / 2;
+
+        for (const item of ln) {
+          const mw = item.width;
+          const wordCenter = isRtl ? cursor - mw / 2 : cursor + mw / 2;
+          if (item.idx === activeIdx) {
+            ctx.save();
+            ctx.translate(wordCenter, lineY);
+            ctx.scale(bounce, bounce);
+            ctx.shadowColor = pillColor;
+            ctx.shadowBlur = Math.round(fontSize * 0.35);
+            ctx.fillStyle = pillColor;
+            roundRect(ctx, -mw / 2 - 10, -fontSize * 0.64, mw + 20, fontSize * 1.28, 12);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            if (isGreen) {
+              ctx.strokeStyle = '#000000';
+              ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.11));
+              ctx.strokeText(item.word, 0, 1);
+              ctx.fillStyle = cap.color || '#FFFFFF';
+            } else {
+              ctx.fillStyle = '#090A0F';
+            }
+            ctx.fillText(item.word, 0, 1);
+            ctx.restore();
           } else {
-            ctx.fillStyle = '#090A0F';
+            ctx.save();
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+            ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.11));
+            ctx.strokeText(item.word, wordCenter, lineY + 1);
+            ctx.fillStyle =
+              item.idx < activeIdx
+                ? cap.color || '#FFFFFF'
+                : cap.color && cap.color.toUpperCase() !== '#FFFFFF'
+                  ? cap.color
+                  : '#F8FAFC';
+            ctx.fillText(item.word, wordCenter, lineY + 1);
+            ctx.restore();
           }
-          ctx.fillText(words[i], 0, 1);
-          ctx.restore();
-        } else {
-          ctx.save();
-          ctx.shadowColor = 'rgba(0,0,0,0.88)';
-          ctx.shadowBlur = 10;
-          ctx.shadowOffsetY = 3;
-          ctx.strokeStyle = 'rgba(9, 10, 15, 0.94)';
-          ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.16));
-          ctx.strokeText(words[i], wordCenter, 1);
-          ctx.fillStyle =
-            i < activeIdx
-              ? cap.color || '#FFFFFF'
-              : cap.color && cap.color.toUpperCase() !== '#FFFFFF'
-                ? cap.color
-                : 'rgba(241, 245, 249, 0.85)';
-          ctx.fillText(words[i], wordCenter, 1);
-          ctx.restore();
+          cursor = isRtl ? cursor - mw - spaceW : cursor + mw + spaceW;
         }
-        cursor = isRtl ? cursor - mw - spaceW : cursor + mw + spaceW;
-      }
+      });
       ctx.restore();
     } else if (effectiveStyle === 'neon-glow' || effectiveStyle === 'cyan-glow') {
       // Luminous stroke + vivid outer glow (Purple #A855F7 or Sky Cyan #0EA5E9)
@@ -1536,44 +1612,75 @@ function drawCaptions(
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
     } else if (effectiveStyle === 'lower-third') {
-      ctx.font = `700 ${Math.round(baseFontSize * 0.95)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      const metrics = ctx.measureText(cap.text);
-      const padX = baseFontSize * 0.75;
-      const boxW = Math.min(w * 0.88, metrics.width + padX * 2);
-      const boxH = baseFontSize * 1.58;
-      ctx.fillStyle = 'rgba(13, 15, 22, 0.86)';
-      ctx.fillRect(x - boxW / 2, y - boxH / 2, boxW, boxH);
+      const fontSize = Math.round(baseFontSize * 0.98);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const lines = wrapCaptionLines(ctx, cap.text, w * 0.82, 2);
+      const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), fontSize * 2);
+      const lineStep = fontSize * 1.38;
+      const padX = Math.round(fontSize * 0.72);
+      const padY = Math.round(fontSize * 0.34);
+      const boxW = Math.min(w * 0.92, widest + padX * 2);
+      const boxH = Math.round(lines.length * lineStep + padY * 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      roundRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, 14);
+      ctx.fill();
       ctx.fillStyle = highlight || '#E2C275';
-      ctx.fillRect(x + boxW / 2 - 5, y - boxH / 2, 5, boxH);
+      ctx.fillRect(x + boxW / 2 - 5, y - boxH / 2 + 8, 5, boxH - 16);
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+      ctx.lineWidth = Math.max(2.5, Math.round(fontSize * 0.09));
       ctx.fillStyle = cap.color || '#FFFFFF';
-      ctx.fillText(cap.text, x - 4, y + 1, w * 0.84);
+      lines.forEach((line, idx) => {
+        const ly = y + (idx - (lines.length - 1) / 2) * lineStep + 1;
+        ctx.strokeText(line, x - 4, ly, w * 0.84);
+        ctx.fillText(line, x - 4, ly, w * 0.84);
+      });
     } else if (effectiveStyle === 'minimal') {
-      ctx.font = `600 ${Math.round(baseFontSize * 0.92)}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      const fontSize = Math.round(baseFontSize * 0.98);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const lines = wrapCaptionLines(ctx, cap.text, w * 0.86, 2);
+      const lineStep = fontSize * 1.36;
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = 'rgba(0,0,0,0.88)';
       ctx.shadowBlur = 12;
       ctx.shadowOffsetY = 2;
-      ctx.fillStyle = cap.color || '#F1F5F9';
-      ctx.fillText(cap.text, x, y, w * 0.88);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
+      ctx.fillStyle = cap.color || '#FFFFFF';
+      lines.forEach((line, idx) => {
+        const ly = y + (idx - (lines.length - 1) / 2) * lineStep;
+        ctx.strokeText(line, x, ly, w * 0.88);
+        ctx.fillText(line, x, ly, w * 0.88);
+      });
     } else {
-      // Classic Cinema (clean white text on subtle semi-transparent dark backdrop so subtitles never clash or blur)
-      const fontSize = Math.round(baseFontSize * 0.96);
+      // Classic Cinema (bold large Arabic text on rounded rgba(0,0,0,0.72) backdrop with subtle black stroke)
+      const fontSize = Math.round(baseFontSize * 1.0);
       ctx.save();
       ctx.translate(x, y);
-      ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      const metrics = ctx.measureText(cap.text);
-      const padX = Math.round(fontSize * 0.72);
-      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
-      const boxH = Math.round(fontSize * 1.56);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const maxLineW = w * 0.84;
+      const lines = wrapCaptionLines(ctx, cap.text, maxLineW, 2);
+      const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), fontSize * 2);
+      const lineStep = fontSize * 1.4;
+      const padX = Math.round(fontSize * 0.68);
+      const padY = Math.round(fontSize * 0.36);
+      const boxW = Math.min(w * 0.94, widest + padX * 2);
+      const boxH = Math.round(lines.length * lineStep + padY * 2);
 
-      ctx.fillStyle = 'rgba(9, 10, 15, 0.64)';
-      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(16, boxH * 0.42));
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(18, boxH * 0.34));
       ctx.fill();
 
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 2;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.1));
       ctx.fillStyle = cap.color || '#FFFFFF';
-      ctx.fillText(cap.text, 0, 1, w * 0.84);
+      lines.forEach((line, idx) => {
+        const ly = (idx - (lines.length - 1) / 2) * lineStep + 1;
+        ctx.strokeText(line, 0, ly, maxLineW);
+        ctx.fillText(line, 0, ly, maxLineW);
+      });
       ctx.restore();
     }
 
