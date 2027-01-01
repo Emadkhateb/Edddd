@@ -33,6 +33,112 @@ function getOffscreen(slot: number, w: number, h: number): HTMLCanvasElement {
   return c;
 }
 
+/**
+ * Multi-stage ultra-smooth Gaussian blur background shared identically by BOTH
+ * the live Preview Canvas and the final Export Canvas (e.g., 9:16 video inside 16:9).
+ * 1) High-quality bilinear downscale to a balanced helper canvas (no pixel blocks).
+ * 2) Full GPU Gaussian blur (`blur(45px) brightness(0.42) saturate(1.15)`) drawn
+ *    with 1.15x overscan (-7.5% on each side) to hide dark blur borders completely.
+ * 3) Frosted glass tint (`rgba(9, 10, 15, 0.25)`) + soft radial edge vignette.
+ */
+export function drawSmoothBlurredBackground(
+  ctx: CanvasRenderingContext2D,
+  media: CanvasImageSource,
+  mw: number,
+  mh: number,
+  w: number,
+  h: number
+): void {
+  const safeMw = Math.max(1, mw);
+  const safeMh = Math.max(1, mh);
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+
+  ctx.save();
+  ctx.fillStyle = '#090A0F';
+  ctx.fillRect(0, 0, safeW, safeH);
+
+  // Stage 1: Downscale media onto a moderately sized helper canvas with high-quality bilinear smoothing
+  const helperW = Math.max(160, Math.min(360, Math.round(safeW * 0.28)));
+  const helperH = Math.max(120, Math.min(280, Math.round(safeH * 0.28)));
+  const helper = getOffscreen(7, helperW, helperH);
+  const hCtx = helper.getContext('2d');
+
+  // Overscan by 1.15x (-7.5% beyond every side, exceeding -5% minimum) so blur(45px) edges never darken frame borders
+  const overscan = 1.15;
+  const destX = (-safeW * (overscan - 1)) / 2;
+  const destY = (-safeH * (overscan - 1)) / 2;
+  const destW = safeW * overscan;
+  const destH = safeH * overscan;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const supportsFilter = typeof ctx.filter === 'string';
+
+  if (hCtx) {
+    hCtx.clearRect(0, 0, helperW, helperH);
+    hCtx.imageSmoothingEnabled = true;
+    hCtx.imageSmoothingQuality = 'high';
+    const coverRatio = Math.max(helperW / safeMw, helperH / safeMh);
+    const sw = safeMw * coverRatio;
+    const sh = safeMh * coverRatio;
+    hCtx.drawImage(media, (helperW - sw) / 2, (helperH - sh) / 2, sw, sh);
+
+    // Stage 2: Draw smoothly blurred & overscanned onto target canvas
+    ctx.save();
+    if (supportsFilter) {
+      ctx.filter = 'blur(45px) brightness(0.42) saturate(1.15)';
+      ctx.drawImage(helper, destX, destY, destW, destH);
+    } else {
+      // Fallback progressive bilinear downsample for legacy WebViews without ctx.filter
+      const softW = Math.max(64, Math.round(helperW * 0.35));
+      const softH = Math.max(48, Math.round(helperH * 0.35));
+      const soft = getOffscreen(8, softW, softH);
+      const sCtx = soft.getContext('2d');
+      if (sCtx) {
+        sCtx.clearRect(0, 0, softW, softH);
+        sCtx.imageSmoothingEnabled = true;
+        sCtx.imageSmoothingQuality = 'high';
+        sCtx.drawImage(helper, 0, 0, softW, softH);
+        ctx.drawImage(soft, destX, destY, destW, destH);
+      } else {
+        ctx.drawImage(helper, destX, destY, destW, destH);
+      }
+      ctx.fillStyle = 'rgba(9, 10, 15, 0.56)';
+      ctx.fillRect(0, 0, safeW, safeH);
+    }
+    ctx.restore();
+  } else {
+    ctx.save();
+    if (supportsFilter) {
+      ctx.filter = 'blur(45px) brightness(0.42) saturate(1.15)';
+    }
+    const bgRatio = Math.max(safeW / safeMw, safeH / safeMh) * overscan;
+    const bgW = safeMw * bgRatio;
+    const bgH = safeMh * bgRatio;
+    ctx.drawImage(media, (safeW - bgW) / 2, (safeH - bgH) / 2, bgW, bgH);
+    ctx.restore();
+  }
+
+  // Stage 3: Frosted Glass Vignette overlay for cinematic depth framing the sharp center video
+  ctx.fillStyle = 'rgba(9, 10, 15, 0.25)';
+  ctx.fillRect(0, 0, safeW, safeH);
+
+  const cx = safeW / 2;
+  const cy = safeH / 2;
+  const innerR = Math.min(safeW, safeH) * 0.28;
+  const outerR = Math.hypot(cx, cy);
+  const vignette = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+  vignette.addColorStop(0, 'rgba(9, 10, 15, 0)');
+  vignette.addColorStop(0.65, 'rgba(9, 10, 15, 0.14)');
+  vignette.addColorStop(1, 'rgba(9, 10, 15, 0.48)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, safeW, safeH);
+
+  ctx.restore();
+}
+
 function buildFastCssFilter(clip: VideoClip): string {
   const g = clip.grade;
   const parts: string[] = [];
@@ -256,38 +362,8 @@ function drawTransformedMedia(
     clip.motion.fitMode === 'contain' || aspectMismatch > 0.22;
 
   if (useBlurredContain) {
-    // Pass 1: Silky-smooth Blur Pillars via tiny low-res offscreen canvas (100x faster than full-res Gaussian blur)
-    const bgRatio = Math.max(w / mw, h / mh) * 1.08;
-    const bgW = mw * bgRatio;
-    const bgH = mh * bgRatio;
-    ctx.save();
-    ctx.fillStyle = '#090A0F';
-    ctx.fillRect(0, 0, w, h);
-
-    const blurW = Math.max(24, Math.min(80, Math.round(w * 0.08)));
-    const blurH = Math.max(24, Math.min(80, Math.round(h * 0.08)));
-    const tiny = getOffscreen(7, blurW, blurH);
-    const tCtx = tiny.getContext('2d');
-    if (tCtx) {
-      tCtx.clearRect(0, 0, blurW, blurH);
-      const sx = ((w - bgW) / 2) * (blurW / w);
-      const sy = ((h - bgH) / 2) * (blurH / h);
-      const sw = bgW * (blurW / w);
-      const sh = bgH * (blurH / h);
-      if (!fastPlayback && typeof tCtx.filter === 'string') {
-        tCtx.filter = 'blur(3px) brightness(0.62) saturate(1.18)';
-      }
-      tCtx.drawImage(media, sx, sy, sw, sh);
-      tCtx.filter = 'none';
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'low';
-      ctx.drawImage(tiny, 0, 0, w, h);
-    } else {
-      ctx.drawImage(media, (w - bgW) / 2, (h - bgH) / 2, bgW, bgH);
-    }
-    ctx.fillStyle = fastPlayback ? 'rgba(9, 10, 15, 0.42)' : 'rgba(9, 10, 15, 0.24)';
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
+    // Pass 1: Identical ultra-smooth multi-stage Gaussian blur background in BOTH preview & export
+    drawSmoothBlurredBackground(ctx, media, mw, mh, w, h);
 
     // Pass 2: Sharp centered video using object-fit: contain (skip expensive shadowBlur during live playback)
     const containRatio = Math.min(w / mw, h / mh);
