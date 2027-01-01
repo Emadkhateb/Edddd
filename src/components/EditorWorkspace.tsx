@@ -115,6 +115,7 @@ interface EditorWorkspaceProps {
     color?: string,
     extra?: Partial<CaptionItem>
   ) => void;
+  onToggleWordPopAutoZoom?: (enabled: boolean) => void;
   onUpdateCaptionSfx?: (
     patch: Partial<CaptionSfxSettings>,
     applyAllLines?: boolean
@@ -276,6 +277,7 @@ export function EditorWorkspace({
   onUpdateCaption,
   onUpdateAllCaptions,
   onApplyCaptionTemplateAll,
+  onToggleWordPopAutoZoom,
   onUpdateCaptionSfx,
   onProofreadCaptions,
   onDeleteCaption,
@@ -2567,6 +2569,8 @@ export function EditorWorkspace({
         onOpenQuickEdit={(id) => setQuickEditCaptionId(id)}
         onProofreadCaptions={onProofreadCaptions}
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
+        wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
+        onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}
       />
 
       {/* Per-Caption Quick Edit Card (Text + 12 Templates + 8 SFX / Mute + Single vs All) */}
@@ -2691,6 +2695,8 @@ export function EditorWorkspace({
         onOpenAutoCaptions={onOpenCaptions}
         onOpenFullStyles={openCaptionsSheet}
         onOpenMotionTemplates={openMotionSheet}
+        wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
+        onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}
       />
 
       {/* Slide-Up Ready-Made Motion Graphics Templates Bottom Sheet */}

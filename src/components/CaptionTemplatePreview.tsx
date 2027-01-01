@@ -22,6 +22,35 @@ export function CaptionTemplatePreview({
   const textSz = compact ? 'text-[11px]' : 'text-[13px]';
 
   switch (styleId) {
+    case 'word-pop': {
+      const glow = accent || '#F59E0B';
+      return (
+        <div
+          className="flex flex-col items-center justify-center leading-[0.95] gap-0.5"
+          style={font}
+        >
+          <span
+            className={`${compact ? 'text-[14px]' : 'text-[17px]'} font-black tracking-tight`}
+            style={{
+              color: glow,
+              textShadow: `0 0 8px ${glow}CC, 0 0 16px ${glow}66, 0 2px 6px rgba(0,0,0,0.95)`,
+            }}
+          >
+            {isAr ? 'مذهلة' : 'VIRAL'}
+          </span>
+          <span
+            className={`${compact ? 'text-[8.5px]' : 'text-[10px]'} font-extrabold text-white`}
+            style={{
+              WebkitTextStroke: '1.5px #000000',
+              paintOrder: 'stroke fill',
+              textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+            }}
+          >
+            {isAr ? 'اللحظة الحاسمة الآن' : 'Make every frame pop'}
+          </span>
+        </div>
+      );
+    }
     case 'bold-pop': {
       const pill = accent || '#FACC15';
       return (

@@ -21,6 +21,7 @@ export const TEXT_TEMPLATE_CATEGORIES: TextTemplateCategoryOption[] = [
 ];
 
 export type TextTemplateRenderKind =
+  | 'word-pop-two-tier'
   | 'hormozi-word'
   | 'pill-solid'
   | 'pill-glass'
@@ -69,7 +70,25 @@ export interface ArabicTextTemplate {
 }
 
 export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
-  // ===================== 1. ترجمات عصرية (Captions — 8 templates) =====================
+  // ===================== 1. ترجمات عصرية (Captions — 9 templates) =====================
+  {
+    id: 'cap-word-pop-glow',
+    category: 'captions',
+    labelAr: 'قالب ريلز كلمة كلمة المتوهج (Word-Pop)',
+    labelEn: 'Word-Pop Style',
+    sampleText: 'اصنع لحظة استثنائية',
+    styleId: 'word-pop',
+    renderKind: 'word-pop-two-tier',
+    color: '#FFFFFF',
+    highlightColor: '#F59E0B',
+    secondaryColor: '#E2C275',
+    fontFamily: 'Cairo',
+    fontWeight: 900,
+    positionY: 74,
+    fontScale: 1.0,
+    defaultAnimation: 'none',
+    sfxId: 'soft-pop',
+  },
   {
     id: 'cap-hormozi-gold',
     category: 'captions',

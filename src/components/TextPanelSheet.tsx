@@ -64,6 +64,8 @@ interface TextPanelSheetProps {
   onOpenAutoCaptions: () => void;
   onOpenFullStyles: () => void;
   onOpenMotionTemplates?: () => void;
+  wordPopAutoZoom?: boolean;
+  onToggleWordPopAutoZoom?: (enabled: boolean) => void;
 }
 
 export function TextPanelSheet({
@@ -76,6 +78,8 @@ export function TextPanelSheet({
   onApplyStyleAll,
   onOpenAutoCaptions,
   onOpenMotionTemplates,
+  wordPopAutoZoom = false,
+  onToggleWordPopAutoZoom,
 }: TextPanelSheetProps) {
   const isAr = locale === 'ar';
   const [text, setText] = useState('');
@@ -262,6 +266,35 @@ export function TextPanelSheet({
     };
 
     switch (tpl.renderKind) {
+      case 'word-pop-two-tier': {
+        const words = sample.split(/\s+/).filter(Boolean);
+        const heroWord = words[0] || (isAr ? 'مذهلة' : 'VIRAL');
+        const subWords = words.slice(1, 4).join(' ') || (isAr ? 'اللحظة الحاسمة' : 'every frame');
+        const glow = tpl.highlightColor || '#F59E0B';
+        return (
+          <div className="flex flex-col items-center justify-center leading-[0.95] gap-0.5" dir="rtl" style={fontStyle}>
+            <span
+              className="text-[14px] font-black tracking-tight"
+              style={{
+                color: glow,
+                textShadow: `0 0 8px ${glow}CC, 0 0 14px ${glow}66, 0 2px 6px rgba(0,0,0,0.95)`,
+              }}
+            >
+              {heroWord}
+            </span>
+            <span
+              className="text-[8.5px] font-extrabold text-white truncate max-w-full"
+              style={{
+                WebkitTextStroke: '1.2px #000000',
+                paintOrder: 'stroke fill',
+                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+              }}
+            >
+              {subWords}
+            </span>
+          </div>
+        );
+      }
       case 'hormozi-word': {
         const words = sample.split(/\s+/).filter(Boolean);
         const hiIdx = Math.min(1, words.length - 1);
@@ -734,7 +767,37 @@ export function TextPanelSheet({
       {/* Scrollable Content Area */}
       <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3 space-y-3">
         {panelView === 'templates' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="space-y-2.5">
+            {onToggleWordPopAutoZoom && activeTemplate.styleId === 'word-pop' && (
+              <button
+                type="button"
+                onClick={() => onToggleWordPopAutoZoom(!wordPopAutoZoom)}
+                className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-start transition-colors ${
+                  wordPopAutoZoom
+                    ? 'bg-[#E2C275]/15 border-[#E2C275] text-[#F5D08A]'
+                    : 'bg-[#15171F] border-white/10 text-[#C5CDD9]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-white">
+                    {isAr ? 'زووم تلقائي متقطع (1.0 ← 1.12)' : 'Pulsed Auto-Zoom (1.0 → 1.12)'}
+                  </div>
+                  <div className="text-[10px] text-[#98A0B3] truncate">
+                    {isAr
+                      ? 'تكبير سريع للقطات بالتزامن مع ظهور الكلمات البارزة'
+                      : 'Quick punch zoom synced with highlighted words'}
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${
+                    wordPopAutoZoom ? 'bg-[#E2C275] text-[#090A0F]' : 'bg-white/10 text-[#B8BFCE]'
+                  }`}
+                >
+                  {wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'إيقاف' : 'OFF'}
+                </span>
+              </button>
+            )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {filteredTemplates.map((tpl) => {
               const isSelected = selectedTemplateId === tpl.id;
               return (
@@ -765,6 +828,7 @@ export function TextPanelSheet({
                 </button>
               );
             })}
+            </div>
           </div>
         ) : (
           <div className="space-y-3">

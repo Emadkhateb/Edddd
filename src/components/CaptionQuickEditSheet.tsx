@@ -233,7 +233,9 @@ export function CaptionQuickEditSheet({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#E2C275]">
-                {isAr ? 'قالب الكتابة لهذه الجملة (12 قالباً)' : 'Template for This Line (12 Styles)'}
+                {isAr
+                  ? `قالب الكتابة لهذه الجملة (${proTemplates.length} قالباً)`
+                  : `Template for This Line (${proTemplates.length} Styles)`}
               </span>
               {caption.templateId && (
                 <span className="text-[10px] font-semibold text-[#4FD1C5] bg-[#4FD1C5]/12 px-2 py-0.5 rounded-full">

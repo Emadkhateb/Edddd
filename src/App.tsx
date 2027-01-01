@@ -63,6 +63,7 @@ import {
   getStoredCaptionOffset,
   getStoredGeminiApiKey,
   proofreadCaptionsWithGemini,
+  splitCaptionItemsForWordPop,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
@@ -708,6 +709,7 @@ export default function App() {
         secondaryVideoEnabled: false,
         secondaryVideoVisible: true,
         captionSfx: undefined,
+        wordPopAutoZoom: false,
         sfxEvents: nextSfxEvents,
         motionGraphics: nextMotionGraphics,
         markers: [],
@@ -2297,6 +2299,7 @@ export default function App() {
             ? ['hero-slow', 'slow-mo', 'ease-out']
             : ['ease-out', 'hero-slow', 'normal'];
       const validStyles: CaptionStyleId[] = [
+        'word-pop',
         'bold-pop',
         'neon-green',
         'modern-pill',
@@ -2753,7 +2756,9 @@ export default function App() {
         }
       }
 
-      const nextCaptions: CaptionItem[] = [...baseCaptions];
+      const chunkedBaseCaptions: CaptionItem[] = splitCaptionItemsForWordPop(baseCaptions, 3, 1.9);
+
+      const nextCaptions: CaptionItem[] = [...chunkedBaseCaptions];
 
       // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
       if (features.autoCaptions) {
@@ -2981,6 +2986,10 @@ export default function App() {
           clips: [...updatedTrack1, ...overlayClips],
           captions: nextCaptions,
           captionSfx: nextCaptionSfx,
+          wordPopAutoZoom:
+            typeof features.wordPopAutoZoom === 'boolean'
+              ? features.wordPopAutoZoom
+              : prev.wordPopAutoZoom,
           markers: nextMarkers,
           audio: nextAudio,
           audio2: nextAudio2,
@@ -3494,7 +3503,7 @@ export default function App() {
       voiceLabel: string;
     }) => {
       const startAt = Number(Math.max(0, timeRef.current).toFixed(2));
-      const newLines = buildVoiceoverCaptionLines(payload.text, startAt, payload.duration, 5);
+      const newLines = buildVoiceoverCaptionLines(payload.text, startAt, payload.duration, 3);
 
       commitProject((prev) => {
         const refCap = prev.captions[0];
@@ -3987,9 +3996,10 @@ export default function App() {
         showToast(locale === 'ar' ? 'تعذّرت قراءة ملف الترجمة' : 'No captions found in file');
         return;
       }
-      commitProject((prev) => ({ ...prev, captions: items }));
+      const chunked = splitCaptionItemsForWordPop(items, 3, 2.0);
+      commitProject((prev) => ({ ...prev, captions: chunked }));
       showToast(
-        locale === 'ar' ? `تم استيراد ${items.length} سطر ترجمة` : `Imported ${items.length} captions`
+        locale === 'ar' ? `تم استيراد ${chunked.length} شريحة ترجمة` : `Imported ${chunked.length} captions`
       );
     },
     [commitProject, locale, showToast]
@@ -4795,16 +4805,25 @@ export default function App() {
             }));
           }}
           onApplyCaptionTemplateAll={(style, highlightColor, color, extra) => {
-            commitProject((prev) => ({
-              ...prev,
-              captions: prev.captions.map((c) => ({
+            commitProject((prev) => {
+              const mapped = prev.captions.map((c) => ({
                 ...c,
                 style,
                 templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
                 ...(extra || {}),
-              })),
+              }));
+              return {
+                ...prev,
+                captions: splitCaptionItemsForWordPop(mapped, 3, 1.9),
+              };
+            });
+          }}
+          onToggleWordPopAutoZoom={(enabled) => {
+            commitProject((prev) => ({
+              ...prev,
+              wordPopAutoZoom: enabled,
             }));
           }}
           onUpdateCaptionSfx={(patch, applyAllLines) => {
@@ -4982,17 +5001,27 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
-          onApplyTemplateAll={(style, highlightColor, color) => {
+          wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
+          onToggleWordPopAutoZoom={(enabled) => {
             commitProject((prev) => ({
               ...prev,
-              captions: prev.captions.map((c) => ({
+              wordPopAutoZoom: enabled,
+            }));
+          }}
+          onApplyTemplateAll={(style, highlightColor, color) => {
+            commitProject((prev) => {
+              const mapped = prev.captions.map((c) => ({
                 ...c,
                 style,
                 templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
-              })),
-            }));
+              }));
+              return {
+                ...prev,
+                captions: splitCaptionItemsForWordPop(mapped, 3, 1.9),
+              };
+            });
           }}
           onUpdateCaptionSfx={(patch, applyAllLines) => {
             commitProject((prev) => ({
@@ -5102,13 +5131,14 @@ export default function App() {
                   color: '#FFFFFF',
                 };
               });
-              commitProject((prev) => ({ ...prev, captions: items }));
+              const chunked = splitCaptionItemsForWordPop(items, 3, 1.9);
+              commitProject((prev) => ({ ...prev, captions: chunked }));
               showToast(
                 locale === 'ar'
-                  ? `تم تفريغ ${items.length} جملة منطوقة بتوقيتها الدقيق فوق الفيديو!`
-                  : `Transcribed ${items.length} accurately synced captions!`
+                  ? `تم تفريغ ${chunked.length} شريحة منطوقة بتوقيتها الدقيق فوق الفيديو!`
+                  : `Transcribed ${chunked.length} accurately synced captions!`
               );
-              return { count: items.length, error: null };
+              return { count: chunked.length, error: null };
             } catch (err) {
               return {
                 count: 0,
@@ -5131,12 +5161,13 @@ export default function App() {
           locale={locale}
           onCaptureFrameBase64={handleCaptureFrameBase64}
           onApplyCaptions={(items) => {
-            commitProject((prev) => ({ ...prev, captions: items }));
+            const chunked = splitCaptionItemsForWordPop(items, 3, 2.0);
+            commitProject((prev) => ({ ...prev, captions: chunked }));
             setActiveTab('editor');
             showToast(
               locale === 'ar'
-                ? `تم إدراج ${items.length} جملة ترجمة على المخطط الزمني`
-                : `Inserted ${items.length} captions onto timeline`
+                ? `تم إدراج ${chunked.length} شريحة ترجمة على المخطط الزمني`
+                : `Inserted ${chunked.length} captions onto timeline`
             );
           }}
           onApplyVoiceover={handleApplyVoiceover}

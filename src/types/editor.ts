@@ -82,6 +82,7 @@ export type SpeedRampId =
   | 'montage';
 
 export type CaptionStyleId =
+  | 'word-pop'
   | 'bold-pop'
   | 'neon-green'
   | 'modern-pill'
@@ -344,6 +345,7 @@ export interface ProjectState {
   secondaryVideoEnabled?: boolean;
   secondaryVideoVisible?: boolean;
   captionSfx?: CaptionSfxSettings;
+  wordPopAutoZoom?: boolean;
   sfxEvents?: TimelineSfxEvent[];
   motionGraphics?: MotionGraphicItem[];
   markers: TimelineMarker[];

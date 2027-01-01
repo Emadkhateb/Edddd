@@ -20,6 +20,7 @@ import {
   alignCaptionsToSpeechRanges,
   analyzeAudioBuffer,
   getStoredGeminiApiKey,
+  splitCaptionItemsForWordPop,
   transcribeMediaUrl,
 } from './audioAnalysis';
 import {
@@ -531,7 +532,7 @@ export async function assemblePhotoToVideoProject(params: {
     let segs = trans.segments;
     // Guarantee accurate script captions if user typed a voiceover script and STT came back empty
     if (segs.length === 0 && audio.source === 'voiceover' && audio.voiceoverScript?.trim()) {
-      segs = buildVoiceoverCaptionLines(audio.voiceoverScript.trim(), 0, totalDur, 4);
+      segs = buildVoiceoverCaptionLines(audio.voiceoverScript.trim(), 0, totalDur, 3);
       transcriptionWarning = undefined;
     }
 
@@ -566,7 +567,8 @@ export async function assemblePhotoToVideoProject(params: {
         cur.end = Number(Math.min(totalDur, cur.start + 0.25).toFixed(2));
       }
     }
-    captions = mappedCaptions.filter((c) => c.end > c.start + 0.1);
+    const strictlyChunked = splitCaptionItemsForWordPop(mappedCaptions, 3, 1.9);
+    captions = strictlyChunked.filter((c) => c.end > c.start + 0.1);
   }
 
   onStatus?.(

@@ -56,6 +56,8 @@ interface CaptionsBottomSheetProps {
   onOpenQuickEdit?: (id: string) => void;
   onProofreadCaptions?: () => Promise<{ changedCount: number; error: string | null }>;
   onDeleteCaption: (id: string) => void;
+  wordPopAutoZoom?: boolean;
+  onToggleWordPopAutoZoom?: (enabled: boolean) => void;
 }
 
 const EXTRA_TEMPLATES: {
@@ -86,6 +88,8 @@ export function CaptionsBottomSheet({
   onOpenQuickEdit,
   onProofreadCaptions,
   onDeleteCaption,
+  wordPopAutoZoom = false,
+  onToggleWordPopAutoZoom,
 }: CaptionsBottomSheetProps) {
   const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -252,8 +256,8 @@ export function CaptionsBottomSheet({
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-extrabold text-[#E2C275]">
               {isAr
-                ? '1. قوالب الكتابة العصرية (12 قالباً — تطبيق فوري)'
-                : '1. Caption Templates (12 Styles — 1-Tap Apply)'}
+                ? `1. قوالب الكتابة العصرية (${proTemplates.length} قالباً — تطبيق فوري)`
+                : `1. Caption Templates (${proTemplates.length} Styles — 1-Tap Apply)`}
             </h3>
           </div>
 
@@ -345,6 +349,36 @@ export function CaptionsBottomSheet({
               })}
             </div>
           </div>
+
+          {onToggleWordPopAutoZoom && (
+            <button
+              type="button"
+              onClick={() => onToggleWordPopAutoZoom(!wordPopAutoZoom)}
+              className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-start transition-colors ${
+                wordPopAutoZoom
+                  ? 'bg-[#E2C275]/15 border-[#E2C275]'
+                  : 'bg-[#131620] border-white/10 hover:border-[#E2C275]/45'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold text-white">
+                  {isAr ? 'زووم تلقائي متقطع (1.0 ← 1.12)' : 'Pulsed Auto-Zoom (1.0 → 1.12)'}
+                </div>
+                <div className="text-[10px] text-[#98A0B3] truncate">
+                  {isAr
+                    ? 'تكبير سريع للقطات بالتزامن مع ظهور الكلمات البارزة'
+                    : 'Quick rhythmic zoom synced with highlighted words'}
+                </div>
+              </div>
+              <span
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${
+                  wordPopAutoZoom ? 'bg-[#E2C275] text-[#090A0F]' : 'bg-white/10 text-[#B8BFCE]'
+                }`}
+              >
+                {wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'تفعيل' : 'Enable'}
+              </span>
+            </button>
+          )}
         </section>
 
         {/* 2) 8 Loud & Crisp Caption Motion SFX + Font Size + Position */}

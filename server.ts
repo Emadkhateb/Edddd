@@ -87,7 +87,7 @@ function formatApiError(err: unknown): { status: number; message: string } {
   return { status: e?.status && e.status >= 400 ? e.status : 500, message: msg };
 }
 
-function splitTranscriptIntoPhrases(rawText: string, maxWords = 4): string[] {
+function splitTranscriptIntoPhrases(rawText: string, maxWords = 3): string[] {
   const clean = rawText.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
   const clauses = clean
@@ -97,12 +97,18 @@ function splitTranscriptIntoPhrases(rawText: string, maxWords = 4): string[] {
   const phrases: string[] = [];
   for (const clause of clauses) {
     const words = clause.split(/\s+/).filter(Boolean);
-    if (words.length <= maxWords + 1) {
+    if (words.length <= maxWords) {
       phrases.push(words.join(' '));
     } else {
-      for (let i = 0; i < words.length; i += maxWords) {
-        const chunk = words.slice(i, i + maxWords).join(' ').trim();
+      const count = Math.ceil(words.length / maxWords);
+      const base = Math.floor(words.length / count);
+      const rem = words.length % count;
+      let idx = 0;
+      for (let i = 0; i < count; i++) {
+        const sz = base + (i < rem ? 1 : 0);
+        const chunk = words.slice(idx, idx + sz).join(' ').trim();
         if (chunk) phrases.push(chunk);
+        idx += sz;
       }
     }
   }
@@ -596,7 +602,7 @@ app.post(
       const { text, engine } = await transcribeWavWithFallback(wavBuf, locale);
       res.json({
         text,
-        phrases: splitTranscriptIntoPhrases(text, 4),
+        phrases: splitTranscriptIntoPhrases(text, 3),
         duration: pcm.duration,
         silences: pcm.silences,
         speechRanges: pcm.speechRanges,
@@ -654,7 +660,7 @@ app.post('/api/ai/transcribe', async (req, res) => {
     const { text, engine } = await transcribeWavWithFallback(wavBuf, String(locale || 'ar'));
     res.json({
       text,
-      phrases: splitTranscriptIntoPhrases(text, 4),
+      phrases: splitTranscriptIntoPhrases(text, 3),
       engine,
     });
   } catch (err) {
@@ -718,8 +724,8 @@ app.post(
 
       const wavBase64 = wavBuf.toString('base64');
       const precisionSystemPrompt = isAr
-        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة مقروءة من 3 إلى 5 كلمات فقط كحد أقصى).'
-        : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array containing: start (seconds), end (seconds), text (short readable phrase of strictly 3 to 5 words max).';
+        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة من 1 إلى 3 كلمات فقط كحد أقصى — ممنوع 4 كلمات أو أكثر في شريحة واحدة أبداً).'
+        : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array containing: start (seconds), end (seconds), text (short readable phrase of strictly 1 to 3 words MAX — never 4 or more words).';
       const dialectHint =
         dialect === 'lyrics'
           ? 'نوع الصوت: أغنية (كلمات أغنية)؛ فرّغ كل شطر مغنى بدقة فوق الموسيقى دون تأليف كلمات.'
@@ -749,12 +755,12 @@ app.post(
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
 ${dialectHint}${ctxLine}
 تعليمات التوقيت:
-- كل شريحة يجب أن تكون قصيرة من 3 إلى 5 كلمات فقط كحد أقصى (ممنوع الجمل الطويلة).
+- كل شريحة يجب أن تحتوي على 1 إلى 3 كلمات فقط كحد أقصى (ممنوع 4 كلمات أو أكثر في شريحة واحدة).
 - طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية دون أي تأخير.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
-- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر"}].${rangesHint}`
+- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
         : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).${ctxLine}
-Return strictly a JSON Array like [{"start": 0.45, "end": 1.92, "text": "Welcome back everyone today"}]. Max 3 to 5 words per caption.${rangesHint}`;
+Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. Strictly 1 to 3 words MAX per caption.${rangesHint}`;
 
       const schema = {
         type: 'array',
@@ -804,10 +810,10 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.92, "text": "Welcome
             const en = Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0));
             if (!rawText || en <= st + 0.08) continue;
             const words = rawText.split(/\s+/).filter(Boolean);
-            if (words.length <= 5) {
+            if (words.length <= 3) {
               cleanCaps.push({ text: words.join(' '), start: st, end: en });
             } else {
-              const count = Math.ceil(words.length / 5);
+              const count = Math.ceil(words.length / 3);
               const base = Math.floor(words.length / count);
               const rem = words.length % count;
               const chunks: string[][] = [];
@@ -843,7 +849,7 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.92, "text": "Welcome
           res.json({
             text,
             captions: cleanCaps,
-            phrases: splitTranscriptIntoPhrases(text, 4),
+            phrases: splitTranscriptIntoPhrases(text, 3),
             duration: pcm.duration,
             silences: pcm.silences,
             speechRanges: pcm.speechRanges,
@@ -864,7 +870,7 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.92, "text": "Welcome
       res.json({
         text,
         captions: [],
-        phrases: splitTranscriptIntoPhrases(text, 4),
+        phrases: splitTranscriptIntoPhrases(text, 3),
         duration: pcm.duration,
         silences: pcm.silences,
         speechRanges: pcm.speechRanges,

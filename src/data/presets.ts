@@ -290,6 +290,15 @@ export const CAPTION_STYLES: {
   defaultColor: string;
 }[] = [
   {
+    id: 'word-pop',
+    labelAr: 'قالب ريلز كلمة كلمة المتوهج (Word-Pop)',
+    labelEn: 'Viral Word-Pop Style',
+    descAr: 'كلمة منطوقة علوية كبيرة متوهجة (#F59E0B) مع نبض، وباقي الكلمات بيضاء أسفلها بدون صندوق',
+    descEn: 'Extra-large glowing active word on top with crisp white context words below, no box',
+    defaultHighlight: '#F59E0B',
+    defaultColor: '#FFFFFF',
+  },
+  {
     id: 'bold-pop',
     labelAr: 'ريلز الأصفر المتفاعل',
     labelEn: 'Reels Yellow Pop',
@@ -418,6 +427,7 @@ export const CAPTION_STYLES: {
 ];
 
 export const PRO_CAPTION_TEMPLATE_IDS: CaptionStyleId[] = [
+  'word-pop',
   'bold-pop',
   'neon-green',
   'modern-pill',
@@ -433,6 +443,12 @@ export const PRO_CAPTION_TEMPLATE_IDS: CaptionStyleId[] = [
 ];
 
 export const CAPTION_ACCENT_SWATCHES: Partial<Record<CaptionStyleId, { color: string; labelAr: string }[]>> = {
+  'word-pop': [
+    { color: '#F59E0B', labelAr: 'برتقالي ذهبي' },
+    { color: '#E2C275', labelAr: 'ذهبي دافئ' },
+    { color: '#FB923C', labelAr: 'عنبر متوهج' },
+    { color: '#FACC15', labelAr: 'أصفر فاقع' },
+  ],
   'bold-pop': [
     { color: '#FACC15', labelAr: 'أصفر' },
     { color: '#22C55E', labelAr: 'أخضر نيون' },

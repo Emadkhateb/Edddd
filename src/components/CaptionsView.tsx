@@ -65,6 +65,8 @@ interface CaptionsViewProps {
   onProofreadCaptions?: (
     dialect: CaptionDialectMode
   ) => Promise<{ changedCount: number; error: string | null }>;
+  wordPopAutoZoom?: boolean;
+  onToggleWordPopAutoZoom?: (enabled: boolean) => void;
 }
 
 export function CaptionsView({
@@ -86,6 +88,8 @@ export function CaptionsView({
   onExportVTT,
   onAutoTranscribeVideo,
   onProofreadCaptions,
+  wordPopAutoZoom = false,
+  onToggleWordPopAutoZoom,
 }: CaptionsViewProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
@@ -502,6 +506,36 @@ export function CaptionsView({
               })}
             </div>
           </div>
+
+          {onToggleWordPopAutoZoom && (
+            <button
+              type="button"
+              onClick={() => onToggleWordPopAutoZoom(!wordPopAutoZoom)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-start transition-colors ${
+                wordPopAutoZoom
+                  ? 'bg-[#E2C275]/14 border-[#E2C275] shadow-[0_0_0_1px_rgba(226,194,117,0.22)]'
+                  : 'bg-[#0D1017] border-white/10 hover:border-[#E2C275]/45'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#F1F5F9]">
+                  {isAr ? 'زووم تلقائي متقطع (1.0 ← 1.12)' : 'Pulsed Auto-Zoom (1.0 → 1.12)'}
+                </div>
+                <div className="text-[11px] text-[#98A0B3]">
+                  {isAr
+                    ? 'يطبق تكبيراً سريعاً على اللقطات بالتزامن مع ظهور الكلمات البارزة في المعاينة والتصدير.'
+                    : 'Applies snappy rhythmic zoom on video shots synced to highlighted words.'}
+                </div>
+              </div>
+              <span
+                className={`shrink-0 h-7 px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center ${
+                  wordPopAutoZoom ? 'bg-[#E2C275] text-[#090A0F]' : 'bg-white/10 text-[#B8BFCE]'
+                }`}
+              >
+                {wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'تفعيل' : 'Enable'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Caption Motion SFX Card */}
@@ -882,7 +916,8 @@ export function CaptionsView({
                       {(() => {
                         const effStyle = cap.templateId || cap.style;
                         return (
-                          (effStyle === 'bold-pop' ||
+                          (effStyle === 'word-pop' ||
+                            effStyle === 'bold-pop' ||
                             effStyle === 'neon-green' ||
                             effStyle === 'neon-glow' ||
                             effStyle === 'cyan-glow' ||

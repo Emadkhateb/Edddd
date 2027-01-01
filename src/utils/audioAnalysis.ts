@@ -666,12 +666,12 @@ function parseTimedTranscriptJson(
 }
 
 /**
- * Splits any overly long caption line (> maxWords) into balanced 3-5 word chunks
+ * Splits any overly long caption line (> maxWords) into balanced 1-3 word chunks
  * while proportionally preserving exact audio start/end timing.
  */
 export function splitLongCaptionSegments(
   segments: TimedCaptionSegment[],
-  maxWords = 5
+  maxWords = 3
 ): TimedCaptionSegment[] {
   const out: TimedCaptionSegment[] = [];
   for (const seg of segments) {
@@ -717,6 +717,79 @@ export function splitLongCaptionSegments(
       });
       tCursor = Math.min(seg.end, tCursor + dur);
     });
+  }
+  return out;
+}
+
+/**
+ * Splits caption items strictly into 1-3 word chunks (never 4+ words)
+ * with proportionally weighted non-overlapping start/end timestamps.
+ */
+export function splitCaptionItemsForWordPop<
+  T extends { id: string; text: string; start: number; end: number },
+>(items: T[], maxWords = 3, targetMaxDur = 1.9): T[] {
+  const out: T[] = [];
+  const sorted = [...items].sort((a, b) => a.start - b.start);
+
+  for (const item of sorted) {
+    const words = (item.text || '').trim().split(/\s+/).filter(Boolean);
+    const totalDur = Math.max(0.25, item.end - item.start);
+    if (!words.length) continue;
+
+    const minChunksForWords = Math.ceil(words.length / maxWords);
+    const minChunksForDur = words.length >= 4 && totalDur > targetMaxDur + 0.35 ? Math.ceil(totalDur / targetMaxDur) : 1;
+    const chunkCount = Math.min(words.length, Math.max(minChunksForWords, minChunksForDur));
+
+    if (chunkCount <= 1 || words.length <= 2) {
+      out.push({
+        ...item,
+        text: words.join(' '),
+        start: Number(item.start.toFixed(3)),
+        end: Number(item.end.toFixed(3)),
+      });
+      continue;
+    }
+
+    const baseSize = Math.floor(words.length / chunkCount);
+    const remainder = words.length % chunkCount;
+    const chunks: string[][] = [];
+    let wCursor = 0;
+    for (let i = 0; i < chunkCount; i++) {
+      const sz = baseSize + (i < remainder ? 1 : 0);
+      const slice = words.slice(wCursor, wCursor + sz);
+      if (slice.length) chunks.push(slice);
+      wCursor += sz;
+    }
+
+    const chunkWeights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+    const totalWeight = chunkWeights.reduce((sum, w) => sum + w, 0);
+    let tCursor = item.start;
+    chunks.forEach((ch, idx) => {
+      const isLast = idx === chunks.length - 1;
+      const dur = isLast
+        ? Math.max(0.22, item.end - tCursor)
+        : Math.max(0.22, (chunkWeights[idx] / totalWeight) * totalDur);
+      const cStart = Number(tCursor.toFixed(3));
+      const cEnd = Number(
+        Math.min(item.end, isLast ? item.end : Math.max(cStart + 0.22, tCursor + dur - 0.02)).toFixed(3)
+      );
+      out.push({
+        ...item,
+        id: idx === 0 ? item.id : `${item.id}-wp-${idx}`,
+        text: ch.join(' '),
+        start: cStart,
+        end: Math.max(cStart + 0.2, cEnd),
+      });
+      tCursor = Math.min(item.end, tCursor + dur);
+    });
+  }
+
+  for (let i = 1; i < out.length; i++) {
+    const prev = out[i - 1];
+    const cur = out[i];
+    if (cur.start < prev.end + 0.01) {
+      prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.01).toFixed(3));
+    }
   }
   return out;
 }
@@ -787,7 +860,7 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    const chunkedFallback = splitLongCaptionSegments(clamped, 5);
+    const chunkedFallback = splitLongCaptionSegments(clamped, 3);
     for (let i = 1; i < chunkedFallback.length; i++) {
       const prev = chunkedFallback[i - 1];
       const cur = chunkedFallback[i];
@@ -853,8 +926,8 @@ export function alignCaptionsToSpeechRanges(
     };
   });
 
-  // 4. Split overly long lines (> 5 words) and enforce non-overlapping chronological order
-  const chunked = splitLongCaptionSegments(aligned, 5);
+  // 4. Strictly enforce max 3 words per caption and non-overlapping chronological order
+  const chunked = splitLongCaptionSegments(aligned, 3);
   for (let i = 1; i < chunked.length; i++) {
     const prev = chunked[i - 1];
     const cur = chunked[i];
@@ -909,7 +982,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة مقروءة من 3 إلى 5 كلمات فقط كحد أقصى).';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة من 1 إلى 3 كلمات فقط كحد أقصى — ممنوع 4 كلمات أو أكثر أبداً).';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -986,8 +1059,8 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}
 تعليمات التوقيت الإلزامية:
-- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر"}].
-- كل شريحة تحتوي على 3 إلى 5 كلمات فقط كحد أقصى (ممنوع وضع جمل طويلة في شريحة واحدة).
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
+- كل شريحة تحتوي على 1 إلى 3 كلمات فقط كحد أقصى (ممنوع 4 كلمات أو أكثر في شريحة واحدة أبداً).
 - طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة دون أي تأخير أو تداخل.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
@@ -996,8 +1069,8 @@ ${dialectLine}${ctxLine}
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
 ${dialectLine}${ctxLine}
 Timing requirements:
-- Return strictly JSON Array format: [{"start": 0.45, "end": 1.92, "text": "Welcome back everyone today"}].
-- Short readable phrases of strictly 3 to 5 words MAX per caption (never long sentences), verbatim with zero fabricated words.
+- Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
+- Short punchy phrases of strictly 1 to 3 words MAX per caption (never 4 or more words), verbatim with zero fabricated words.
 - Match start and end decimal timestamps accurately to exact moment of speech/singing with zero delay.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
@@ -1573,7 +1646,7 @@ export function buildCaptionSegmentsFromTranscript(
   transcript: string,
   totalDuration: number,
   speechRanges?: { start: number; end: number }[],
-  maxWordsPerPhrase = 4
+  maxWordsPerPhrase = 3
 ): TimedCaptionSegment[] {
   const clean = transcript.replace(/\s+/g, ' ').trim();
   if (!clean || totalDuration <= 0.5) return [];
@@ -1586,12 +1659,18 @@ export function buildCaptionSegmentsFromTranscript(
   const phrases: string[] = [];
   for (const clause of clauses) {
     const words = clause.split(/\s+/).filter(Boolean);
-    if (words.length <= maxWordsPerPhrase + 1) {
+    if (words.length <= maxWordsPerPhrase) {
       phrases.push(words.join(' '));
     } else {
-      for (let i = 0; i < words.length; i += maxWordsPerPhrase) {
-        const chunk = words.slice(i, i + maxWordsPerPhrase).join(' ').trim();
+      const count = Math.ceil(words.length / maxWordsPerPhrase);
+      const base = Math.floor(words.length / count);
+      const rem = words.length % count;
+      let wi = 0;
+      for (let i = 0; i < count; i++) {
+        const sz = base + (i < rem ? 1 : 0);
+        const chunk = words.slice(wi, wi + sz).join(' ').trim();
         if (chunk) phrases.push(chunk);
+        wi += sz;
       }
     }
   }

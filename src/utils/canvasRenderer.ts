@@ -328,7 +328,8 @@ function drawTransformedMedia(
   w: number,
   h: number,
   localProgress: number,
-  fastPlayback = false
+  fastPlayback = false,
+  extraZoom = 1.0
 ) {
   const mw = media instanceof HTMLVideoElement ? media.videoWidth || w : media.naturalWidth || w;
   const mh = media instanceof HTMLVideoElement ? media.videoHeight || h : media.naturalHeight || h;
@@ -391,6 +392,11 @@ function drawTransformedMedia(
     panX = (Math.sin(sec * 2.7) * 0.012 + Math.sin(sec * 5.3) * 0.005) * w * intensity;
     panY = (Math.cos(sec * 2.2) * 0.01 + Math.sin(sec * 4.1) * 0.004) * h * intensity;
     rotDeg += Math.sin(sec * 1.9) * 0.85 * intensity;
+  }
+
+  // Apply rhythmic Word-Pop auto-zoom (1.0 -> 1.12) cleanly to video/image shots only
+  if (extraZoom > 1.0001) {
+    scale *= extraZoom;
   }
 
   const srcRatio = mw / Math.max(1, mh);
@@ -517,7 +523,8 @@ function renderClipToOffscreen(
   timelineTime: number,
   applyGrade: boolean,
   slot = 0,
-  fastPlayback = false
+  fastPlayback = false,
+  extraZoom = 1.0
 ): HTMLCanvasElement {
   const off = getOffscreen(slot, w, h);
   const oCtx = off.getContext('2d');
@@ -534,7 +541,7 @@ function renderClipToOffscreen(
   if (applyGrade) {
     oCtx.filter = buildFastCssFilter(clip);
   }
-  drawTransformedMedia(oCtx, media, clip, w, h, progress, fastPlayback);
+  drawTransformedMedia(oCtx, media, clip, w, h, progress, fastPlayback, extraZoom);
   oCtx.filter = 'none';
 
   if (applyGrade) {
@@ -688,6 +695,159 @@ function computeTextAnimation(
   return { alpha, dx, dy, scaleX, scaleY, rotRad, blurPx, glitchOffset, typewriterProgress };
 }
 
+/**
+ * Renders the viral Two-Tier Word-Pop Style directly over video (no heavy box):
+ * - Top Tier: Extra-large glowing ExtraBold active word (~56px at 720x1280) with pop bounce
+ * - Bottom Tier: Remaining 2-3 short words (~28px at 720x1280) in pure white with crisp thin black stroke
+ */
+function drawWordPopTwoTier(
+  ctx: CanvasRenderingContext2D,
+  cap: CaptionItem,
+  elapsed: number,
+  w: number,
+  h: number,
+  isRtl: boolean,
+  fontFamOverride?: string,
+  highlightOverride?: string
+) {
+  const words = cap.text.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+
+  const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
+  const fScale = Math.max(0.65, Math.min(1.6, cap.fontScale || 1));
+  const heroSize = Math.round(refEdge * 0.078 * fScale); // ~56px at 720x1280
+  const subSize = Math.round(refEdge * 0.039 * fScale); // ~28px at 720x1280
+  const fontFam = cap.fontFamily || fontFamOverride || 'Cairo';
+  const glowColor = cap.highlightColor || highlightOverride || '#F59E0B';
+  const subColor = cap.color || '#FFFFFF';
+
+  const totalDur = Math.max(0.25, cap.end - cap.start);
+  const progress = Math.max(0, Math.min(0.999, elapsed / totalDur));
+  const wordSlot = progress * words.length;
+  const activeIdx = Math.min(words.length - 1, Math.floor(wordSlot));
+  const localT = wordSlot - activeIdx;
+  const activeWord = words[activeIdx];
+
+  // Crisp subtle pop scale animation when the active word enters
+  let popScale = 1.0;
+  if (localT < 0.18) {
+    const p = localT / 0.18;
+    const ease = 1 - Math.pow(1 - p, 3);
+    popScale = 0.84 + ease * 0.3; // 0.84 -> 1.14
+  } else if (localT < 0.44) {
+    const p = (localT - 0.18) / 0.26;
+    popScale = 1.14 - p * 0.14; // 1.14 -> 1.0
+  }
+
+  // Pick 2-3 remaining words for the lower tier (excluding the active word)
+  const remainingAll = words
+    .map((wd, idx) => ({ wd, idx }))
+    .filter((entry) => entry.idx !== activeIdx);
+  let lowerEntries = remainingAll;
+  if (remainingAll.length > 3) {
+    // Keep up to 3 closest context words in chronological order
+    const startIdx = Math.max(0, Math.min(remainingAll.length - 3, activeIdx - 1));
+    lowerEntries = remainingAll.slice(startIdx, startIdx + 3);
+  }
+  const lowerText = lowerEntries.map((e) => e.wd).join(' ');
+
+  const heroY = lowerText ? -subSize * 0.88 : 0;
+  const subY = heroSize * 0.52;
+
+  ctx.direction = isRtl ? 'rtl' : 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  // --- Top Tier: Current Active Word (ExtraBold ~56px, glowing #F59E0B / #E2C275) ---
+  ctx.save();
+  ctx.font = `900 ${heroSize}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+  const heroMeasure = ctx.measureText(activeWord).width;
+  const maxHeroW = w * 0.88;
+  const heroFit = heroMeasure > maxHeroW ? maxHeroW / heroMeasure : 1;
+  ctx.translate(0, heroY);
+  ctx.scale(popScale * heroFit, popScale * heroFit);
+
+  // Soft outer drop shadow + warm glow halo
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+  ctx.shadowBlur = Math.round(heroSize * 0.34);
+  ctx.shadowOffsetY = Math.round(heroSize * 0.08);
+  ctx.strokeStyle = 'rgba(9, 10, 15, 0.78)';
+  ctx.lineWidth = Math.max(4, Math.round(heroSize * 0.1));
+  ctx.strokeText(activeWord, 0, 0);
+
+  // Luminous warm golden-orange bloom
+  ctx.shadowColor = glowColor;
+  ctx.shadowBlur = Math.round(heroSize * 0.42);
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = glowColor;
+  ctx.fillText(activeWord, 0, 0);
+
+  // Crisp hot inner pass so typography pops sharply
+  ctx.shadowBlur = Math.round(heroSize * 0.12);
+  ctx.fillStyle = glowColor;
+  ctx.fillText(activeWord, 0, 0);
+  ctx.restore();
+
+  // --- Bottom Tier: Remaining 2-3 words (~28px, pure white + thin black stroke, NO box) ---
+  if (lowerText) {
+    ctx.save();
+    ctx.font = `800 ${subSize}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    const subMeasure = ctx.measureText(lowerText).width;
+    const maxSubW = w * 0.88;
+    const subFit = subMeasure > maxSubW ? maxSubW / subMeasure : 1;
+    ctx.translate(0, subY);
+    ctx.scale(subFit, subFit);
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = Math.round(subSize * 0.35);
+    ctx.shadowOffsetY = Math.round(subSize * 0.09);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+    ctx.lineWidth = Math.max(2.5, Math.round(subSize * 0.14));
+    ctx.strokeText(lowerText, 0, 0);
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = subColor;
+    ctx.fillText(lowerText, 0, 0);
+    ctx.restore();
+  }
+}
+
+/**
+ * Computes snappy rhythmic stepped zoom (1.0 <-> 1.12) synced to active highlighted words
+ * when project.wordPopAutoZoom is enabled.
+ */
+function computeWordPopZoom(project: ProjectState, time: number): number {
+  if (!project.wordPopAutoZoom || !project.captions.length) return 1.0;
+  const active = project.captions
+    .filter((c) => time >= c.start && time < c.end)
+    .sort((a, b) => b.start - a.start);
+  if (!active.length) return 1.0;
+
+  const cap = sliceCaptionToMaxThreeWords(active[0], time);
+  const words = cap.text.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 1.0;
+
+  const elapsed = Math.max(0, time - cap.start);
+  const totalDur = Math.max(0.2, cap.end - cap.start);
+  const wordDur = totalDur / words.length;
+  const wordSlot = Math.min(words.length - 0.001, elapsed / wordDur);
+  const activeIdx = Math.floor(wordSlot);
+  const localElapsed = elapsed - activeIdx * wordDur;
+  const snapDur = Math.min(0.14, Math.max(0.06, wordDur * 0.35));
+  const snapT = Math.max(0, Math.min(1, localElapsed / snapDur));
+  const eased = 1 - Math.pow(1 - snapT, 3);
+
+  // Alternate cleanly between punched-in (1.12) and baseline (1.0) on word beats
+  const shouldZoomIn = words.length === 1 || activeIdx % 2 === 0;
+  if (shouldZoomIn) {
+    return Number((1.0 + 0.12 * eased).toFixed(4));
+  }
+  return Number((1.12 - 0.12 * eased).toFixed(4));
+}
+
 function drawRichTextTemplate(
   ctx: CanvasRenderingContext2D,
   cap: CaptionItem,
@@ -715,6 +875,10 @@ function drawRichTextTemplate(
   const maxTextW = w * 0.84;
 
   switch (tpl.renderKind) {
+    case 'word-pop-two-tier': {
+      drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, fontFam, highlight);
+      break;
+    }
     case 'hormozi-word': {
       const words = cap.text.trim().split(/\s+/).filter(Boolean);
       if (!words.length) break;
@@ -1176,6 +1340,48 @@ function wrapCaptionLines(
   return [words.join(' ')];
 }
 
+/**
+ * Global strict max-3-words guard at render time:
+ * Guarantees NO caption template EVER renders 4+ words simultaneously,
+ * even for manually typed text, legacy saved drafts, or long imported SRT cues.
+ */
+function sliceCaptionToMaxThreeWords(cap: CaptionItem, timelineTime: number): CaptionItem {
+  const words = (cap.text || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 3) return cap;
+
+  const chunkCount = Math.ceil(words.length / 3);
+  const baseSize = Math.floor(words.length / chunkCount);
+  const remainder = words.length % chunkCount;
+  const chunks: string[][] = [];
+  let cursor = 0;
+  for (let i = 0; i < chunkCount; i++) {
+    const sz = baseSize + (i < remainder ? 1 : 0);
+    chunks.push(words.slice(cursor, cursor + sz));
+    cursor += sz;
+  }
+
+  const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+  const totalWeight = weights.reduce((s, w) => s + w, 0);
+  const totalDur = Math.max(0.2, cap.end - cap.start);
+  const elapsed = Math.max(0, Math.min(totalDur - 0.001, timelineTime - cap.start));
+
+  let tAcc = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const span = (weights[i] / totalWeight) * totalDur;
+    const isLast = i === chunks.length - 1;
+    if (elapsed < tAcc + span || isLast) {
+      return {
+        ...cap,
+        text: chunks[i].join(' '),
+        start: cap.start + tAcc,
+        end: isLast ? cap.end : cap.start + tAcc + span,
+      };
+    }
+    tAcc += span;
+  }
+  return { ...cap, text: chunks[0].join(' ') };
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   captions: CaptionItem[],
@@ -1188,7 +1394,7 @@ function drawCaptions(
     .filter((c) => timelineTime >= c.start && timelineTime < c.end)
     .sort((a, b) => b.start - a.start);
   if (!active.length) return;
-  const activeSingle = [active[0]];
+  const activeSingle = [sliceCaptionToMaxThreeWords(active[0], timelineTime)];
 
   for (const cap of activeSingle) {
     const elapsed = Math.max(0, timelineTime - cap.start);
@@ -1199,11 +1405,11 @@ function drawCaptions(
     const baseAlpha = Math.max(0, Math.min(easedEnter, exitT));
     const slideOffset = (1 - easedEnter) * 16;
 
-    // Large, bold phone-friendly font size (~36-42px at 720x1280 for default fontScale = 1.0)
+    // Big, bold, punchy sizing designed for strictly 1-3 words (~46px at 720x1280 for fontScale = 1.0)
     const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
-    const scaled = Math.round(refEdge * 0.056 * cap.fontScale);
+    const scaled = Math.round(refEdge * 0.064 * cap.fontScale);
     const baseFontSize =
-      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.048), scaled) : Math.max(18, scaled);
+      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.056), scaled) : Math.max(20, scaled);
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
     const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 84) / 100));
     const anchorX = normX * w;
@@ -1274,7 +1480,13 @@ function drawCaptions(
     const y = anchorY + (anim ? 0 : effectiveStyle === 'cinema' ? slideOffset : (1 - easedEnter) * 10);
     const x = anchorX;
 
-    if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
+    if (effectiveStyle === 'word-pop') {
+      // Viral Two-Tier Word-Pop Style (no heavy box backdrop)
+      ctx.save();
+      ctx.translate(x, y);
+      drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, cap.fontFamily || 'Cairo', highlight || '#F59E0B');
+      ctx.restore();
+    } else if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
       // Bold multi-line wrapped word-by-word highlight pill with crisp rgba(0,0,0,0.72) dark backdrop
       const isGreen = effectiveStyle === 'neon-green';
       const pillColor = highlight || (isGreen ? '#22C55E' : '#FACC15');
@@ -1782,7 +1994,18 @@ function drawFramePass(
       const inTransition =
         activeClip.transitionIn !== 'none' && elapsedInClip < trDur && elapsedInClip >= 0;
 
-      const currentCanvas = renderClipToOffscreen(activeClip, media, w, h, time, applyGrade, 0, fastPlayback);
+      const wordPopZoom = computeWordPopZoom(project, time);
+      const currentCanvas = renderClipToOffscreen(
+        activeClip,
+        media,
+        w,
+        h,
+        time,
+        applyGrade,
+        0,
+        fastPlayback,
+        wordPopZoom
+      );
 
       if (inTransition && prevClip) {
         const t = Math.max(0, Math.min(1, elapsedInClip / trDur));
