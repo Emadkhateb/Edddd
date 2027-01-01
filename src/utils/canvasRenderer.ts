@@ -1161,7 +1161,7 @@ function drawCaptions(
             ctx.strokeStyle = '#090A0F';
             ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
             ctx.strokeText(words[i], 0, 1);
-            ctx.fillStyle = '#FFFFFF';
+            ctx.fillStyle = cap.color || '#FFFFFF';
           } else {
             ctx.fillStyle = '#090A0F';
           }
@@ -1175,7 +1175,12 @@ function drawCaptions(
           ctx.strokeStyle = 'rgba(9, 10, 15, 0.94)';
           ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.16));
           ctx.strokeText(words[i], wordCenter, 1);
-          ctx.fillStyle = i < activeIdx ? '#FFFFFF' : 'rgba(241, 245, 249, 0.85)';
+          ctx.fillStyle =
+            i < activeIdx
+              ? cap.color || '#FFFFFF'
+              : cap.color && cap.color.toUpperCase() !== '#FFFFFF'
+                ? cap.color
+                : 'rgba(241, 245, 249, 0.85)';
           ctx.fillText(words[i], wordCenter, 1);
           ctx.restore();
         }
@@ -1223,7 +1228,7 @@ function drawCaptions(
       ctx.strokeText(cap.text, 0, 0, w * 0.88);
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 0, w * 0.88);
       ctx.restore();
     } else if (effectiveStyle === 'modern-pill') {
@@ -1249,7 +1254,7 @@ function drawCaptions(
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
     } else if (effectiveStyle === 'white-pill') {
@@ -1274,7 +1279,8 @@ function drawCaptions(
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#090A0F';
+      ctx.fillStyle =
+        cap.color && cap.color.toUpperCase() !== '#FFFFFF' ? cap.color : '#090A0F';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
     } else if (effectiveStyle === 'luxury-gold') {
@@ -1292,11 +1298,16 @@ function drawCaptions(
       grad.addColorStop(0.5, highlight || '#E2C275');
       grad.addColorStop(1, '#A67C2E');
 
+      const useCustomGoldColor =
+        cap.color &&
+        !['#FFFFFF', '#FFF3C4', '#FFF5C8', '#E2C275', '#FDE68A'].includes(
+          cap.color.toUpperCase()
+        );
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.08));
       ctx.lineJoin = 'round';
       ctx.strokeText(cap.text, 0, 0, w * 0.9);
-      ctx.fillStyle = grad;
+      ctx.fillStyle = useCustomGoldColor ? cap.color : grad;
       ctx.fillText(cap.text, 0, 0, w * 0.9);
       ctx.restore();
     } else if (effectiveStyle === 'breaking-red') {
@@ -1319,7 +1330,7 @@ function drawCaptions(
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.86);
       ctx.restore();
     } else if (effectiveStyle === 'bold-stroke') {
@@ -1337,7 +1348,7 @@ function drawCaptions(
       ctx.lineWidth = Math.max(8, Math.round(fontSize * 0.24));
       ctx.strokeText(cap.text, 0, 0, w * 0.9);
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 0, w * 0.9);
       ctx.restore();
     } else if (effectiveStyle === 'fire-gradient') {
@@ -1366,7 +1377,7 @@ function drawCaptions(
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.84);
       ctx.restore();
     } else if (effectiveStyle === 'frosted-glass') {
@@ -1403,7 +1414,7 @@ function drawCaptions(
 
       ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
       ctx.shadowBlur = 8;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = cap.color || '#FFFFFF';
       ctx.fillText(cap.text, 0, 1, w * 0.82);
       ctx.restore();
     } else if (effectiveStyle === 'lower-third') {

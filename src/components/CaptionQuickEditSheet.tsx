@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlignVerticalJustifyCenter,
+  ArrowDownToLine,
+  ArrowUpToLine,
   Check,
+  Palette,
   Play,
   Sparkles,
   Trash2,
+  Type,
   Volume2,
   VolumeX,
   X,
@@ -25,6 +30,21 @@ import {
 import { previewCaptionSfx } from '../utils/captionSfx';
 import { CaptionTemplatePreview } from './CaptionTemplatePreview';
 
+const QUICK_TEXT_COLORS: { hex: string; labelAr: string; labelEn: string }[] = [
+  { hex: '#FFFFFF', labelAr: 'أبيض', labelEn: 'White' },
+  { hex: '#E2C275', labelAr: 'ذهبي', labelEn: 'Gold' },
+  { hex: '#FACC15', labelAr: 'أصفر', labelEn: 'Yellow' },
+  { hex: '#22C55E', labelAr: 'أخضر نيون', labelEn: 'Neon Green' },
+  { hex: '#06B6D4', labelAr: 'سماوي', labelEn: 'Cyan' },
+  { hex: '#EF4444', labelAr: 'أحمر', labelEn: 'Red' },
+];
+
+export interface CaptionApplyAllExtras {
+  positionY: number;
+  positionX: number;
+  fontScale: number;
+}
+
 interface CaptionQuickEditSheetProps {
   caption: CaptionItem | null;
   lineNumber?: number;
@@ -40,7 +60,8 @@ interface CaptionQuickEditSheetProps {
     style: CaptionStyleId,
     highlightColor: string | undefined,
     color: string | undefined,
-    sfxType: CaptionSfxType | 'inherit'
+    sfxType: CaptionSfxType | 'inherit',
+    extra?: CaptionApplyAllExtras
   ) => void;
   onDelete: (id: string) => void;
 }
@@ -61,6 +82,9 @@ export function CaptionQuickEditSheet({
   const [draftTemplate, setDraftTemplate] = useState<CaptionStyleId>('bold-pop');
   const [draftHighlight, setDraftHighlight] = useState<string>('#FACC15');
   const [draftColor, setDraftColor] = useState<string>('#FFFFFF');
+  const [draftPosY, setDraftPosY] = useState<number>(82);
+  const [draftPosX, setDraftPosX] = useState<number>(50);
+  const [draftFontScale, setDraftFontScale] = useState<number>(1);
   // 'inherit' means caption.sfxId = undefined (follows global captionSfx)
   const [draftSfx, setDraftSfx] = useState<CaptionSfxType | 'inherit'>('inherit');
 
@@ -72,6 +96,9 @@ export function CaptionQuickEditSheet({
     setDraftTemplate(effStyle);
     setDraftHighlight(caption.highlightColor || meta.defaultHighlight);
     setDraftColor(caption.color || meta.defaultColor);
+    setDraftPosY(Math.max(10, Math.min(90, Math.round(caption.positionY ?? 82))));
+    setDraftPosX(Math.max(8, Math.min(92, Math.round(caption.positionX ?? 50))));
+    setDraftFontScale(Math.max(0.6, Math.min(2.0, Number((caption.fontScale ?? 1).toFixed(2)))));
     setDraftSfx(caption.sfxId !== undefined ? caption.sfxId : 'inherit');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caption?.id]);
@@ -99,6 +126,9 @@ export function CaptionQuickEditSheet({
       templateId: draftTemplate,
       highlightColor: draftHighlight,
       color: draftColor,
+      positionY: draftPosY,
+      positionX: draftPosX,
+      fontScale: draftFontScale,
       sfxId: draftSfx === 'inherit' ? undefined : draftSfx,
     });
     onClose();
@@ -109,7 +139,11 @@ export function CaptionQuickEditSheet({
     if (draftText !== caption.text) {
       onApplySingle(caption.id, { text: draftText });
     }
-    onApplyAll(draftTemplate, draftHighlight, draftColor, draftSfx);
+    onApplyAll(draftTemplate, draftHighlight, draftColor, draftSfx, {
+      positionY: draftPosY,
+      positionX: draftPosX,
+      fontScale: draftFontScale,
+    });
     onClose();
   };
 
@@ -240,6 +274,165 @@ export function CaptionQuickEditSheet({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Custom Position, Font Size & Color Section */}
+          <div className="rounded-2xl p-3.5 bg-[#131620] border border-[#E2C275]/25 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#E2C275] inline-flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5" />
+                <span>
+                  {isAr ? 'المكان والحجم واللون المخصص' : 'Custom Position, Size & Color'}
+                </span>
+              </span>
+              <span
+                dir="ltr"
+                className="text-[10px] font-mono tabular-nums text-[#B8BFCE] bg-[#090A0F] border border-white/10 px-2 py-0.5 rounded-md"
+              >
+                Y {draftPosY}% · {Math.round(draftFontScale * 100)}%
+              </span>
+            </div>
+
+            {/* Live Compact Preview */}
+            <div className="h-12 rounded-xl bg-[#090A0F] border border-white/8 flex items-center justify-center px-3 overflow-hidden">
+              <span
+                dir="auto"
+                className="font-extrabold truncate leading-tight transition-all"
+                style={{
+                  color: draftColor,
+                  fontSize: `${Math.round(14 * draftFontScale)}px`,
+                  textShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                }}
+              >
+                {draftText.trim() || (isAr ? 'معاينة النص المخصص' : 'Custom text preview')}
+              </span>
+            </div>
+
+            {/* Quick Vertical Position Buttons */}
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                {
+                  val: 18,
+                  active: draftPosY <= 30,
+                  labelAr: 'أعلى الفيديو',
+                  labelEn: 'Top',
+                  Icon: ArrowUpToLine,
+                },
+                {
+                  val: 50,
+                  active: draftPosY > 30 && draftPosY < 70,
+                  labelAr: 'منتصف الفيديو',
+                  labelEn: 'Center',
+                  Icon: AlignVerticalJustifyCenter,
+                },
+                {
+                  val: 82,
+                  active: draftPosY >= 70,
+                  labelAr: 'أسفل الفيديو',
+                  labelEn: 'Bottom',
+                  Icon: ArrowDownToLine,
+                },
+              ].map((pos) => (
+                <button
+                  key={pos.val}
+                  type="button"
+                  onClick={() => setDraftPosY(pos.val)}
+                  className={`h-9 px-2 rounded-xl border text-[10.5px] font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                    pos.active
+                      ? 'bg-[#E2C275]/18 border-[#E2C275] text-[#FDE68A]'
+                      : 'bg-[#090A0F] border-white/10 text-[#C5CBD9] hover:border-[#E2C275]/45'
+                  }`}
+                >
+                  <pos.Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isAr ? pos.labelAr : pos.labelEn}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Fine Vertical Position Slider (Y: 10% to 90%) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <label htmlFor="quick-cap-posy" className="font-bold text-[#D6DCE8]">
+                  {isAr ? 'الارتفاع العمودي الدقيق (Y)' : 'Vertical Position (Y)'}
+                </label>
+                <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold">
+                  {draftPosY}%
+                </span>
+              </div>
+              <input
+                id="quick-cap-posy"
+                type="range"
+                min={10}
+                max={90}
+                step={1}
+                value={draftPosY}
+                onChange={(e) => setDraftPosY(Number(e.target.value))}
+                className="w-full h-2 bg-[#090A0F] rounded-lg appearance-none cursor-pointer accent-[#E2C275]"
+              />
+            </div>
+
+            {/* Font Size Slider */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <label
+                  htmlFor="quick-cap-size"
+                  className="font-bold text-[#D6DCE8] inline-flex items-center gap-1"
+                >
+                  <Type className="w-3.5 h-3.5 text-[#E2C275]" />
+                  <span>{isAr ? 'حجم الخط' : 'Font Size'}</span>
+                </label>
+                <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold">
+                  {Math.round(draftFontScale * 100)}%
+                </span>
+              </div>
+              <input
+                id="quick-cap-size"
+                type="range"
+                min={0.6}
+                max={2.0}
+                step={0.05}
+                value={draftFontScale}
+                onChange={(e) => setDraftFontScale(Number(e.target.value))}
+                className="w-full h-2 bg-[#090A0F] rounded-lg appearance-none cursor-pointer accent-[#E2C275]"
+              />
+            </div>
+
+            {/* Quick Color Swatches */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold text-[#D6DCE8] block">
+                {isAr ? 'لون النص السريع' : 'Quick Text Color'}
+              </span>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {QUICK_TEXT_COLORS.map((sw) => {
+                  const active = draftColor.toUpperCase() === sw.hex.toUpperCase();
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      onClick={() => setDraftColor(sw.hex)}
+                      title={isAr ? sw.labelAr : sw.labelEn}
+                      aria-label={isAr ? sw.labelAr : sw.labelEn}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-95 ${
+                        active
+                          ? 'ring-2 ring-[#E2C275] ring-offset-2 ring-offset-[#131620] scale-110'
+                          : 'border border-white/25 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: sw.hex }}
+                    >
+                      {active && (
+                        <Check
+                          className={`w-4 h-4 stroke-[3] ${
+                            sw.hex === '#FFFFFF' || sw.hex === '#FACC15' || sw.hex === '#E2C275'
+                              ? 'text-[#090A0F]'
+                              : 'text-white'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

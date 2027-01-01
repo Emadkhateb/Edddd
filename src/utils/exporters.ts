@@ -5,7 +5,9 @@ import { ASPECT_RATIOS, formatTimecode } from '../data/presets';
 import { AudioTrackState, CaptionItem, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
+import { tryExportTimelineMP4 } from './mp4Exporter';
 import { triggerLibrarySfx } from './sfxLibrary';
+import { remuxWebmWithSeekIndex } from './webmFixer';
 
 export interface VideoExportResult {
   ok: boolean;
@@ -32,15 +34,17 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 function buildSafeVideoFileName(ext: 'mp4' | 'webm'): string {
   const now = new Date();
-  const stamp = [
+  const datePart = [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),
     String(now.getDate()).padStart(2, '0'),
+  ].join('');
+  const timePart = [
     String(now.getHours()).padStart(2, '0'),
     String(now.getMinutes()).padStart(2, '0'),
     String(now.getSeconds()).padStart(2, '0'),
   ].join('');
-  return `edit_adel_video_${stamp}.${ext}`;
+  return `Edit_Adel_Video_${datePart}_${timePart}.${ext}`;
 }
 
 async function saveVideoBlobNative(
@@ -116,7 +120,7 @@ export async function shareExportedVideo(
       error: locale === 'ar' ? 'مسار الملف غير متاح للمشاركة.' : 'File URI unavailable for sharing.',
     };
   }
-  const title = result.fileName || 'edit_adel_video.mp4';
+  const title = result.fileName || 'Edit_Adel_Video.mp4';
   const text =
     locale === 'ar'
       ? 'فيديو مُصدّر من Edit.Adel'
@@ -281,14 +285,15 @@ export function exportCurrentFramePNG(canvas: HTMLCanvasElement, projectTitle: s
 
 function pickRecorderMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
   const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
-    // Prefer MP4 only when an explicit audio codec is supported alongside H.264
+    // Prefer WebM VP8/VP9 + Opus for MediaRecorder fallback because remuxWebmWithSeekIndex
+    // guarantees an exact Duration, SeekHead, and fast-start Cues seeking index.
+    { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+    { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+    { mimeType: 'video/webm', ext: 'webm' },
+    // Safari/iOS fallback (does not support WebM; writes standard seekable MP4 natively)
     { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
     { mimeType: 'video/mp4;codecs=avc1.4d002a,mp4a.40.2', ext: 'mp4' },
     { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
-    // WebM VP8/VP9 + Opus reliably records BOTH canvas video and Web Audio on Android WebView
-    { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm' },
-    { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm' },
-    { mimeType: 'video/webm', ext: 'webm' },
     { mimeType: 'video/mp4', ext: 'mp4' },
   ];
   for (const c of candidates) {
@@ -395,191 +400,7 @@ function waitForSeeked(vid: HTMLVideoElement, targetTime: number, timeoutMs = 15
   });
 }
 
-function readEbmlVint(bytes: Uint8Array, pos: number, maskFlag: boolean): { value: number; length: number; unknown: boolean } | null {
-  if (pos >= bytes.length) return null;
-  const first = bytes[pos];
-  if (first === 0) return null;
-  let mask = 0x80;
-  let length = 1;
-  while (length <= 8 && (first & mask) === 0) {
-    mask >>= 1;
-    length++;
-  }
-  if (length > 8 || pos + length > bytes.length) return null;
-  let value = maskFlag ? first & (mask - 1) : first;
-  for (let i = 1; i < length; i++) {
-    value = value * 256 + bytes[pos + i];
-  }
-  const unknown =
-    maskFlag &&
-    ((length === 1 && value === 0x7f) ||
-      (length === 2 && value === 0x3fff) ||
-      (length === 3 && value === 0x1fffff) ||
-      (length === 4 && value === 0x0fffffff) ||
-      (length === 8 &&
-        bytes[pos] === 0x01 &&
-        bytes[pos + 1] === 0xff &&
-        bytes[pos + 2] === 0xff &&
-        bytes[pos + 3] === 0xff &&
-        bytes[pos + 4] === 0xff &&
-        bytes[pos + 5] === 0xff &&
-        bytes[pos + 6] === 0xff &&
-        bytes[pos + 7] === 0xff));
-  return { value, length, unknown };
-}
 
-function encodeEbmlSize(size: number, preferredLength: number): Uint8Array {
-  const minLen =
-    size < 0x7f ? 1 : size < 0x3fff ? 2 : size < 0x1fffff ? 3 : size < 0x0fffffff ? 4 : 8;
-  const len = Math.max(preferredLength, minLen);
-  const out = new Uint8Array(len);
-  let val = size;
-  for (let i = len - 1; i >= 0; i--) {
-    out[i] = val & 0xff;
-    val = Math.floor(val / 256);
-  }
-  out[0] |= 1 << (8 - len);
-  return out;
-}
-
-/**
- * Injects or updates the EBML Segment -> Info -> Duration element inside a recorded WebM blob
- * so Android Gallery, Google Photos, and WhatsApp display the exact duration starting at 00:00.
- */
-async function patchWebmDuration(blob: Blob, durationMs: number): Promise<Blob> {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) return blob;
-  try {
-    const raw = new Uint8Array(await blob.arrayBuffer());
-    // Must start with EBML header ID 0x1A45DFA3
-    if (raw.length < 32 || raw[0] !== 0x1a || raw[1] !== 0x45 || raw[2] !== 0xdf || raw[3] !== 0xa3) {
-      return blob;
-    }
-
-    const headerSizeVint = readEbmlVint(raw, 4, true);
-    if (!headerSizeVint) return blob;
-    const segStart = 4 + headerSizeVint.length + headerSizeVint.value;
-    if (segStart + 12 >= raw.length) return blob;
-
-    // Segment ID 0x18538067
-    if (raw[segStart] !== 0x18 || raw[segStart + 1] !== 0x53 || raw[segStart + 2] !== 0x80 || raw[segStart + 3] !== 0x67) {
-      return blob;
-    }
-    const segSizePos = segStart + 4;
-    const segSizeVint = readEbmlVint(raw, segSizePos, true);
-    if (!segSizeVint) return blob;
-    const segDataStart = segSizePos + segSizeVint.length;
-    const segDataEnd = segSizeVint.unknown
-      ? raw.length
-      : Math.min(raw.length, segDataStart + segSizeVint.value);
-
-    // Scan top-level children of Segment to locate Info (0x1549A966)
-    let cursor = segDataStart;
-    let infoStart = -1;
-    let infoSizePos = -1;
-    let infoSizeVint: { value: number; length: number; unknown: boolean } | null = null;
-
-    while (cursor < segDataEnd) {
-      const idVint = readEbmlVint(raw, cursor, false);
-      if (!idVint) break;
-      const szVint = readEbmlVint(raw, cursor + idVint.length, true);
-      if (!szVint) break;
-      const payloadStart = cursor + idVint.length + szVint.length;
-      if (idVint.value === 0x1549a966) {
-        infoStart = cursor;
-        infoSizePos = cursor + idVint.length;
-        infoSizeVint = szVint;
-        break;
-      }
-      if (szVint.unknown) break;
-      cursor = payloadStart + szVint.value;
-    }
-
-    if (infoStart < 0 || !infoSizeVint || infoSizeVint.unknown) return blob;
-    const infoDataStart = infoSizePos + infoSizeVint.length;
-    const infoDataEnd = infoDataStart + infoSizeVint.value;
-    if (infoDataEnd > raw.length) return blob;
-
-    // Scan Info children for TimecodeScale (0x2AD7B1) and existing Duration (0x4489)
-    let timecodeScale = 1_000_000;
-    let durPayloadPos = -1;
-    let durLength = 0;
-
-    let p = infoDataStart;
-    while (p < infoDataEnd) {
-      const idVint = readEbmlVint(raw, p, false);
-      if (!idVint) break;
-      const szVint = readEbmlVint(raw, p + idVint.length, true);
-      if (!szVint) break;
-      const valStart = p + idVint.length + szVint.length;
-      const valEnd = valStart + szVint.value;
-      if (valEnd > infoDataEnd) break;
-
-      if (idVint.value === 0x2ad7b1 && szVint.value > 0 && szVint.value <= 8) {
-        let scale = 0;
-        for (let i = valStart; i < valEnd; i++) scale = scale * 256 + raw[i];
-        if (scale > 0) timecodeScale = scale;
-      } else if (idVint.value === 0x4489) {
-        durPayloadPos = valStart;
-        durLength = szVint.value;
-      }
-      p = valEnd;
-    }
-
-    const durationValue = durationMs * (1_000_000 / timecodeScale);
-
-    // Case 1: Duration element already exists -> overwrite in place!
-    if (durPayloadPos >= 0 && (durLength === 8 || durLength === 4)) {
-      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-      if (durLength === 8) {
-        view.setFloat64(durPayloadPos, durationValue, false);
-      } else {
-        view.setFloat32(durPayloadPos, durationValue, false);
-      }
-      return new Blob([raw], { type: blob.type || 'video/webm' });
-    }
-
-    // Case 2: Insert new Duration element (0x4489, size 0x88 = 8, IEEE754 float64 BE) at end of Info
-    const durEl = new Uint8Array(11);
-    durEl[0] = 0x44;
-    durEl[1] = 0x89;
-    durEl[2] = 0x88;
-    new DataView(durEl.buffer).setFloat64(3, durationValue, false);
-
-    const newInfoSize = infoSizeVint.value + durEl.length;
-    const newInfoSizeBytes = encodeEbmlSize(newInfoSize, infoSizeVint.length);
-    const infoSizeDelta = newInfoSizeBytes.length - infoSizeVint.length;
-    const totalDelta = durEl.length + infoSizeDelta;
-
-    const newSegSizeBytes = segSizeVint.unknown
-      ? raw.subarray(segSizePos, segDataStart)
-      : encodeEbmlSize(segSizeVint.value + totalDelta, segSizeVint.length);
-
-    if (!segSizeVint.unknown && newSegSizeBytes.length !== segSizeVint.length) {
-      // Avoid shifting EBML offsets if Segment size width itself changes
-      return blob;
-    }
-
-    const out = new Uint8Array(raw.length + totalDelta);
-    let w = 0;
-    out.set(raw.subarray(0, segSizePos), w);
-    w += segSizePos;
-    out.set(newSegSizeBytes, w);
-    w += newSegSizeBytes.length;
-    out.set(raw.subarray(segDataStart, infoSizePos), w);
-    w += infoSizePos - segDataStart;
-    out.set(newInfoSizeBytes, w);
-    w += newInfoSizeBytes.length;
-    out.set(raw.subarray(infoDataStart, infoDataEnd), w);
-    w += infoDataEnd - infoDataStart;
-    out.set(durEl, w);
-    w += durEl.length;
-    out.set(raw.subarray(infoDataEnd), w);
-
-    return new Blob([out], { type: blob.type || 'video/webm' });
-  } catch {
-    return blob;
-  }
-}
 
 function getClipSourceTime(clip: VideoClip, timelineTime: number): number {
   const speed = Math.max(0.25, Math.min(4, clip.motion?.speed || 1));
@@ -657,9 +478,6 @@ export async function exportTimelineWebM(
   onProgress: (pct: number) => void
 ): Promise<VideoExportResult> {
   const isNative = Capacitor.isNativePlatform();
-  if (typeof MediaRecorder === 'undefined') {
-    return { ok: false, isNative, error: 'MEDIA_RECORDER_UNAVAILABLE' };
-  }
 
   // 1) SYNCHRONOUS gesture-safe setup BEFORE any await!
   // Pause preview <video> elements so Android hardware decoder slot is immediately freed
@@ -672,6 +490,34 @@ export async function exportTimelineWebM(
       }
     }
   });
+
+  // Fast-start MP4 path (WebCodecs + mp4-muxer): exact duration, moov at front, forced 1s keyframes
+  try {
+    const mp4Res = await tryExportTimelineMP4(project, mediaMap, onProgress);
+    if (mp4Res) {
+      const mp4FileName = buildSafeVideoFileName(mp4Res.ext);
+      if (isNative) {
+        const saved = await saveVideoBlobNative(mp4Res.blob, mp4FileName, mp4Res.mimeType);
+        onProgress(100);
+        return saved;
+      }
+      triggerDownload(mp4Res.blob, mp4FileName);
+      onProgress(100);
+      return {
+        ok: true,
+        isNative: false,
+        fileName: mp4FileName,
+        displayPath: mp4FileName,
+        mimeType: mp4Res.mimeType,
+      };
+    }
+  } catch {
+    // Seamless fallback to MediaRecorder + full EBML WebM remuxer below
+  }
+
+  if (typeof MediaRecorder === 'undefined') {
+    return { ok: false, isNative, error: 'MEDIA_RECORDER_UNAVAILABLE' };
+  }
 
   const AudioCtxCtor =
     window.AudioContext ||
@@ -700,8 +546,8 @@ export async function exportTimelineWebM(
     1280
   );
   const offCanvas = document.createElement('canvas');
-  offCanvas.width = dims.width;
-  offCanvas.height = dims.height;
+  offCanvas.width = Math.max(2, dims.width & ~1);
+  offCanvas.height = Math.max(2, dims.height & ~1);
   offCanvas.style.cssText = 'width:4px;height:4px;';
   host.appendChild(offCanvas);
 
@@ -844,9 +690,11 @@ export async function exportTimelineWebM(
       { width: ratio.width, height: ratio.height },
       1280
     );
-    if (freshDims.width !== offCanvas.width || freshDims.height !== offCanvas.height) {
-      offCanvas.width = freshDims.width;
-      offCanvas.height = freshDims.height;
+    const freshW = Math.max(2, freshDims.width & ~1);
+    const freshH = Math.max(2, freshDims.height & ~1);
+    if (freshW !== offCanvas.width || freshH !== offCanvas.height) {
+      offCanvas.width = freshW;
+      offCanvas.height = freshH;
     }
 
     // 3) Preload separate primary audio track (only when not shared with a Track 1 video clip)
@@ -949,17 +797,28 @@ export async function exportTimelineWebM(
 
     const picked = pickRecorderMimeType();
     let recorder: MediaRecorder;
+    const baseOpts: MediaRecorderOptions & { videoKeyFrameIntervalDuration?: number } = {
+      mimeType: picked.mimeType,
+      videoBitsPerSecond: 4_500_000,
+      audioBitsPerSecond: 128_000,
+      // Force a keyframe every 1 second (W3C spec unit is milliseconds) for instant scrubbing
+      videoKeyFrameIntervalDuration: 1000,
+    };
     try {
-      recorder = new MediaRecorder(combinedStream, {
-        mimeType: picked.mimeType,
-        videoBitsPerSecond: 4_500_000,
-        audioBitsPerSecond: 128_000,
-      });
+      recorder = new MediaRecorder(combinedStream, baseOpts);
     } catch {
       try {
-        recorder = new MediaRecorder(combinedStream, { mimeType: picked.mimeType });
+        recorder = new MediaRecorder(combinedStream, {
+          mimeType: picked.mimeType,
+          videoBitsPerSecond: 4_500_000,
+          audioBitsPerSecond: 128_000,
+        });
       } catch {
-        recorder = new MediaRecorder(combinedStream);
+        try {
+          recorder = new MediaRecorder(combinedStream, { mimeType: picked.mimeType });
+        } catch {
+          recorder = new MediaRecorder(combinedStream);
+        }
       }
     }
 
@@ -994,16 +853,20 @@ export async function exportTimelineWebM(
           resolve({ error: 'EMPTY_VIDEO_BLOB' });
           return;
         }
-        // Inject exact Duration header into WebM files so Android players start at 00:00 with full duration
+        // Repair WebM header completely: exact Segment size, SeekHead, Duration, and fast-start Cues index
         if (actualExt === 'webm') {
-          const recordedMs = Math.max(500, Math.round(Math.max(timelineTime * 1000, performance.now() - recStartMs)));
-          blob = await patchWebmDuration(blob, recordedMs);
+          const exactDurationMs = Math.max(
+            500,
+            Math.round(Math.max(totalDur * 1000, timelineTime * 1000))
+          );
+          blob = await remuxWebmWithSeekIndex(blob, exactDurationMs);
         }
         resolve({ blob, ext: actualExt, mimeType: actualMime });
       };
 
       try {
-        recorder.start(500);
+        // 1000ms timeslice aligns emitted clusters with the 1s keyframe interval
+        recorder.start(1000);
         recStartMs = performance.now();
         lastWallMs = recStartMs;
       } catch (err) {
@@ -1309,14 +1172,13 @@ export async function exportTimelineWebM(
       return { ok: false, isNative, error: recResult.error };
     }
 
+    const fileName = buildSafeVideoFileName(recResult.ext);
     if (isNative) {
-      const nativeName = buildSafeVideoFileName(recResult.ext);
-      const saved = await saveVideoBlobNative(recResult.blob, nativeName, recResult.mimeType);
+      const saved = await saveVideoBlobNative(recResult.blob, fileName, recResult.mimeType);
       onProgress(100);
       return saved;
     }
 
-    const fileName = `${slugify(project.title)}.${recResult.ext}`;
     triggerDownload(recResult.blob, fileName);
     onProgress(100);
     return {

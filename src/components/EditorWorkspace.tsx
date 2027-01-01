@@ -377,7 +377,115 @@ export function EditorWorkspace({
     moved: boolean;
   } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const canvasCaptionDragRef = useRef<{
+    id: string;
+    pointerId: number;
+    originClientX: number;
+    originClientY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressStageClickRef = useRef(false);
+  const [draggingCanvasCap, setDraggingCanvasCap] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    snapX: boolean;
+    snapY: boolean;
+  } | null>(null);
+
+  const activePreviewCaptions = useMemo(
+    () => project.captions.filter((c) => currentTime >= c.start && currentTime <= c.end),
+    [project.captions, currentTime]
+  );
+
+  const handleCanvasCaptionPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cap: CaptionItem
+  ) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    canvasCaptionDragRef.current = {
+      id: cap.id,
+      pointerId: e.pointerId,
+      originClientX: e.clientX,
+      originClientY: e.clientY,
+      moved: false,
+    };
+    const startX = Math.round(cap.positionX ?? 50);
+    const startY = Math.round(cap.positionY ?? 85);
+    setDraggingCanvasCap({
+      id: cap.id,
+      x: startX,
+      y: startY,
+      snapX: startX === 50,
+      snapY: startY === 50,
+    });
+  };
+
+  const handleCanvasCaptionPointerMove = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cap: CaptionItem
+  ) => {
+    const drag = canvasCaptionDragRef.current;
+    const frameEl = previewFrameRef.current;
+    if (!drag || drag.id !== cap.id || drag.pointerId !== e.pointerId || !frameEl) return;
+    e.stopPropagation();
+
+    const dist = Math.hypot(e.clientX - drag.originClientX, e.clientY - drag.originClientY);
+    if (!drag.moved && dist < 4) return;
+    drag.moved = true;
+    suppressStageClickRef.current = true;
+
+    const rect = frameEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+
+    let nextX = Math.max(8, Math.min(92, Math.round(rawX)));
+    let nextY = Math.max(10, Math.min(90, Math.round(rawY)));
+    let snapX = false;
+    let snapY = false;
+
+    if (Math.abs(rawX - 50) <= 3.5) {
+      nextX = 50;
+      snapX = true;
+    }
+    if (Math.abs(rawY - 50) <= 3.5) {
+      nextY = 50;
+      snapY = true;
+    }
+
+    setDraggingCanvasCap({ id: cap.id, x: nextX, y: nextY, snapX, snapY });
+    onUpdateCaption(cap.id, { positionX: nextX, positionY: nextY });
+  };
+
+  const handleCanvasCaptionPointerEnd = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cap: CaptionItem
+  ) => {
+    const drag = canvasCaptionDragRef.current;
+    if (!drag || drag.id !== cap.id || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore release errors
+    }
+    const wasMoved = drag.moved;
+    canvasCaptionDragRef.current = null;
+    setDraggingCanvasCap(null);
+    if (!wasMoved) {
+      // Quick tap on a caption opens its editor cleanly without toggling video playback
+      suppressStageClickRef.current = true;
+      setQuickEditCaptionId(cap.id);
+    }
+    window.setTimeout(() => {
+      suppressStageClickRef.current = false;
+    }, 80);
+  };
 
   useEffect(() => {
     if (autoOpenSheetNonce > 0) {
@@ -1125,7 +1233,11 @@ export function EditorWorkspace({
         />
 
         <div
-          onClick={onTogglePlay}
+          ref={previewFrameRef}
+          onClick={() => {
+            if (suppressStageClickRef.current) return;
+            onTogglePlay();
+          }}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
@@ -1161,6 +1273,61 @@ export function EditorWorkspace({
             className="w-full h-full block"
             style={{ willChange: 'transform', transform: 'translateZ(0)' }}
           />
+
+          {/* Dashed Gold Center Guide Lines while dragging a caption directly on the preview */}
+          {draggingCanvasCap?.snapX && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-[#E2C275]/90 z-20"
+            />
+          )}
+          {draggingCanvasCap?.snapY && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-t-2 border-dashed border-[#E2C275]/90 z-20"
+            />
+          )}
+          {draggingCanvasCap && (
+            <div
+              dir="ltr"
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 z-30 px-2.5 py-0.5 rounded-full bg-[#090A0F]/85 border border-[#E2C275]/60 text-[10px] font-mono tabular-nums font-bold text-[#E2C275] shadow"
+            >
+              X: {draggingCanvasCap.x}% · Y: {draggingCanvasCap.y}%
+            </div>
+          )}
+
+          {/* Direct Touch-Drag Handles for Active On-Screen Captions */}
+          {project.clips.length > 0 &&
+            activePreviewCaptions.map((cap) => {
+              const cx = Math.max(8, Math.min(92, cap.positionX ?? 50));
+              const cy = Math.max(10, Math.min(90, cap.positionY ?? 85));
+              const isDraggingThis = draggingCanvasCap?.id === cap.id;
+              return (
+                <div
+                  key={`drag-${cap.id}`}
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={isAr ? 'اسحب لتغيير مكان النص' : 'Drag to move caption'}
+                  title={isAr ? 'اسحب لتحريك النص أو اضغط للتعديل' : 'Drag to move or tap to edit'}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => handleCanvasCaptionPointerDown(e, cap)}
+                  onPointerMove={(e) => handleCanvasCaptionPointerMove(e, cap)}
+                  onPointerUp={(e) => handleCanvasCaptionPointerEnd(e, cap)}
+                  onPointerCancel={(e) => handleCanvasCaptionPointerEnd(e, cap)}
+                  style={{
+                    left: `${cx}%`,
+                    top: `${cy}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className={`absolute z-20 min-w-[132px] max-w-[88%] min-h-[44px] px-4 py-2 rounded-xl touch-none select-none cursor-grab active:cursor-grabbing transition-colors ${
+                    isDraggingThis
+                      ? 'border-2 border-dashed border-[#E2C275] bg-[#E2C275]/10'
+                      : 'border border-transparent hover:border-[#E2C275]/55 hover:bg-[#E2C275]/5'
+                  }`}
+                />
+              );
+            })}
 
           {project.clips.length === 0 && (
             <button
@@ -2403,9 +2570,9 @@ export function EditorWorkspace({
         onClose={() => setQuickEditCaptionId(null)}
         onSeek={onSeek}
         onApplySingle={onUpdateCaption}
-        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit') => {
+        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit', extra) => {
           if (onApplyCaptionTemplateAll) {
-            onApplyCaptionTemplateAll(style, highlightColor, color);
+            onApplyCaptionTemplateAll(style, highlightColor, color, extra);
           } else {
             project.captions.forEach((c) =>
               onUpdateCaption(c.id, {
@@ -2413,6 +2580,7 @@ export function EditorWorkspace({
                 templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
+                ...(extra || {}),
               })
             );
           }
