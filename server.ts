@@ -663,6 +663,169 @@ app.post('/api/ai/transcribe', async (req, res) => {
   }
 });
 
+// 5c. Photo-to-Video Audio Transcription via gemini-2.5-flash with timestamped Arabic segments
+app.post(
+  '/api/ai/photo-video-transcribe',
+  express.raw({ type: '*/*', limit: '45mb' }),
+  async (req, res) => {
+    if (!ensureApiKey(res)) return;
+    let body: Buffer;
+    try {
+      body = await readRawRequestBody(req, 45 * 1024 * 1024);
+    } catch (e) {
+      const tooBig = (e as Error).message === 'FILE_TOO_LARGE';
+      res.status(tooBig ? 413 : 400).json({
+        error: tooBig
+          ? 'حجم الملف الصوتي كبير جداً. جرّب ملفاً أصغر من 35 ميجابايت.'
+          : 'لم يصل ملف صوتي صالح للتفريغ.',
+      });
+      return;
+    }
+    if (!Buffer.isBuffer(body) || body.length < 64) {
+      res.status(400).json({ error: 'لم يصل ملف صوتي صالح للتفريغ.' });
+      return;
+    }
+
+    const locale = String(req.query.locale || 'ar');
+    const dialect = String(req.query.dialect || 'auto');
+    const isAr = locale !== 'en';
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    const ext = contentType.includes('webm')
+      ? '.webm'
+      : contentType.includes('ogg')
+        ? '.ogg'
+        : contentType.includes('wav')
+          ? '.wav'
+          : contentType.includes('m4a') || contentType.includes('mp4')
+            ? '.m4a'
+            : '.mp3';
+
+    try {
+      const wavBuf = await extractCleanWavWithFfmpeg(body, ext);
+      const pcm = analyzePcmWav(wavBuf);
+      if (pcm.duration < 0.25 || pcm.peakAmp < 0.0005) {
+        res.json({
+          text: '',
+          captions: [],
+          duration: pcm.duration,
+          silences: pcm.silences,
+          speechRanges: pcm.speechRanges,
+          noAudio: true,
+        });
+        return;
+      }
+
+      const wavBase64 = wavBuf.toString('base64');
+      const dialectHint =
+        dialect === 'lyrics'
+          ? 'هذا ملف أغنية؛ فرّغ كلمات الأغنية المغنّاة بدقة فوق الموسيقى.'
+          : dialect === 'msa'
+            ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة.'
+            : dialect === 'levantine'
+              ? 'اللهجة: شامية / لبنانية كما تُنطق.'
+              : dialect === 'egyptian'
+                ? 'اللهجة: مصرية كما تُنطق.'
+                : dialect === 'gulf'
+                  ? 'اللهجة: خليجية كما تُنطق.'
+                  : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، عامية، أو كلمات أغنية).';
+
+      const promptText = isAr
+        ? `استمع إلى الصوت بدقة (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية). ${dialectHint}
+قسّم الكلام أو كلمات الأغنية إلى عبارات قصيرة ومتزنة (3 إلى 5 كلمات لكل شريحة) مع توقيت start و end بالثواني بدقة مطابقة للحظة النطق. أعد JSON فقط.`
+        : `Listen carefully to this audio (total duration: ${pcm.duration.toFixed(2)}s). Split all spoken words or sung lyrics into short phrases (3 to 5 words each) with accurate decimal start and end timestamps in seconds. Output strictly JSON.`;
+
+      const schema = {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          captions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                start: { type: 'number' },
+                end: { type: 'number' },
+              },
+              required: ['text', 'start', 'end'],
+            },
+          },
+        },
+        required: ['text', 'captions'],
+      };
+
+      const candidateModels = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'] as const;
+      for (const model of candidateModels) {
+        try {
+          const interaction = await ai.interactions.create({
+            model,
+            system_instruction: isAr
+              ? 'فرّغ الكلام المنطوق أو كلمات الأغنية بدقة إملائية عالية دون اختصار أو اختلاق جمل. قسّم النص إلى شرائح قصيرة متزامنة بالثواني مع الصوت.'
+              : 'Transcribe spoken words or sung lyrics faithfully with accurate decimal timestamps in seconds.',
+            input: [
+              { type: 'audio', data: wavBase64, mime_type: 'audio/wav' },
+              { type: 'text', text: promptText },
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema,
+            },
+            store: false,
+          });
+          const parsed = parseJsonClean(interaction.output_text) as {
+            text?: unknown;
+            captions?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+          };
+          const rawCaps = Array.isArray(parsed.captions) ? parsed.captions : [];
+          const cleanCaps = rawCaps
+            .map((c) => ({
+              text: typeof c?.text === 'string' ? c.text.trim() : '',
+              start: Math.max(0, Number(c?.start) || 0),
+              end: Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0)),
+            }))
+            .filter((c) => c.text.length > 0 && c.end > c.start + 0.08);
+          const text =
+            typeof parsed.text === 'string' && parsed.text.trim()
+              ? parsed.text.trim()
+              : cleanCaps.map((c) => c.text).join(' ').trim();
+          res.json({
+            text,
+            captions: cleanCaps,
+            phrases: splitTranscriptIntoPhrases(text, 4),
+            duration: pcm.duration,
+            silences: pcm.silences,
+            speechRanges: pcm.speechRanges,
+            engine: model,
+          });
+          return;
+        } catch (err) {
+          const e = err as { status?: number; message?: string };
+          console.error(`[photo-video-transcribe] ${model} failed:`, e?.status, e?.message);
+          if (e?.status === 403 || e?.status === 429 || (e?.message || '').includes('API_KEY_INVALID')) {
+            throw err;
+          }
+        }
+      }
+
+      // Final fallback to dedicated transcribe model
+      const { text, engine } = await transcribeWavWithFallback(wavBuf, locale);
+      res.json({
+        text,
+        captions: [],
+        phrases: splitTranscriptIntoPhrases(text, 4),
+        duration: pcm.duration,
+        silences: pcm.silences,
+        speechRanges: pcm.speechRanges,
+        engine,
+      });
+    } catch (err) {
+      const info = formatApiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  }
+);
+
 // 6. AI Auto-Montage Director (One-click complete timeline edit plan)
 app.post('/api/ai/auto-edit', async (req, res) => {
   if (!ensureApiKey(res)) return;

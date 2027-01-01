@@ -14,6 +14,7 @@ import { HomeScreen, QuickToolId } from './components/HomeScreen';
 import { ManualEditSheet } from './components/ManualEditSheet';
 import { MediaView } from './components/MediaView';
 import { NewProjectModal, NewProjectOptions } from './components/NewProjectModal';
+import { PhotoToVideoModal } from './components/PhotoToVideoModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SplashScreen } from './components/SplashScreen';
 import {
@@ -237,6 +238,7 @@ export default function App() {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [manualSheetOpen, setManualSheetOpen] = useState(false);
   const [autoEditOpen, setAutoEditOpen] = useState(false);
+  const [photoToVideoOpen, setPhotoToVideoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const [aiInitialPresetId, setAiInitialPresetId] = useState<string | null>(null);
@@ -4141,6 +4143,7 @@ export default function App() {
             }
             setAutoEditOpen(true);
           }}
+          onOpenPhotoToVideo={() => setPhotoToVideoOpen(true)}
           onSelectAiPreset={(preset) => {
             setAiInitialPresetId(preset.id);
             setAiInitialPrompt(locale === 'ar' ? preset.promptAr : preset.promptEn);
@@ -4205,6 +4208,7 @@ export default function App() {
             setAiInitialPrompt(undefined);
             setAutoEditOpen(true);
           }}
+          onOpenPhotoToVideo={() => setPhotoToVideoOpen(true)}
           onOpenCaptions={() => setActiveTab('captions')}
           onOpenMedia={() => {
             setMediaViewSection('media');
@@ -4851,6 +4855,31 @@ export default function App() {
             locale === 'ar'
               ? `تم فتح ${newAssets.length} ملف في المحرر بمقاس ${chosenAspect}`
               : `Opened ${newAssets.length} item(s) at ${chosenAspect}`
+          );
+        }}
+      />
+
+      <PhotoToVideoModal
+        open={photoToVideoOpen}
+        locale={locale}
+        onClose={() => setPhotoToVideoOpen(false)}
+        onComplete={(result) => {
+          setAssets((prev) => [...result.assets, ...prev]);
+          setIsPlaying(false);
+          setCurrentTime(0);
+          timeRef.current = 0;
+          setResumeTimeSec(0);
+          setLastEditedLabel(locale === 'ar' ? 'الآن' : 'Just now');
+          commitProject(() => result.project);
+          setSelectedClipId(result.project.clips[0]?.id ?? null);
+          setSelectedCaptionId(null);
+          setActiveTab('editor');
+          showToast(
+            result.transcriptionWarning
+              ? result.transcriptionWarning
+              : locale === 'ar'
+                ? `تم إنشاء الفيديو الذكي (${result.project.clips.length} صور${result.captionCount > 0 ? ` + ${result.captionCount} جملة ترجمة` : ''})`
+                : `Smart video ready (${result.project.clips.length} photos${result.captionCount > 0 ? ` + ${result.captionCount} captions` : ''})`
           );
         }}
       />

@@ -77,6 +77,7 @@ interface HomeScreenProps {
   onStartManual: () => void;
   onContinueCurrentProject?: () => void;
   onOpenAiWithPrompt: (initialPrompt?: string, applyToCurrent?: boolean) => void;
+  onOpenPhotoToVideo?: () => void;
   onSelectAiPreset?: (preset: AiEditPreset) => void;
   onOpenProjects: () => void;
   onOpenChat: () => void;
@@ -329,6 +330,7 @@ export function HomeScreen({
   onStartManual,
   onContinueCurrentProject,
   onOpenAiWithPrompt,
+  onOpenPhotoToVideo,
   onSelectAiPreset,
   onOpenProjects,
   onOpenChat,
@@ -670,6 +672,41 @@ export function HomeScreen({
               </form>
             </div>
           </div>
+
+          {/* 1.8 Prominent Photo + Audio = Smart Video Banner */}
+          {onOpenPhotoToVideo && (
+            <button
+              type="button"
+              onClick={onOpenPhotoToVideo}
+              className="w-full rounded-3xl p-4 sm:p-5 bg-gradient-to-l from-[#2A2110] via-[#17151C] to-[#111420] border border-[#E2C275]/55 hover:border-[#E2C275] shadow-xl shadow-black/45 flex items-center justify-between gap-3 sm:gap-5 text-start transition-all group"
+            >
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-[#E2C275] text-[#090A0F] flex items-center justify-center shrink-0 text-2xl shadow-lg shadow-[#E2C275]/25 group-hover:scale-105 transition-transform">
+                  🖼️
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm sm:text-lg font-extrabold text-white leading-snug">
+                      {isAr ? 'صور + صوت = فيديو ذكي' : 'Photos + Audio = Smart Video'}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-[#E2C275] text-[#090A0F] text-[10px] font-black leading-none shrink-0">
+                      {isAr ? 'جديد · 6 قوالب' : 'NEW · 6 Templates'}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] sm:text-xs text-[#C5CBD9] leading-relaxed line-clamp-2">
+                    {isAr
+                      ? 'اختر صورك وأضف أغنية أو تعليقاً صوتياً بالذكاء الاصطناعي، وسنوزّع الصور بحركة Ken Burns وترجمة عربية متزامنة تلقائياً'
+                      : 'Pick your photos and add music or AI voiceover for auto Ken Burns motion and synced captions'}
+                  </p>
+                </div>
+              </div>
+
+              <span className="h-10 sm:h-11 px-3.5 sm:px-5 rounded-2xl bg-[#E2C275] group-hover:bg-[#ECD08B] text-[#090A0F] text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-lg shadow-[#E2C275]/20 transition-colors">
+                <span>{isAr ? 'جرّب الآن' : 'Try Now'}</span>
+                <ChevronLeft className={`w-4 h-4 stroke-[2.5] ${isAr ? '' : 'rotate-180'}`} />
+              </span>
+            </button>
+          )}
 
           {/* 2. Free Features Horizontal Illustrated Cards (matches Screenshot 2) */}
           <section className="space-y-3">

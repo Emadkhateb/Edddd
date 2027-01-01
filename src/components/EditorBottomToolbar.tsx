@@ -9,6 +9,7 @@ import {
   FolderPlus,
   Gauge,
   Grid2x2,
+  ImagePlus,
   Layers,
   LayoutGrid,
   Map as MapIcon,
@@ -38,6 +39,7 @@ import { Locale } from '../types/editor';
 
 export type EditorToolbarAction =
   | 'ai-auto'
+  | 'photo-to-video'
   | 'add-audio'
   | 'cut-repeat'
   | 'bg-lines'
@@ -103,6 +105,14 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
     isNew: true,
     frameClass: 'border-[#E2C275]/80 bg-[#1D1911] text-[#E2C275]',
     icon: Film,
+  },
+  {
+    id: 'photo-to-video',
+    labelAr: 'صور + صوت',
+    labelEn: 'Photo Video',
+    isNew: true,
+    frameClass: 'border-[#E2C275]/85 bg-gradient-to-br from-[#2A2211] to-[#13151D] text-[#E2C275]',
+    icon: ImagePlus,
   },
   {
     id: 'add-audio',

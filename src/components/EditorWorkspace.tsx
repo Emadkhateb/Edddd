@@ -88,6 +88,7 @@ interface EditorWorkspaceProps {
   onUnmountCleanup?: () => void;
   onExportClick: () => void;
   onOpenAiModal: () => void;
+  onOpenPhotoToVideo?: () => void;
   onOpenCaptions: () => void;
   onOpenMedia: () => void;
   onOpenAiStudio: () => void;
@@ -253,6 +254,7 @@ export function EditorWorkspace({
   onUnmountCleanup,
   onExportClick,
   onOpenAiModal,
+  onOpenPhotoToVideo,
   onOpenCaptions,
   onOpenMedia,
   onOpenAiStudio,
@@ -2279,6 +2281,10 @@ export function EditorWorkspace({
         locale={locale}
         isRecordingVoice={isRecordingVoice}
         onAction={(action) => {
+          if (action === 'photo-to-video') {
+            onOpenPhotoToVideo?.();
+            return;
+          }
           if (action === 'add-audio') {
             openAudioSheet('sfx');
             return;
