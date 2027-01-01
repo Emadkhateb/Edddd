@@ -47,7 +47,8 @@ export function drawSmoothBlurredBackground(
   mw: number,
   mh: number,
   w: number,
-  h: number
+  h: number,
+  fastPlayback = false
 ): void {
   const safeMw = Math.max(1, mw);
   const safeMh = Math.max(1, mh);
@@ -58,23 +59,60 @@ export function drawSmoothBlurredBackground(
   ctx.fillStyle = '#090A0F';
   ctx.fillRect(0, 0, safeW, safeH);
 
-  // Stage 1: Downscale media onto a moderately sized helper canvas with high-quality bilinear smoothing
-  const helperW = Math.max(160, Math.min(360, Math.round(safeW * 0.28)));
-  const helperH = Math.max(120, Math.min(280, Math.round(safeH * 0.28)));
-  const helper = getOffscreen(7, helperW, helperH);
-  const hCtx = helper.getContext('2d');
-
-  // Overscan by 1.15x (-7.5% beyond every side, exceeding -5% minimum) so blur(45px) edges never darken frame borders
+  // Overscan by 1.15x (-7.5% beyond every side, exceeding -5% minimum) so blur edges never darken borders
   const overscan = 1.15;
   const destX = (-safeW * (overscan - 1)) / 2;
   const destY = (-safeH * (overscan - 1)) / 2;
   const destW = safeW * overscan;
   const destH = safeH * overscan;
 
+  const supportsFilter = typeof ctx.filter === 'string';
+
+  if (fastPlayback) {
+    // Lightweight live-preview path: blur inside a small 320x180 offscreen canvas ONCE per frame
+    // instead of running an expensive full-resolution blur(45px) pass on the mobile GPU/CPU!
+    const bgW = Math.min(320, Math.max(160, Math.round(safeW * 0.35)));
+    const bgH = Math.min(180, Math.max(90, Math.round((bgW * safeH) / safeW)));
+    const smallCanvas = getOffscreen(7, bgW, bgH);
+    const sCtx = smallCanvas.getContext('2d');
+
+    if (sCtx) {
+      sCtx.clearRect(0, 0, bgW, bgH);
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.imageSmoothingQuality = 'low';
+      sCtx.save();
+      if (supportsFilter) {
+        // Equivalent silky blur scaled proportionally to the 320x180 buffer (saves ~85% fillrate)
+        sCtx.filter = 'blur(10px) brightness(0.42) saturate(1.15)';
+      }
+      const coverRatio = Math.max(bgW / safeMw, bgH / safeMh) * 1.12;
+      const sw = safeMw * coverRatio;
+      const sh = safeMh * coverRatio;
+      sCtx.drawImage(media, (bgW - sw) / 2, (bgH - sh) / 2, sw, sh);
+      sCtx.restore();
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'low';
+      ctx.drawImage(smallCanvas, destX, destY, destW, destH);
+    } else {
+      ctx.drawImage(media, destX, destY, destW, destH);
+    }
+
+    ctx.fillStyle = supportsFilter ? 'rgba(9, 10, 15, 0.25)' : 'rgba(9, 10, 15, 0.58)';
+    ctx.fillRect(0, 0, safeW, safeH);
+    ctx.restore();
+    return;
+  }
+
+  // High-quality paused preview & final Export path:
+  // Stage 1: Downscale media onto a moderately sized helper canvas with high-quality bilinear smoothing
+  const helperW = Math.max(160, Math.min(360, Math.round(safeW * 0.28)));
+  const helperH = Math.max(120, Math.min(280, Math.round(safeH * 0.28)));
+  const helper = getOffscreen(7, helperW, helperH);
+  const hCtx = helper.getContext('2d');
+
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-
-  const supportsFilter = typeof ctx.filter === 'string';
 
   if (hCtx) {
     hCtx.clearRect(0, 0, helperW, helperH);
@@ -358,12 +396,12 @@ function drawTransformedMedia(
   const srcRatio = mw / Math.max(1, mh);
   const canvasRatio = w / Math.max(1, h);
   const aspectMismatch = Math.abs(srcRatio - canvasRatio) / Math.max(srcRatio, canvasRatio);
-  const useBlurredContain =
-    clip.motion.fitMode === 'contain' || aspectMismatch > 0.22;
+  const needsBlurredBars =
+    (clip.motion.fitMode === 'contain' && aspectMismatch > 0.08) || aspectMismatch > 0.22;
 
-  if (useBlurredContain) {
-    // Pass 1: Identical ultra-smooth multi-stage Gaussian blur background in BOTH preview & export
-    drawSmoothBlurredBackground(ctx, media, mw, mh, w, h);
+  if (needsBlurredBars) {
+    // Pass 1: Compact 320x180 offscreen blur during live playback; full blur(45px) when paused/exporting
+    drawSmoothBlurredBackground(ctx, media, mw, mh, w, h, fastPlayback);
 
     // Pass 2: Sharp centered video using object-fit: contain (skip expensive shadowBlur during live playback)
     const containRatio = Math.min(w / mw, h / mh);

@@ -748,27 +748,17 @@ export default function App() {
         registered.element;
 
       if (existing) {
-        // Re-bind video src if browser cleared it or element is uninitialized
+        // Only assign src once if the element lost its attribute — NEVER call load() repeatedly in useEffect
         if (clip.kind === 'video' && existing instanceof HTMLVideoElement) {
           const curAttr = existing.getAttribute('src') || '';
-          if (!curAttr || (curAttr !== resolvedSrc && existing.currentSrc !== resolvedSrc)) {
+          if (!curAttr) {
             if (!resolvedSrc.startsWith('data:')) existing.crossOrigin = 'anonymous';
+            existing.muted = false;
+            existing.volume = 1.0;
+            existing.playbackRate = 1.0;
             existing.src = resolvedSrc;
             existing.onloadedmetadata = triggerDraw;
             existing.onloadeddata = triggerDraw;
-            try {
-              existing.load();
-            } catch {
-              // ignore
-            }
-          } else if (existing.readyState === 0 && activeTab !== 'home') {
-            existing.onloadedmetadata = triggerDraw;
-            existing.onloadeddata = triggerDraw;
-            try {
-              existing.load();
-            } catch {
-              // ignore
-            }
           }
           attachMediaElementToStore(registered.mediaId, existing);
         }
@@ -792,7 +782,10 @@ export default function App() {
       } else {
         const vid = document.createElement('video');
         if (!resolvedSrc.startsWith('data:')) vid.crossOrigin = 'anonymous';
-        vid.muted = true;
+        // Direct unmuted native playback for mobile & desktop preview (never routed through MediaElementSource)
+        vid.muted = false;
+        vid.volume = 1.0;
+        vid.playbackRate = 1.0;
         vid.playsInline = true;
         vid.preload = 'auto';
         vid.onloadedmetadata = triggerDraw;
@@ -941,7 +934,9 @@ export default function App() {
         activeTabRef.current === 'editor';
       const speedNow = playbackSpeedRef.current;
 
-      const activeVideoSrcs = new Set<string>();
+      // Track active HTMLVideoElement instances by identity so alias keys (src / resolvedSrc / mediaId)
+      // NEVER cause an active playing video to be paused or muted on the same frame!
+      const activeVideoEls = new Set<HTMLVideoElement>();
       const activeClips = project.clips.filter(
         (c) =>
           c.kind === 'video' &&
@@ -988,17 +983,27 @@ export default function App() {
       };
 
       activeClips.forEach((activeClip) => {
-        activeVideoSrcs.add(activeClip.src);
-        const vid = mediaMapRef.current.get(activeClip.src);
+        const resolvedClipSrc = resolveClipSourceUrl(activeClip) || activeClip.src;
+        const vid =
+          mediaMapRef.current.get(activeClip.src) ||
+          mediaMapRef.current.get(resolvedClipSrc) ||
+          (activeClip.mediaId ? mediaMapRef.current.get(activeClip.mediaId) : undefined);
         if (vid instanceof HTMLVideoElement) {
-          const clipRate = Math.max(0.25, Math.min(4, speedNow * (activeClip.motion.speed || 1)));
+          activeVideoEls.add(vid);
+          const clipRate =
+            speedNow === 1 && (!activeClip.motion.speed || Math.abs(activeClip.motion.speed - 1) < 0.01)
+              ? 1.0
+              : Math.max(0.25, Math.min(4, speedNow * (activeClip.motion.speed || 1)));
           const target = Math.max(
             0,
             activeClip.sourceIn + (time - activeClip.start) * (activeClip.motion.speed || 1)
           );
-          const safeTarget = vid.duration ? Math.min(vid.duration - 0.02, target) : target;
+          const safeTarget =
+            Number.isFinite(vid.duration) && vid.duration > 0.05
+              ? Math.min(vid.duration - 0.02, target)
+              : target;
 
-          const prevClipId = lastActiveClipIdBySrcRef.current.get(activeClip.src);
+          const prevClipId = lastActiveClipIdBySrcRef.current.get(resolvedClipSrc);
           const clipSwitched = prevClipId !== activeClip.id;
           const prevClipObj =
             clipSwitched && prevClipId ? project.clips.find((c) => c.id === prevClipId) ?? null : null;
@@ -1009,23 +1014,28 @@ export default function App() {
           const isContinuousFromPrev = Boolean(
             prevClipObj &&
               prevClipObj.kind === 'video' &&
-              prevClipObj.src === activeClip.src &&
+              (prevClipObj.src === activeClip.src || resolveClipSourceUrl(prevClipObj) === resolvedClipSrc) &&
               Math.abs(activeClip.start - (prevClipObj.start + prevClipObj.duration)) < 0.15 &&
               Math.abs((activeClip.sourceIn || 0) - prevSourceEnd) < 0.15
           );
-          lastActiveClipIdBySrcRef.current.set(activeClip.src, activeClip.id);
+          lastActiveClipIdBySrcRef.current.set(resolvedClipSrc, activeClip.id);
 
-          // Single hardware decoder: when Track 1 video IS Track 1 audio, play sound directly from vid!
+          // Direct unmuted native audio straight from <video> (no MediaElementSource during live preview)
+          const matchesPrimaryAudio =
+            !project.audio.src ||
+            project.audio.src === activeClip.src ||
+            project.audio.src === resolvedClipSrc;
           const usesNativeVideoAudio =
-            playingNow &&
             (activeClip.track ?? 1) === 1 &&
             audio1ActiveNow &&
-            Boolean(project.audio.src && project.audio.src === activeClip.src);
+            !activeClip.muted &&
+            matchesPrimaryAudio;
 
           if (playingNow) {
             if (usesNativeVideoAudio) {
               vid.muted = false;
-              vid.volume = Math.max(0, Math.min(1, project.audio.volume));
+              const targetVol = Number.isFinite(project.audio.volume) ? project.audio.volume : 1.0;
+              vid.volume = Math.max(0, Math.min(1, targetVol));
             } else if (!isContinuousFromPrev) {
               vid.muted = true;
             }
@@ -1037,34 +1047,33 @@ export default function App() {
 
             if (explicitSeek) {
               // Explicit user scrub / loop restart — seek cleanly once
-              safeSeekVideo(activeClip.src, vid, safeTarget, true);
-              safePlayVideo(activeClip.src, vid);
+              safeSeekVideo(resolvedClipSrc, vid, safeTarget, true);
+              safePlayVideo(resolvedClipSrc, vid);
             } else if (clipSwitched && isContinuousFromPrev) {
-              // Adjacent clips from the same source video with continuous timing (< 0.15s):
-              // NEVER reset video.currentTime — let native hardware playback flow seamlessly!
-              if (vid.paused) safePlayVideo(activeClip.src, vid);
+              // Adjacent clips from the same source video: NEVER reset video.currentTime
+              if (vid.paused) safePlayVideo(resolvedClipSrc, vid);
             } else if (clipSwitched && !isContinuousFromPrev) {
               // Real timeline jump (e.g., deleted long silence interval) — seek once only if jump >= 0.15s
               if (drift >= 0.15) {
-                safeSeekVideo(activeClip.src, vid, safeTarget, false);
+                safeSeekVideo(resolvedClipSrc, vid, safeTarget, false);
               }
-              if (vid.paused || vid.ended) safePlayVideo(activeClip.src, vid);
+              if (vid.paused || vid.ended) safePlayVideo(resolvedClipSrc, vid);
             } else if (vid.ended) {
-              safeSeekVideo(activeClip.src, vid, safeTarget, true);
-              safePlayVideo(activeClip.src, vid);
+              safeSeekVideo(resolvedClipSrc, vid, safeTarget, true);
+              safePlayVideo(resolvedClipSrc, vid);
             } else if (vid.paused) {
-              // Resume decoder without thrashing currentTime while an async seek is already running
               if (!vid.seeking && drift > 0.6) {
-                safeSeekVideo(activeClip.src, vid, safeTarget, false);
+                safeSeekVideo(resolvedClipSrc, vid, safeTarget, false);
               }
-              safePlayVideo(activeClip.src, vid);
-            } else if (drift > 2.0 && !vid.seeking) {
-              // Emergency desync recovery only for extreme drift (> 2s)
-              safeSeekVideo(activeClip.src, vid, safeTarget, false);
+              safePlayVideo(resolvedClipSrc, vid);
             }
           } else {
             if (!vid.paused) vid.pause();
-            vid.muted = true;
+            if (usesNativeVideoAudio) {
+              vid.muted = false;
+              const targetVol = Number.isFinite(project.audio.volume) ? project.audio.volume : 1.0;
+              vid.volume = Math.max(0, Math.min(1, targetVol));
+            }
             if (Math.abs(vid.currentTime - safeTarget) > 0.08 && !vid.seeking) {
               try {
                 vid.currentTime = safeTarget;
@@ -1080,9 +1089,9 @@ export default function App() {
         pendingSeekRef.current = false;
       }
 
-      // Pause & mute any inactive video elements so decoders stay free
-      mediaMapRef.current.forEach((media, key) => {
-        if (media instanceof HTMLVideoElement && !activeVideoSrcs.has(key)) {
+      // Pause & mute ONLY genuinely inactive HTMLVideoElement instances (checked by element identity!)
+      mediaMapRef.current.forEach((media) => {
+        if (media instanceof HTMLVideoElement && !activeVideoEls.has(media)) {
           if (!media.paused) media.pause();
           media.muted = true;
         }
@@ -1180,8 +1189,13 @@ export default function App() {
         timeRef.current >= c.start &&
         timeRef.current < c.start + c.duration
     );
+    const initialResolvedSrc = initialTrack1Clip
+      ? resolveClipSourceUrl(initialTrack1Clip) || initialTrack1Clip.src
+      : '';
     const startsWithSharedVideoAudio = Boolean(
-      initialTrack1Clip && project.audio.src && project.audio.src === initialTrack1Clip.src
+      initialTrack1Clip &&
+        project.audio.src &&
+        (project.audio.src === initialTrack1Clip.src || project.audio.src === initialResolvedSrc)
     );
 
     if (audio1Active) {
@@ -1233,9 +1247,18 @@ export default function App() {
           timeRef.current >= c.start &&
           timeRef.current < c.start + c.duration
       );
-      const activeVid = activeTrack1Clip ? mediaMapRef.current.get(activeTrack1Clip.src) : null;
+      const activeResolvedSrc = activeTrack1Clip
+        ? resolveClipSourceUrl(activeTrack1Clip) || activeTrack1Clip.src
+        : '';
+      const activeVid = activeTrack1Clip
+        ? mediaMapRef.current.get(activeTrack1Clip.src) ||
+          mediaMapRef.current.get(activeResolvedSrc) ||
+          (activeTrack1Clip.mediaId ? mediaMapRef.current.get(activeTrack1Clip.mediaId) : null)
+        : null;
       const vidSharesAudio1 = Boolean(
-        activeTrack1Clip && project.audio.src && project.audio.src === activeTrack1Clip.src
+        activeTrack1Clip &&
+          project.audio.src &&
+          (project.audio.src === activeTrack1Clip.src || project.audio.src === activeResolvedSrc)
       );
 
       if (
