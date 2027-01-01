@@ -230,43 +230,67 @@ export async function extractAudioForTranscription(
   if (!AudioCtx) return null;
   let ctx: AudioContext | null = null;
   try {
-    const arrayBuf = await fetchArrayBufferWithTimeout(url, 6000);
-    // Skip very large raw buffers in browser decode so mobile devices jump straight to direct upload
-    if (arrayBuf.byteLength > 22 * 1024 * 1024) return null;
+    const arrayBuf = await fetchArrayBufferWithTimeout(url, 8000);
+    // Allow larger mobile videos (up to 45MB) for crisp 16kHz Mono voice extraction
+    if (arrayBuf.byteLength > 45 * 1024 * 1024) return null;
 
     ctx = new AudioCtx();
-    const audioBuf = await withTimeout(ctx.decodeAudioData(arrayBuf.slice(0)), 7500, 'DECODE_TIMEOUT');
+    const audioBuf = await withTimeout(ctx.decodeAudioData(arrayBuf.slice(0)), 9500, 'DECODE_TIMEOUT');
     const fullDur = audioBuf.duration;
     if (!Number.isFinite(fullDur) || fullDur < 0.3) return null;
 
     const analyzedDuration = Math.min(fullDur, maxDurationSec);
-    // Use compact 8-12kHz mono PCM so 40-95s mobile videos upload fast (<1MB) over cellular JSON
-    const sampleRate = analyzedDuration > 60 ? 8000 : analyzedDuration > 30 ? 10000 : 16000;
-    const srcRate = audioBuf.sampleRate;
-    const srcLen = Math.min(audioBuf.length, Math.floor(analyzedDuration * srcRate));
-    const channels = audioBuf.numberOfChannels;
-
-    // Mix to mono and downsample via linear averaging
+    // Crisp 16kHz Mono captures full Arabic consonant clarity & sung vocals over music
+    // (only step down to 12kHz for very long clips > 180s to stay well inside inline limits)
+    const sampleRate = analyzedDuration > 180 ? 12000 : 16000;
     const outLen = Math.max(1, Math.floor(analyzedDuration * sampleRate));
-    let mono = new Float32Array(outLen);
-    const step = srcLen / outLen;
-    const chData: Float32Array[] = [];
-    for (let c = 0; c < channels; c++) chData.push(audioBuf.getChannelData(c));
-
+    let mono: Float32Array;
     let peakAmp = 0;
-    for (let i = 0; i < outLen; i++) {
-      const start = Math.floor(i * step);
-      const end = Math.min(srcLen, Math.max(start + 1, Math.floor((i + 1) * step)));
-      let sum = 0;
-      for (let j = start; j < end; j++) {
-        let s = 0;
-        for (let c = 0; c < channels; c++) s += chData[c][j];
-        sum += s / channels;
+
+    // Prefer OfflineAudioContext 16kHz Mono render with mild 80Hz high-pass filter for crisp vocal clarity
+    const OfflineCtx =
+      window.OfflineAudioContext ||
+      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+        .webkitOfflineAudioContext;
+    if (OfflineCtx) {
+      const offline = new OfflineCtx(1, outLen, sampleRate);
+      const source = offline.createBufferSource();
+      source.buffer = audioBuf;
+      const highpass = offline.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 80;
+      highpass.Q.value = 0.707;
+      source.connect(highpass);
+      highpass.connect(offline.destination);
+      source.start(0, 0, analyzedDuration);
+      const rendered = await withTimeout(offline.startRendering(), 9000, 'OFFLINE_RENDER_TIMEOUT');
+      mono = new Float32Array(rendered.getChannelData(0));
+      for (let i = 0; i < mono.length; i++) {
+        const abs = Math.abs(mono[i]);
+        if (abs > peakAmp) peakAmp = abs;
       }
-      const val = sum / (end - start);
-      mono[i] = val;
-      const abs = Math.abs(val);
-      if (abs > peakAmp) peakAmp = abs;
+    } else {
+      const srcRate = audioBuf.sampleRate;
+      const srcLen = Math.min(audioBuf.length, Math.floor(analyzedDuration * srcRate));
+      const channels = audioBuf.numberOfChannels;
+      mono = new Float32Array(outLen);
+      const step = srcLen / outLen;
+      const chData: Float32Array[] = [];
+      for (let c = 0; c < channels; c++) chData.push(audioBuf.getChannelData(c));
+      for (let i = 0; i < outLen; i++) {
+        const start = Math.floor(i * step);
+        const end = Math.min(srcLen, Math.max(start + 1, Math.floor((i + 1) * step)));
+        let sum = 0;
+        for (let j = start; j < end; j++) {
+          let s = 0;
+          for (let c = 0; c < channels; c++) s += chData[c][j];
+          sum += s / channels;
+        }
+        const val = sum / (end - start);
+        mono[i] = val;
+        const abs = Math.abs(val);
+        if (abs > peakAmp) peakAmp = abs;
+      }
     }
 
     // If audio is truly dead silence, skip transcription
@@ -581,40 +605,64 @@ function parseTimedTranscriptJson(
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const match = stripped.match(/\{[\s\S]*\}/);
-  if (!match) return null;
+
+  let parsedUnknown: unknown = null;
+  // Support strict JSON Array ([{ start, end, text }]) as well as object wrappers ({ captions: [...] })
   try {
-    const parsed = JSON.parse(match[0]) as {
+    parsedUnknown = JSON.parse(stripped);
+  } catch {
+    const arrMatch = stripped.match(/\[[\s\S]*\]/);
+    const objMatch = stripped.match(/\{[\s\S]*\}/);
+    const candidate =
+      arrMatch && (!objMatch || (arrMatch.index ?? 0) < (objMatch.index ?? 0))
+        ? arrMatch[0]
+        : objMatch?.[0];
+    if (!candidate) return null;
+    try {
+      parsedUnknown = JSON.parse(candidate);
+    } catch {
+      return null;
+    }
+  }
+
+  let rawList: Array<{ text?: unknown; start?: unknown; end?: unknown }> = [];
+  let rawText = '';
+
+  if (Array.isArray(parsedUnknown)) {
+    rawList = parsedUnknown as Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+  } else if (parsedUnknown && typeof parsedUnknown === 'object') {
+    const parsed = parsedUnknown as {
       text?: unknown;
       captions?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
       segments?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
     };
-    const rawList = Array.isArray(parsed.captions)
+    rawList = Array.isArray(parsed.captions)
       ? parsed.captions
       : Array.isArray(parsed.segments)
         ? parsed.segments
         : [];
-    const captions: TimedCaptionSegment[] = [];
-    for (const s of rawList) {
-      const text = typeof s?.text === 'string' ? cleanTranscriptReply(s.text) : '';
-      const start = Number(s?.start);
-      const end = Number(s?.end);
-      if (text && Number.isFinite(start) && Number.isFinite(end) && end > start + 0.05) {
-        captions.push({
-          text,
-          start: Math.max(0, Number(start.toFixed(3))),
-          end: Math.max(0, Number(end.toFixed(3))),
-        });
-      }
-    }
-    const rawText = typeof parsed.text === 'string' ? cleanTranscriptReply(parsed.text) : '';
-    const joined = captions.map((s) => s.text).join(' ').trim();
-    const text = rawText || joined;
-    if (!text && captions.length === 0) return null;
-    return { text, captions };
-  } catch {
+    rawText = typeof parsed.text === 'string' ? cleanTranscriptReply(parsed.text) : '';
+  } else {
     return null;
   }
+
+  const captions: TimedCaptionSegment[] = [];
+  for (const s of rawList) {
+    const text = typeof s?.text === 'string' ? cleanTranscriptReply(s.text) : '';
+    const start = Number(s?.start);
+    const end = Number(s?.end);
+    if (text && Number.isFinite(start) && Number.isFinite(end) && end > start + 0.05) {
+      captions.push({
+        text,
+        start: Math.max(0, Number(start.toFixed(3))),
+        end: Math.max(0, Number(end.toFixed(3))),
+      });
+    }
+  }
+  const joined = captions.map((s) => s.text).join(' ').trim();
+  const text = rawText || joined;
+  if (!text && captions.length === 0) return null;
+  return { text, captions };
 }
 
 /**
@@ -754,23 +802,16 @@ export function alignCaptionsToSpeechRanges(
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
-  type: 'object',
-  properties: {
-    text: { type: 'string' },
-    captions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          text: { type: 'string' },
-          start: { type: 'number' },
-          end: { type: 'number' },
-        },
-        required: ['text', 'start', 'end'],
-      },
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      start: { type: 'number' },
+      end: { type: 'number' },
+      text: { type: 'string' },
     },
+    required: ['start', 'end', 'text'],
   },
-  required: ['text', 'captions'],
 };
 
 export type CaptionDialectMode =
@@ -797,13 +838,13 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'فرّغ اللهجة العربية المنطوقة بدقة إملائية عالية كما تُنطق تماماً (فصحى، مصرية، شامية/لبنانية، خليجية، أو كلمات أغنية) دون اختصار أو تحريف. قسّم الكلام إلى جمل قصيرة ومتزنة (3 إلى 5 كلمات لكل شريحة) مع توقيت دقيق بالثواني والكسور العشرية متطابق 100% مع وقت نطق كل كلمة.';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (جملة قصيرة واضحة من 3 إلى 6 كلمات).';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
     case 'msa':
       return isAr
-        ? 'اللغة المستهدفة: العربية الفصحى. دقّق في الهمزات والتاء المربوطة وعلامات الترقيم، وصحّح الأخطاء الإملائية مع إبقاء الصياغة مطابقة لما نُطق.'
+        ? 'اللغة المستهدفة: العربية الفصحى. دقّق في الهمزات والتاء المربوطة والهاء وعلامات الترقيم، وصحّح الأخطاء الإملائية مع إبقاء الصياغة مطابقة لما نُطق.'
         : 'Target language: Modern Standard Arabic (MSA). Ensure accurate hamza, spelling, and punctuation matching spoken words.';
     case 'levantine':
       return isAr
@@ -819,61 +860,76 @@ function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
         : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
     case 'lyrics':
       return isAr
-        ? 'نوع الصوت: أغنية (كلمات أغنية). ركّز على الصوت الغنائي فوق الموسيقى، وفرّغ كل شطر أو عبارة مغنّاة بدقة وتوقيت مطابق لبداية ونهاية الغناء.'
+        ? 'نوع الصوت: أغنية (كلمات أغنية). ركّز على الصوت الغنائي فوق الموسيقى، وفرّغ كل شطر أو عبارة مغناة بدقة وتوقيت مطابق لبداية ونهاية الغناء دون تأليف كلمات غير موجودة.'
         : 'Audio type: Song lyrics. Focus on sung vocals over background music, transcribing each sung line accurately with matching start/end timing.';
     case 'auto':
     default:
       return isAr
-        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية) وفرّغ الكلام المنطوق كما يُنطق بدقة تامة.'
+        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية) وفرّغ الكلام المنطوق أو المغنى كما يُنطق بدقة تامة.'
         : 'Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics) and transcribe spoken words faithfully.';
   }
 }
 
 function buildTranscriptionSystemPrompt(
   isAr: boolean,
-  dialect: CaptionDialectMode
+  dialect: CaptionDialectMode,
+  contextHint?: string
 ): string {
   const base = isAr
     ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
-    : 'Transcribe all spoken words accurately as spoken (including Arabic MSA, Egyptian, Levantine, Gulf dialects, English, or song lyrics), fix spelling errors, and split lines into short Reels/TikTok-ready phrases with accurate decimal timestamps in seconds.';
-  return `${base}\n${getDialectHint(dialect, isAr)}`;
+    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array of objects containing: start (seconds), end (seconds), text (short clear phrase of 3 to 6 words).';
+  const cleanCtx = (contextHint || '').trim();
+  const ctxLine = cleanCtx
+    ? isAr
+      ? `\nتلميح السياق / موضوع الفيديو والكلمات المفتاحية (لضمان صحة الأسماء والمصطلحات): ${cleanCtx}`
+      : `\nVideo context / keywords hint (for accurate spelling of names and terms): ${cleanCtx}`
+    : '';
+  return `${base}\n${getDialectHint(dialect, isAr)}${ctxLine}`;
 }
 
 function buildTimedTranscriptPrompt(
   isAr: boolean,
   durationSec: number,
   speechRanges: { start: number; end: number }[],
-  dialect: CaptionDialectMode = 'auto'
+  dialect: CaptionDialectMode = 'auto',
+  contextHint?: string
 ): string {
-  const durHint = durationSec > 0.3 ? ` (total audio duration: ${durationSec.toFixed(2)} seconds)` : '';
+  const durHint = durationSec > 0.3 ? ` (المدة الكلية للصوت: ${durationSec.toFixed(2)} ثانية)` : '';
+  const durHintEn = durationSec > 0.3 ? ` (total audio duration: ${durationSec.toFixed(2)} seconds)` : '';
   const rangesHint =
     speechRanges.length > 0
       ? `\nDetected active voice energy windows (seconds): ${speechRanges
-          .slice(0, 24)
+          .slice(0, 28)
           .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
-          .join(', ')}. Use these only as reference so you NEVER start a caption during leading silence before voice starts.`
+          .join(', ')}. Align start and end timestamps precisely to these spoken onset/offset windows so there is zero delay and zero caption during silence.`
       : '';
   const dialectLine = getDialectHint(dialect, isAr);
+  const cleanCtx = (contextHint || '').trim();
+  const ctxLine = cleanCtx
+    ? isAr
+      ? `\nموضوع الفيديو / كلمات مفتاحية: ${cleanCtx}`
+      : `\nContext / keywords hint: ${cleanCtx}`
+    : '';
 
   if (isAr) {
-    return `استمع إلى ملف الصوت بدقة عالية${durHint} وأرجع JSON يحتوي على text (النص الكامل) ومصفوفة captions.
-${dialectLine}
-المطلوب بصرامة:
-- تفريغ اللهجة العربية المنطوقة بدقة إملائية عالية (الهمزات، التاء المربوطة، والكلمات العامية الصحيحة كما تُلفظ).
-- تقسيم النص إلى شرائح قصيرة من 3 إلى 5 كلمات لكل شريحة فقط.
-- مطابقة start و end بالثواني والكسور العشرية تماماً مع لحظة نطق أول كلمة وآخر كلمة في كل شريحة (مثال: {"text": "اليوم راح نتعلم سر", "start": 0.45, "end": 1.85}).
-- ممنوع منعاً باتاً البدء من 0.0 إذا كان هناك صمت أو موسيقى في بداية المقطع قبل الكلام الفعلي.
-- حافظ على الترتيب الزمني دون تداخل، وإذا لم يوجد أي كلام منطوق أرجع text فارغاً و captions مصفوفة فارغة [].${rangesHint}`;
+    return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
+${dialectLine}${ctxLine}
+تعليمات التوقيت الإلزامية:
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر جديد"}].
+- كل جملة من 3 إلى 6 كلمات واضحة فقط دون تأليف أو تخمين كلمات غير موجودة في الصوت.
+- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل جملة دون أي تأخير أو تداخل.
+- ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
+- إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
 
-  return `Listen carefully to this audio file${durHint} and return a JSON object with text (full transcript) and a captions array.
-${dialectLine}
-Requirements:
-- High spelling accuracy preserving exact spoken phrasing.
-- Split into short Reels/TikTok segments of strictly 3 to 5 words per caption.
-- Match start and end timestamps (decimal seconds) accurately to the exact moment the first and last word of each segment are spoken (example: {"text": "Welcome back everyone today", "start": 0.45, "end": 1.85}).
-- STRICTLY FORBIDDEN: Do NOT start at 0.0 if there is silence or intro music before speech actually starts.
-- Keep captions chronological and non-overlapping. If there is zero speech, return empty text and captions: [].${rangesHint}`;
+  return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
+${dialectLine}${ctxLine}
+Timing requirements:
+- Return strictly JSON Array format: [{"start": 0.45, "end": 1.92, "text": "Welcome back everyone today"}].
+- Short clear phrases of strictly 3 to 6 words, verbatim with zero fabricated words.
+- Match start and end decimal timestamps accurately to exact moment of speech/singing with zero delay.
+- Do NOT start at 0.0 if there is leading silence or music before voice begins.
+- Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
 }
 
 function isFatalGeminiAuthOrQuotaError(status: number, error: string | null): boolean {
@@ -884,13 +940,18 @@ function isFatalGeminiAuthOrQuotaError(status: number, error: string | null): bo
   );
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
 /**
- * Standalone direct-to-Gemini speech extractor for APK & Web (zero backend required):
- * 1) Fast browser AudioContext -> compact 8-16kHz mono WAV + fine 50ms speechRanges
- *    -> gemini-2.5-flash (primary multimodal audio with dialect-aware system prompt & JSON timestamps).
- *    Fallback 1 -> gemini-3.5-flash-lite (structured JSON timestamps).
- *    Fallback 2 -> gemini-3.5-transcribe (plain text aligned to speechRanges).
- * 2) Raw video/audio blob (<= 18MB) -> gemini-2.5-flash primary, fallback gemini-3.5-flash-lite.
+ * High-precision Gemini 2.5 Flash audio transcriber:
+ * 1) Extracts crisp 16kHz Mono WAV via OfflineAudioContext (+ 80Hz high-pass clarity filter) + 50ms voice windows.
+ * 2) Sends inlineData Base64 directly to gemini-2.5-flash with user API key (or server /api/ai/photo-video-transcribe if no client key is stored).
+ * 3) Aligns returned JSON Array [{ start, end, text }] cleanly to real speech onsets/offsets with zero delay.
  */
 export async function transcribeMediaUrl(
   url: string,
@@ -898,7 +959,8 @@ export async function transcribeMediaUrl(
   onStatus?: (msg: string) => void,
   apiKeyOverride?: string,
   dialect: CaptionDialectMode = 'auto',
-  keptRanges?: { start: number; end: number }[]
+  keptRanges?: { start: number; end: number }[],
+  contextHint?: string
 ): Promise<MediaTranscriptionResult & { alignedToKeptRanges?: boolean }> {
   const isAr = locale === 'ar';
   let silences: SilenceRegion[] = [];
@@ -907,25 +969,80 @@ export async function transcribeMediaUrl(
   let lastError: string | null = null;
 
   const key = (apiKeyOverride ?? getStoredGeminiApiKey()).trim();
-  if (!key) {
-    return {
-      text: '',
-      captions: [],
-      segments: [],
-      duration,
-      silences,
-      speechRanges,
-      error: isAr
-        ? 'أدخل مفتاح Google Gemini API في نافذة المونتاج الذكي أولاً.'
-        : 'Enter your Google Gemini API key in the AI Auto-Montage modal first.',
-    };
-  }
-
-  const systemInstruction = buildTranscriptionSystemPrompt(isAr, dialect);
+  const cleanCtx = (contextHint || '').trim();
+  const systemInstruction = buildTranscriptionSystemPrompt(isAr, dialect, cleanCtx);
   const dialectLine = getDialectHint(dialect, isAr);
   const promptPlainFallback = isAr
-    ? `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}\n${dialectLine}\nفرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.`
+    ? `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}\n${dialectLine}${cleanCtx ? `\nموضوع الفيديو / كلمات مفتاحية: ${cleanCtx}` : ''}\nفرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.`
     : `${systemInstruction}\nTranscribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.`;
+
+  const tryServerTranscribe = async (
+    audioBytes: Uint8Array | Blob,
+    contentType: string,
+    durHint: number
+  ): Promise<MediaTranscriptionResult | null> => {
+    try {
+      const qs = new URLSearchParams({
+        locale,
+        dialect,
+      });
+      if (cleanCtx) qs.set('contextHint', cleanCtx);
+      const res = await fetch(`/api/ai/photo-video-transcribe?${qs.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': contentType || 'audio/wav' },
+        body: audioBytes as BodyInit,
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+        lastError = errJson?.error || (isAr ? `تعذّر تفريغ الصوت (${res.status}).` : `Transcription failed (${res.status}).`);
+        return null;
+      }
+      const data = (await res.json()) as {
+        text?: string;
+        captions?: TimedCaptionSegment[];
+        duration?: number;
+        silences?: SilenceRegion[];
+        speechRanges?: { start: number; end: number }[];
+        noAudio?: boolean;
+      };
+      const effDur = data.duration && data.duration > 0.3 ? data.duration : durHint;
+      const effRanges =
+        Array.isArray(data.speechRanges) && data.speechRanges.length > 0
+          ? data.speechRanges
+          : speechRanges;
+      const effSilences =
+        Array.isArray(data.silences) && data.silences.length > 0 ? data.silences : silences;
+      if (data.noAudio || (!data.captions?.length && !data.text?.trim())) {
+        return {
+          text: '',
+          captions: [],
+          segments: [],
+          duration: effDur,
+          silences: effSilences,
+          speechRanges: effRanges,
+          error: isAr
+            ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+            : 'No clear speech detected in this video.',
+        };
+      }
+      const aligned =
+        Array.isArray(data.captions) && data.captions.length > 0
+          ? alignCaptionsToSpeechRanges(data.captions, effRanges, effDur)
+          : buildCaptionSegmentsFromTranscript(data.text || '', effDur, effRanges, 4);
+      return {
+        text: data.text || aligned.map((c) => c.text).join(' ').trim(),
+        captions: aligned,
+        segments: aligned,
+        duration: effDur,
+        silences: effSilences,
+        speechRanges: effRanges,
+        error: null,
+      };
+    } catch (e) {
+      lastError = (e as Error)?.message || (isAr ? 'تعذّر الاتصال بخادم التفريغ.' : 'Server connection error.');
+      return null;
+    }
+  };
 
   const timedModels = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'] as const;
 
@@ -1028,67 +1145,89 @@ export async function transcribeMediaUrl(
       duration = extracted.analyzedDuration || extracted.duration || 0;
 
       if (extracted.base64) {
-        const timedPrompt = buildTimedTranscriptPrompt(isAr, duration, speechRanges, dialect);
+        if (!key) {
+          onStatus?.(
+            isAr
+              ? 'جاري التفريغ السمعي الدقيق عبر Gemini 2.5 Flash…'
+              : 'Transcribing audio accurately with Gemini 2.5 Flash…'
+          );
+          const srvRes = await tryServerTranscribe(
+            base64ToBytes(extracted.base64),
+            extracted.mimeType,
+            duration
+          );
+          if (srvRes) return { ...srvRes, alignedToKeptRanges };
+        } else {
+          const timedPrompt = buildTimedTranscriptPrompt(
+            isAr,
+            duration,
+            speechRanges,
+            dialect,
+            cleanCtx
+          );
 
-        const timedResult = await runTimedTranscription(
-          { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
-          timedPrompt,
-          65000
-        );
-        if (timedResult && (timedResult.captions.length > 0 || timedResult.error)) {
-          if (timedResult.captions.length > 0) {
-            return { ...timedResult, alignedToKeptRanges };
-          }
-          if (
-            timedResult.error &&
-            !timedResult.error.includes('لم يتم رصد') &&
-            !timedResult.error.includes('No clear speech')
-          ) {
-            return { ...timedResult, alignedToKeptRanges };
+          const timedResult = await runTimedTranscription(
+            { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+            timedPrompt,
+            65000
+          );
+          if (timedResult && (timedResult.captions.length > 0 || timedResult.error)) {
+            if (timedResult.captions.length > 0) {
+              return { ...timedResult, alignedToKeptRanges };
+            }
+            if (
+              timedResult.error &&
+              !timedResult.error.includes('لم يتم رصد') &&
+              !timedResult.error.includes('No clear speech')
+            ) {
+              return { ...timedResult, alignedToKeptRanges };
+            }
           }
         }
 
         // Secondary on same compact WAV: dedicated speech model (plain text fallback only if JSON fails)
-        const primaryPlain = await callGeminiInteractionDirect(
-          key,
-          {
-            model: 'gemini-3.5-transcribe',
-            system_instruction: systemInstruction,
-            input: [
-              { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
-              { type: 'text', text: promptPlainFallback },
-            ],
-            store: false,
-          },
-          55000
-        );
-        if (primaryPlain.ok && primaryPlain.data) {
-          const text = cleanTranscriptReply(extractInteractionText(primaryPlain.data));
-          if (text) {
-            const fallbackCaps = buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4);
+        if (key) {
+          const primaryPlain = await callGeminiInteractionDirect(
+            key,
+            {
+              model: 'gemini-3.5-transcribe',
+              system_instruction: systemInstruction,
+              input: [
+                { type: 'audio', data: extracted.base64, mime_type: extracted.mimeType },
+                { type: 'text', text: promptPlainFallback },
+              ],
+              store: false,
+            },
+            55000
+          );
+          if (primaryPlain.ok && primaryPlain.data) {
+            const text = cleanTranscriptReply(extractInteractionText(primaryPlain.data));
+            if (text) {
+              const fallbackCaps = buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4);
+              return {
+                text,
+                captions: fallbackCaps,
+                segments: fallbackCaps,
+                duration,
+                silences,
+                speechRanges,
+                error: null,
+              };
+            }
             return {
-              text,
-              captions: fallbackCaps,
-              segments: fallbackCaps,
+              text: '',
+              captions: [],
+              segments: [],
               duration,
               silences,
               speechRanges,
-              error: null,
+              error: isAr
+                ? 'لم يتم رصد كلام واضح داخل الفيديو.'
+                : 'No clear speech detected in this video.',
             };
           }
-          return {
-            text: '',
-            captions: [],
-            segments: [],
-            duration,
-            silences,
-            speechRanges,
-            error: isAr
-              ? 'لم يتم رصد كلام واضح داخل الفيديو.'
-              : 'No clear speech detected in this video.',
-          };
+          lastError = formatGeminiRestError(primaryPlain.error, primaryPlain.status, isAr);
         }
-        lastError = formatGeminiRestError(primaryPlain.error, primaryPlain.status, isAr);
       }
     }
 
@@ -1126,6 +1265,24 @@ export async function transcribeMediaUrl(
       };
     }
 
+    if (!key) {
+      const srvRaw = await tryServerTranscribe(blob, blob.type || 'video/mp4', duration);
+      if (srvRaw) return srvRaw;
+      return {
+        text: '',
+        captions: [],
+        segments: [],
+        duration,
+        silences,
+        speechRanges,
+        error:
+          lastError ||
+          (isAr
+            ? 'أدخل مفتاح Google Gemini API في نافذة الإعدادات أو المونتاج الذكي أولاً.'
+            : 'Please configure your Gemini API key in Settings first.'),
+      };
+    }
+
     const ab = await withTimeout(blob.arrayBuffer(), 8000, 'ARRAYBUF_TIMEOUT');
     const b64 = bytesToBase64(new Uint8Array(ab));
     const isAudio = (blob.type || '').startsWith('audio/');
@@ -1136,7 +1293,7 @@ export async function transcribeMediaUrl(
 
     const directResult = await runTimedTranscription(
       { type: isAudio ? 'audio' : 'video', data: b64, mime_type: mimeType },
-      buildTimedTranscriptPrompt(isAr, duration, speechRanges, dialect),
+      buildTimedTranscriptPrompt(isAr, duration, speechRanges, dialect, cleanCtx),
       75000
     );
     if (directResult) {
@@ -1467,7 +1624,6 @@ export class AmbientSynthEngine {
   }
 
   stop() {
-    if (!this.active) return;
     this.oscillators.forEach((o) => {
       try {
         o.stop();
@@ -1479,8 +1635,18 @@ export class AmbientSynthEngine {
     this.oscillators = [];
     this.gain = null;
     if (this.ctx) {
-      this.ctx.close().catch(() => undefined);
+      const ctxToStop = this.ctx;
       this.ctx = null;
+      try {
+        if (ctxToStop.state === 'running') {
+          ctxToStop.suspend().catch(() => undefined);
+        }
+        if (ctxToStop.state !== 'closed') {
+          ctxToStop.close().catch(() => undefined);
+        }
+      } catch {
+        // ignore close errors
+      }
     }
     this.active = false;
   }

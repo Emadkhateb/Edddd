@@ -396,8 +396,11 @@ function drawTransformedMedia(
   const srcRatio = mw / Math.max(1, mh);
   const canvasRatio = w / Math.max(1, h);
   const aspectMismatch = Math.abs(srcRatio - canvasRatio) / Math.max(srcRatio, canvasRatio);
+  // Images with fitMode 'cover' ALWAYS fill the entire canvas (Object-Fit Cover) — never shrunk with dark bars!
   const needsBlurredBars =
-    (clip.motion.fitMode === 'contain' && aspectMismatch > 0.08) || aspectMismatch > 0.22;
+    clip.motion.fitMode === 'contain'
+      ? aspectMismatch > 0.08
+      : clip.kind === 'video' && aspectMismatch > 0.22;
 
   if (needsBlurredBars) {
     // Pass 1: Compact 320x180 offscreen blur during live playback; full blur(45px) when paused/exporting
@@ -425,7 +428,8 @@ function drawTransformedMedia(
     return;
   }
 
-  // Ensure overscan covers panning offsets so no black gap ever appears when zooming/panning
+  // Ensure overscan covers panning offsets & never shrinks below full canvas coverage
+  scale = Math.max(1.0, scale);
   if (Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5) {
     const minScaleX = 1 + (Math.abs(panX) * 2) / Math.max(1, w);
     const minScaleY = 1 + (Math.abs(panY) * 2) / Math.max(1, h);
@@ -1551,14 +1555,26 @@ function drawCaptions(
       ctx.fillStyle = cap.color || '#F1F5F9';
       ctx.fillText(cap.text, x, y, w * 0.88);
     } else {
-      // Classic Cinema (clean white text, ultra-soft shadow, calm smooth Fade & Slide Up)
-      const fontSize = Math.round(baseFontSize * 1.04);
-      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetY = 4;
+      // Classic Cinema (clean white text on subtle semi-transparent dark backdrop so subtitles never clash or blur)
+      const fontSize = Math.round(baseFontSize * 0.96);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const metrics = ctx.measureText(cap.text);
+      const padX = Math.round(fontSize * 0.72);
+      const boxW = Math.min(w * 0.9, metrics.width + padX * 2);
+      const boxH = Math.round(fontSize * 1.56);
+
+      ctx.fillStyle = 'rgba(9, 10, 15, 0.64)';
+      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(16, boxH * 0.42));
+      ctx.fill();
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 2;
       ctx.fillStyle = cap.color || '#FFFFFF';
-      ctx.fillText(cap.text, x, y, w * 0.9);
+      ctx.fillText(cap.text, 0, 1, w * 0.84);
+      ctx.restore();
     }
 
     ctx.restore();

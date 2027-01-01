@@ -109,6 +109,9 @@ export function closeSfxPreviewCtx(): void {
       activePreviewGain.disconnect();
       activePreviewGain = null;
     }
+    if (sharedSfxCtx.state === 'running') {
+      sharedSfxCtx.suspend().catch(() => undefined);
+    }
     if (sharedSfxCtx.state !== 'closed') {
       sharedSfxCtx.close().catch(() => undefined);
     }

@@ -259,13 +259,13 @@ function computePhotoSegments(
     }
   }
 
-  // Exact equal split covering 0.00s..totalDur with zero gaps
+  // Exact equal split covering 0.00s..totalDur with zero gaps (supports up to 30+ photos accurately)
   const step = safeDur / safeCount;
   const segments: Array<{ start: number; duration: number }> = [];
   let cursor = 0;
   for (let i = 0; i < safeCount; i++) {
     const end = i === safeCount - 1 ? safeDur : Number(((i + 1) * step).toFixed(3));
-    const dur = Number(Math.max(0.3, end - cursor).toFixed(3));
+    const dur = Number(Math.max(0.15, end - cursor).toFixed(3));
     segments.push({ start: Number(cursor.toFixed(3)), duration: dur });
     cursor = Number((cursor + dur).toFixed(3));
   }
@@ -396,16 +396,19 @@ export async function assemblePhotoToVideoProject(params: {
 
   const isAr = locale === 'ar';
   const now = Date.now();
-  const totalDur = Math.max(2, Number(audio.duration) || photos.length * 3);
+  const cappedPhotos = photos.slice(0, 30);
+  const totalDur = Math.max(2, Number(audio.duration) || cappedPhotos.length * 3);
 
   onStatus?.(
-    isAr ? 'جاري حساب إيقاع الصوت وتوزيع مدة الصور بدقة…' : 'Analyzing audio rhythm & pacing photos…',
+    isAr
+      ? `جاري توزيع ${cappedPhotos.length} صورة بدقة على طول الصوت (${(totalDur / Math.max(1, cappedPhotos.length)).toFixed(1)}ث لكل صورة)…`
+      : `Pacing ${cappedPhotos.length} photos evenly across audio…`,
     18
   );
 
   // Build exact photo clip slices covering 0..totalDur
   const slices = computePhotoSegments(
-    photos.length,
+    cappedPhotos.length,
     totalDur,
     audio.beatTimes,
     template.syncMode
@@ -414,8 +417,8 @@ export async function assemblePhotoToVideoProject(params: {
   const assets: MediaAsset[] = [];
   const clips: VideoClip[] = [];
 
-  for (let i = 0; i < photos.length; i++) {
-    const p = photos[i];
+  for (let i = 0; i < cappedPhotos.length; i++) {
+    const p = cappedPhotos[i];
     const slice = slices[i];
     const assetId = `asset-p2v-${now}-${i}`;
     assets.push({
@@ -532,8 +535,9 @@ export async function assemblePhotoToVideoProject(params: {
       transcriptionWarning = undefined;
     }
 
-    captions = segs
+    const mappedCaptions: CaptionItem[] = segs
       .filter((s) => s.text.trim().length > 0 && s.start < totalDur - 0.1)
+      .sort((a, b) => a.start - b.start)
       .map((s, idx) => ({
         id: `cap-p2v-${now}-${idx}`,
         text: s.text.trim(),
@@ -541,12 +545,28 @@ export async function assemblePhotoToVideoProject(params: {
         end: Number(Math.min(totalDur, Math.max(s.start + 0.35, s.end)).toFixed(2)),
         style: template.captionStyle,
         positionX: 50,
-        positionY: template.captionPosY,
-        fontScale: template.captionFontScale,
+        positionY: Math.max(76, Math.min(88, template.captionPosY || 84)),
+        fontScale: Math.max(0.84, Math.min(1.0, template.captionFontScale || 0.92)),
         color: template.captionColor,
         highlightColor: template.captionHighlightColor,
         animationId: template.captionAnim,
       }));
+
+    // Enforce strict non-overlapping bottom captions so sentences never collide or stack
+    for (let i = 1; i < mappedCaptions.length; i++) {
+      const prev = mappedCaptions[i - 1];
+      const cur = mappedCaptions[i];
+      if (prev.end > cur.start - 0.04) {
+        prev.end = Number(Math.max(prev.start + 0.18, cur.start - 0.04).toFixed(2));
+      }
+      if (cur.start < prev.end + 0.02) {
+        cur.start = Number(Math.min(totalDur - 0.15, prev.end + 0.02).toFixed(2));
+      }
+      if (cur.end < cur.start + 0.2) {
+        cur.end = Number(Math.min(totalDur, cur.start + 0.25).toFixed(2));
+      }
+    }
+    captions = mappedCaptions.filter((c) => c.end > c.start + 0.1);
   }
 
   onStatus?.(
@@ -591,6 +611,7 @@ export async function assemblePhotoToVideoProject(params: {
             trigger: 'line',
           }
         : undefined,
+    sfxEvents: [],
     motionGraphics,
     markers,
   };

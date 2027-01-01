@@ -40,6 +40,8 @@ interface PhotoToVideoModalProps {
   onComplete: (result: PhotoToVideoBuildResult) => void;
 }
 
+const MAX_PHOTO_LIMIT = 30;
+
 function formatSec(sec: number): string {
   const safe = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
   const m = Math.floor(safe / 60);
@@ -103,10 +105,20 @@ export function PhotoToVideoModal({
     e.target.value = '';
     if (!files.length) return;
 
+    const remainingSlots = Math.max(0, MAX_PHOTO_LIMIT - photos.length);
+    if (remainingSlots === 0) {
+      setBuildError(
+        isAr
+          ? `وصلت للحد الأقصى (${MAX_PHOTO_LIMIT} صورة). احذف صورة لإضافة أخرى.`
+          : `Maximum of ${MAX_PHOTO_LIMIT} photos reached.`
+      );
+      return;
+    }
+
+    const imageFiles = files.filter((f) => f.type.startsWith('image/')).slice(0, remainingSlots);
     const added: SelectedPhotoItem[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith('image/')) continue;
+    for (let i = 0; i < imageFiles.length; i++) {
+      const file = imageFiles[i];
       const blobUrl = URL.createObjectURL(file);
       const dims = await new Promise<{ width?: number; height?: number }>((resolve) => {
         const img = new Image();
@@ -124,8 +136,15 @@ export function PhotoToVideoModal({
         height: dims.height,
       });
     }
-    setPhotos((prev) => [...prev, ...added]);
-    setBuildError(null);
+    setPhotos((prev) => [...prev, ...added].slice(0, MAX_PHOTO_LIMIT));
+    const skippedCount = files.filter((f) => f.type.startsWith('image/')).length - imageFiles.length;
+    setBuildError(
+      skippedCount > 0
+        ? isAr
+          ? `تمت إضافة ${added.length} صورة (الحد الأقصى ${MAX_PHOTO_LIMIT} صورة في المشروع الواحد).`
+          : `Added ${added.length} photos (max ${MAX_PHOTO_LIMIT} per project).`
+        : null
+    );
   };
 
   const handleMovePhoto = (idx: number, dir: -1 | 1) => {
@@ -356,34 +375,40 @@ export function PhotoToVideoModal({
                 </div>
                 <div className="space-y-0.5">
                   <div className="text-sm font-extrabold text-white">
-                    {isAr ? 'اضغط لاختيار الصور من جهازك (عدة صور دفعة واحدة)' : 'Tap to select multiple photos'}
+                    {isAr ? `اضغط لاختيار الصور من جهازك (من 1 حتى ${MAX_PHOTO_LIMIT} صورة)` : `Tap to select up to ${MAX_PHOTO_LIMIT} photos`}
                   </div>
                   <div className="text-xs text-[#98A0B3]">
                     {isAr
-                      ? 'يمكنك إضافة المزيد وإعادة ترتيبها أو حذف أي صورة قبل المتابعة'
-                      : 'Add as many photos as you want, reorder or remove any before continuing'}
+                      ? 'يمكنك إضافة صور إضافية لاحقاً وإعادة ترتيبها أو حذف أي صورة قبل المتابعة'
+                      : 'Add more photos anytime, reorder or remove any before continuing'}
                   </div>
                 </div>
               </button>
+
+              {buildError && step === 1 && (
+                <p className="text-xs text-amber-300 font-semibold text-center">{buildError}</p>
+              )}
 
               {photos.length > 0 && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-[#E2C275]">
                       {isAr
-                        ? `تم اختيار ${photos.length} ${photos.length === 1 ? 'صورة' : 'صور'}`
-                        : `${photos.length} photo(s) selected`}
+                        ? `تم اختيار ${photos.length} / ${MAX_PHOTO_LIMIT} صورة`
+                        : `${photos.length} / ${MAX_PHOTO_LIMIT} photo(s) selected`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="text-[#4FD1C5] hover:underline font-semibold"
-                    >
-                      {isAr ? '+ إضافة المزيد' : '+ Add more'}
-                    </button>
+                    {photos.length < MAX_PHOTO_LIMIT && (
+                      <button
+                        type="button"
+                        onClick={() => photoInputRef.current?.click()}
+                        className="text-[#4FD1C5] hover:underline font-semibold"
+                      >
+                        {isAr ? `+ إضافة المزيد (${MAX_PHOTO_LIMIT - photos.length} متاحة)` : `+ Add more (${MAX_PHOTO_LIMIT - photos.length} left)`}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
                     {photos.map((photo, idx) => (
                       <div
                         key={photo.id}

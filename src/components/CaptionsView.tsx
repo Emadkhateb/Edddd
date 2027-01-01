@@ -59,7 +59,8 @@ interface CaptionsViewProps {
   onExportVTT: () => void;
   onAutoTranscribeVideo?: (
     onStatus: (msg: string) => void,
-    dialect: CaptionDialectMode
+    dialect: CaptionDialectMode,
+    contextHint?: string
   ) => Promise<{ count: number; error: string | null }>;
   onProofreadCaptions?: (
     dialect: CaptionDialectMode
@@ -90,6 +91,7 @@ export function CaptionsView({
   const isAr = locale === 'ar';
   const fileRef = useRef<HTMLInputElement>(null);
   const [dialect, setDialect] = useState<CaptionDialectMode>('auto');
+  const [contextHint, setContextHint] = useState('');
   const [transcribing, setTranscribing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
@@ -184,7 +186,11 @@ export function CaptionsView({
         : 'Extracting audio for Gemini 2.5 Flash…'
     );
     try {
-      const res = await onAutoTranscribeVideo((m) => setStatusMsg(m), dialect);
+      const res = await onAutoTranscribeVideo(
+        (m) => setStatusMsg(m),
+        dialect,
+        contextHint.trim() || undefined
+      );
       if (res.error) {
         setTranscribeErr(res.error);
       } else {
@@ -344,6 +350,30 @@ export function CaptionsView({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="pt-1 space-y-1">
+              <label
+                htmlFor="caption-context-hint"
+                className="block text-[11px] font-semibold text-[#C5CDD9]"
+              >
+                {isAr
+                  ? 'موضوع الفيديو أو كلمات مفتاحية (لزيادة الدقة)'
+                  : 'Video topic or keywords (optional, improves accuracy)'}
+              </label>
+              <input
+                id="caption-context-hint"
+                type="text"
+                value={contextHint}
+                onChange={(e) => setContextHint(e.target.value)}
+                maxLength={240}
+                placeholder={
+                  isAr
+                    ? 'مثال: أغنية رومانسية، شرح تقني، اسم شخص: كمال'
+                    : 'e.g., romantic song, tech tutorial, name: Kamal'
+                }
+                className="w-full h-9 px-3 rounded-lg bg-[#090A0F] border border-[rgba(148,163,184,0.2)] focus:border-[#E2C275]/75 focus:outline-none text-xs text-[#F4F5F7] placeholder-[#6B7280]"
+              />
             </div>
           </div>
         )}

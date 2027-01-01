@@ -678,6 +678,17 @@ export function EditorWorkspace({
         scrollIdleTimerRef.current = null;
       }
       requestedSrcs.clear();
+      if (typeof document !== 'undefined') {
+        document.querySelectorAll('video, audio').forEach((node) => {
+          try {
+            const mediaEl = node as HTMLMediaElement;
+            mediaEl.pause();
+            mediaEl.muted = true;
+          } catch {
+            // ignore teardown errors
+          }
+        });
+      }
       onUnmountCleanupRef.current?.();
     };
   }, []);

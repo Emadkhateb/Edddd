@@ -571,7 +571,7 @@ export function HomeScreen({
                     <span>{isAr ? 'ابدأ مجاناً' : 'Start Free'}</span>
                   </button>
                   <span className="text-xs text-[#98A0B3] truncate max-w-[180px]">
-                    {currentProject.title}
+                    {isAr ? 'يبدأ مشروعاً جديداً نظيفاً' : 'Starts a clean new project'}
                   </span>
                 </div>
               </div>

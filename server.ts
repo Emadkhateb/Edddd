@@ -688,6 +688,7 @@ app.post(
 
     const locale = String(req.query.locale || 'ar');
     const dialect = String(req.query.dialect || 'auto');
+    const contextHint = String(req.query.contextHint || '').trim().slice(0, 300);
     const isAr = locale !== 'en';
     const contentType = String(req.headers['content-type'] || '').toLowerCase();
     const ext = contentType.includes('webm')
@@ -716,42 +717,55 @@ app.post(
       }
 
       const wavBase64 = wavBuf.toString('base64');
+      const precisionSystemPrompt = isAr
+        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (جملة قصيرة واضحة من 3 إلى 6 كلمات).'
+        : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array containing: start (seconds), end (seconds), text (short clear phrase of 3 to 6 words).';
       const dialectHint =
         dialect === 'lyrics'
-          ? 'هذا ملف أغنية؛ فرّغ كلمات الأغنية المغنّاة بدقة فوق الموسيقى.'
+          ? 'نوع الصوت: أغنية (كلمات أغنية)؛ فرّغ كل شطر مغنى بدقة فوق الموسيقى دون تأليف كلمات.'
           : dialect === 'msa'
-            ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة.'
+            ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
             : dialect === 'levantine'
-              ? 'اللهجة: شامية / لبنانية كما تُنطق.'
+              ? 'اللهجة المستهدفة: شامية / لبنانية كما تُنطق.'
               : dialect === 'egyptian'
-                ? 'اللهجة: مصرية كما تُنطق.'
+                ? 'اللهجة المستهدفة: مصرية كما تُنطق.'
                 : dialect === 'gulf'
-                  ? 'اللهجة: خليجية كما تُنطق.'
-                  : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، عامية، أو كلمات أغنية).';
+                  ? 'اللهجة المستهدفة: خليجية كما تُنطق.'
+                  : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، شامية، مصرية، خليجية، أو كلمات أغنية).';
+      const ctxLine = contextHint
+        ? isAr
+          ? `\nموضوع الفيديو / كلمات مفتاحية (لزيادة دقة الأسماء والمصطلحات): ${contextHint}`
+          : `\nVideo context / keywords hint: ${contextHint}`
+        : '';
+      const rangesHint =
+        pcm.speechRanges.length > 0
+          ? `\nActive voice windows (seconds): ${pcm.speechRanges
+              .slice(0, 28)
+              .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
+              .join(', ')}. Align start and end timestamps precisely to these spoken onset/offset windows with zero delay.`
+          : '';
 
       const promptText = isAr
-        ? `استمع إلى الصوت بدقة (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية). ${dialectHint}
-قسّم الكلام أو كلمات الأغنية إلى عبارات قصيرة ومتزنة (3 إلى 5 كلمات لكل شريحة) مع توقيت start و end بالثواني بدقة مطابقة للحظة النطق. أعد JSON فقط.`
-        : `Listen carefully to this audio (total duration: ${pcm.duration.toFixed(2)}s). Split all spoken words or sung lyrics into short phrases (3 to 5 words each) with accurate decimal start and end timestamps in seconds. Output strictly JSON.`;
+        ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
+${dialectHint}${ctxLine}
+تعليمات التوقيت:
+- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية دون أي تأخير.
+- ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
+- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.92, "text": "اليوم راح نتعلم سر جديد"}].${rangesHint}`
+        : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).${ctxLine}
+Return strictly a JSON Array like [{"start": 0.45, "end": 1.92, "text": "Welcome back everyone today"}].${rangesHint}`;
 
       const schema = {
-        type: 'object',
-        properties: {
-          text: { type: 'string' },
-          captions: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                text: { type: 'string' },
-                start: { type: 'number' },
-                end: { type: 'number' },
-              },
-              required: ['text', 'start', 'end'],
-            },
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            start: { type: 'number' },
+            end: { type: 'number' },
+            text: { type: 'string' },
           },
+          required: ['start', 'end', 'text'],
         },
-        required: ['text', 'captions'],
       };
 
       const candidateModels = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'] as const;
@@ -759,9 +773,7 @@ app.post(
         try {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: isAr
-              ? 'فرّغ الكلام المنطوق أو كلمات الأغنية بدقة إملائية عالية دون اختصار أو اختلاق جمل. قسّم النص إلى شرائح قصيرة متزامنة بالثواني مع الصوت.'
-              : 'Transcribe spoken words or sung lyrics faithfully with accurate decimal timestamps in seconds.',
+            system_instruction: `${precisionSystemPrompt}\n${dialectHint}${ctxLine}`,
             input: [
               { type: 'audio', data: wavBase64, mime_type: 'audio/wav' },
               { type: 'text', text: promptText },
@@ -773,26 +785,35 @@ app.post(
             },
             store: false,
           });
-          const parsed = parseJsonClean(interaction.output_text) as {
-            text?: unknown;
-            captions?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
-          };
-          const rawCaps = Array.isArray(parsed.captions) ? parsed.captions : [];
+          const parsedUnknown = parseJsonClean(interaction.output_text) as
+            | Array<{ text?: unknown; start?: unknown; end?: unknown }>
+            | {
+                text?: unknown;
+                captions?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+              };
+          const rawCaps = Array.isArray(parsedUnknown)
+            ? parsedUnknown
+            : Array.isArray(parsedUnknown?.captions)
+              ? parsedUnknown.captions
+              : [];
           const cleanCaps = rawCaps
             .map((c) => ({
               text: typeof c?.text === 'string' ? c.text.trim() : '',
               start: Math.max(0, Number(c?.start) || 0),
               end: Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0)),
             }))
-            .filter((c) => c.text.length > 0 && c.end > c.start + 0.08);
+            .filter((c) => c.text.length > 0 && c.end > c.start + 0.08)
+            .sort((a, b) => a.start - b.start);
           const text =
-            typeof parsed.text === 'string' && parsed.text.trim()
-              ? parsed.text.trim()
+            !Array.isArray(parsedUnknown) &&
+            typeof parsedUnknown?.text === 'string' &&
+            parsedUnknown.text.trim()
+              ? parsedUnknown.text.trim()
               : cleanCaps.map((c) => c.text).join(' ').trim();
           res.json({
             text,
             captions: cleanCaps,
-            phrases: splitTranscriptIntoPhrases(text, 4),
+            phrases: splitTranscriptIntoPhrases(text, 5),
             duration: pcm.duration,
             silences: pcm.silences,
             speechRanges: pcm.speechRanges,

@@ -24,6 +24,9 @@ function getPreviewAudioContext(): AudioContext | null {
 export function closeCaptionSfxCtx(): void {
   if (!sharedPreviewCtx) return;
   try {
+    if (sharedPreviewCtx.state === 'running') {
+      sharedPreviewCtx.suspend().catch(() => undefined);
+    }
     if (sharedPreviewCtx.state !== 'closed') {
       sharedPreviewCtx.close().catch(() => undefined);
     }

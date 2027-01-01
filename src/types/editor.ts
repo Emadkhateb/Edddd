@@ -331,6 +331,7 @@ export interface ProjectSnapshot {
 }
 
 export interface ProjectState {
+  id?: string;
   title: string;
   aspectRatio: AspectRatio;
   safeZone: SafeZoneMode;

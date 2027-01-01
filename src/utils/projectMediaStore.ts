@@ -161,14 +161,36 @@ export function resolveClipSourceUrl(
  */
 export function pauseRegisteredVideos(): void {
   entriesById.forEach((entry) => {
-    if (entry.element instanceof HTMLVideoElement) {
+    if (entry.element instanceof HTMLMediaElement) {
       try {
         entry.element.pause();
+        entry.element.muted = true;
       } catch {
         // ignore pause errors
       }
     }
   });
+}
+
+/**
+ * Clears all previous session entries from projectMediaStore when starting
+ * a completely fresh project (e.g., Photo-to-Video Smart Templates) so no old
+ * videos, images, or audio bleed into the new timeline.
+ */
+export function clearProjectMediaStore(): void {
+  entriesById.forEach((entry) => {
+    if (entry.element instanceof HTMLVideoElement) {
+      try {
+        entry.element.pause();
+        entry.element.muted = true;
+      } catch {
+        // ignore pause errors
+      }
+    }
+  });
+  entriesById.clear();
+  idByBlobUrl.clear();
+  latestMasterVideoId = null;
 }
 
 /**

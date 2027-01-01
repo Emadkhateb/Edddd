@@ -105,6 +105,7 @@ import {
 import { computeAutoColorBalance } from './utils/scopes';
 import {
   attachMediaElementToStore,
+  clearProjectMediaStore,
   getLatestMasterVideo,
   isProtectedMediaUrl,
   pauseRegisteredVideos,
@@ -393,12 +394,14 @@ export default function App() {
         if (!active) return;
 
         if (savedProj && Array.isArray(savedProj.clips)) {
-          // Only hydrate if the user hasn't already imported volatile blob clips during boot
+          // Only hydrate if the user hasn't already started a new project or imported volatile blob clips during boot
           setProject((prev) => {
             const hasActiveBlob =
               prev.clips.some((c) => c.src.startsWith('blob:')) ||
               Boolean(prev.audio.src?.startsWith('blob:'));
-            if (hasActiveBlob) return prev;
+            const startedNewProject =
+              Boolean(prev.id && prev.id.startsWith('proj-') && prev.id !== savedProj.id);
+            if (hasActiveBlob || startedNewProject) return prev;
             return {
               ...savedProj,
               safeZone: 'none',
@@ -516,12 +519,18 @@ export default function App() {
       // ignore synth stop errors
     }
     try {
-      audioElRef.current?.pause();
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      }
     } catch {
       // ignore
     }
     try {
-      audio2ElRef.current?.pause();
+      if (audio2ElRef.current) {
+        audio2ElRef.current.pause();
+        audio2ElRef.current.muted = true;
+      }
     } catch {
       // ignore
     }
@@ -555,6 +564,169 @@ export default function App() {
     }
   }, []);
 
+  const resetEditorToCleanProject = useCallback(
+    (opts?: {
+      title?: string;
+      aspectRatio?: AspectRatio;
+      fps?: number;
+      clips?: VideoClip[];
+      captions?: CaptionItem[];
+      motionGraphics?: MotionGraphicItem[];
+      sfxEvents?: TimelineSfxEvent[];
+      audio?: AudioTrackState;
+      assets?: MediaAsset[];
+      mediaEntries?: Array<{ asset: MediaAsset; file?: File }>;
+      openEditor?: boolean;
+      saveBackup?: boolean;
+    }) => {
+      // Save previous non-blob draft as a snapshot only when explicitly requested
+      if (opts?.saveBackup && project.clips.length > 0) {
+        const hasPersistableClips = project.clips.some((c) => !c.src.startsWith('blob:'));
+        if (hasPersistableClips) {
+          const prevTitle =
+            project.title?.trim() || (locale === 'ar' ? 'مسودة سابقة' : 'Previous draft');
+          const snap: ProjectSnapshot = {
+            id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: `${prevTitle} (${locale === 'ar' ? 'نسخة تلقائية' : 'Auto Backup'})`,
+            savedAt: new Date().toLocaleTimeString(locale === 'ar' ? 'ar-SA' : 'en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            project: sanitizeHeavyMediaUrls(JSON.parse(JSON.stringify(project)) as ProjectState),
+          };
+          setSnapshots((prev) => [snap, ...prev].slice(0, 12));
+        }
+      }
+
+      // 1) Completely stop & detach previous playback, audio, video elements & session media store
+      releaseEditorResources();
+      detachMediaElement(audioElRef.current);
+      audioElRef.current = null;
+      detachMediaElement(audio2ElRef.current);
+      audio2ElRef.current = null;
+      mediaMapRef.current.forEach((media) => {
+        if (media instanceof HTMLVideoElement) {
+          detachMediaElement(media);
+        }
+      });
+      mediaMapRef.current.clear();
+      lastActiveClipIdBySrcRef.current.clear();
+      lastSeekTimeBySrcRef.current.clear();
+      inFlightPlayBySrcRef.current.clear();
+      clearProjectMediaStore();
+
+      // 2) Synchronously wipe all caption, SFX, and motion graphic refs (no leftover overlays like "كل عام وأنتم بخير")
+      const nextClips = opts?.clips ? opts.clips : [];
+      const nextCaptions = opts?.captions ? opts.captions : [];
+      const nextMotionGraphics = opts?.motionGraphics ? opts.motionGraphics : [];
+      const nextSfxEvents = opts?.sfxEvents ? opts.sfxEvents : [];
+      const nextAssets = opts?.assets ? opts.assets : [];
+
+      captionsRef.current = nextCaptions;
+      captionSfxRef.current = undefined;
+      sfxEventsRef.current = nextSfxEvents;
+      motionGraphicsRef.current = nextMotionGraphics;
+      firedSfxIdsRef.current.clear();
+      firedMotionIdsRef.current.clear();
+      lastSfxCueRef.current = null;
+
+      // 3) Reset timeline, playhead, playback, zoom, ranges & undo/redo stacks
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      setPlaybackSpeed(1);
+      playbackSpeedRef.current = 1;
+      timeRef.current = 0;
+      setCurrentTime(0);
+      pendingSeekRef.current = true;
+      setResumeTimeSec(0);
+      setLastEditedLabel(locale === 'ar' ? 'الآن' : 'Just now');
+      setZoom(1);
+      setInPoint(null);
+      setOutPoint(null);
+      setSoloAudioSlot(null);
+      setCompareSplit(null);
+      setPast([]);
+      setFuture([]);
+
+      // 4) Register strictly the new project's media assets in projectMediaStore
+      if (opts?.mediaEntries && opts.mediaEntries.length > 0) {
+        opts.mediaEntries.forEach(({ asset, file }) => {
+          registerProjectMedia({
+            mediaId: asset.id,
+            name: asset.name,
+            kind: asset.kind,
+            file,
+            blobUrl: asset.src,
+            duration: asset.duration,
+            width: asset.width,
+            height: asset.height,
+            isMasterVideo: asset.kind === 'video',
+          });
+        });
+      } else if (nextAssets.length > 0) {
+        nextAssets.forEach((asset) => {
+          registerProjectMedia({
+            mediaId: asset.id,
+            name: asset.name,
+            kind: asset.kind,
+            blobUrl: asset.src,
+            duration: asset.duration,
+            width: asset.width,
+            height: asset.height,
+            isMasterVideo: asset.kind === 'video',
+          });
+        });
+      }
+
+      // 5) Construct a brand-new clean ProjectState with a fresh unique ID
+      const newProjectId = `proj-${Date.now()}`;
+      const emptyAudio: AudioTrackState = {
+        id: `audio-empty-${Date.now()}`,
+        name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
+        src: null,
+        isAmbientSynth: false,
+        start: 0,
+        duration: 0,
+        volume: 1,
+        muted: true,
+        fadeIn: 0,
+        fadeOut: 0,
+        peaks: Array(72).fill(0.06),
+      };
+
+      const cleanProject: ProjectState = {
+        id: newProjectId,
+        title: opts?.title?.trim() || (locale === 'ar' ? 'مشروع جديد' : 'New Project'),
+        aspectRatio: opts?.aspectRatio ?? '9:16',
+        safeZone: 'none',
+        fps: opts?.fps ?? 30,
+        clips: nextClips,
+        captions: nextCaptions,
+        audio: opts?.audio ?? emptyAudio,
+        audio2: null,
+        primaryAudioVisible: true,
+        secondaryVideoEnabled: false,
+        secondaryVideoVisible: true,
+        captionSfx: undefined,
+        sfxEvents: nextSfxEvents,
+        motionGraphics: nextMotionGraphics,
+        markers: [],
+      };
+
+      setAssets(nextAssets);
+      setProject(cleanProject);
+      setSelectedClipId(nextClips[0]?.id ?? null);
+      setSelectedCaptionId(null);
+
+      if (opts?.openEditor) {
+        setActiveTab('editor');
+      }
+
+      return cleanProject;
+    },
+    [project, locale, releaseEditorResources]
+  );
+
   const handleBackHome = useCallback(() => {
     const savedPos = Math.max(0, Number.isFinite(timeRef.current) ? timeRef.current : 0);
     setResumeTimeSec(savedPos);
@@ -583,25 +755,14 @@ export default function App() {
     setActiveTab('editor');
   }, [duration, resumeTimeSec]);
 
-  // Keep activeTabRef fresh & immediately stop playback whenever leaving the editor view
+  // Keep activeTabRef fresh & immediately stop/mute ALL playback whenever leaving the editor view
   useEffect(() => {
     activeTabRef.current = activeTab;
     if (activeTab === 'home') {
       releaseEditorResources();
       historyPushedRef.current = false;
     } else if (activeTab !== 'editor') {
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      if (playbackRafRef.current !== null) {
-        cancelAnimationFrame(playbackRafRef.current);
-        playbackRafRef.current = null;
-      }
-      synthRef.current.stop();
-      audioElRef.current?.pause();
-      audio2ElRef.current?.pause();
-      mediaMapRef.current.forEach((m) => {
-        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
-      });
+      releaseEditorResources();
     } else if (!historyPushedRef.current && typeof window !== 'undefined') {
       // Push a lightweight history entry so Android hardware Back button returns home cleanly
       try {
@@ -620,12 +781,10 @@ export default function App() {
       if (tab === 'editor') {
         handleBackHome();
       } else if (tab !== 'home') {
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-        synthRef.current.stop();
-        audioElRef.current?.pause();
-        audio2ElRef.current?.pause();
+        releaseEditorResources();
         setActiveTab('editor');
+      } else {
+        releaseEditorResources();
       }
     };
 
@@ -678,23 +837,30 @@ export default function App() {
         // ignore listener removal errors
       }
     };
-  }, [handleBackHome]);
+  }, [handleBackHome, releaseEditorResources]);
 
-  // Listen for ErrorBoundary recovery events & pagehide cleanup
+  // Listen for ErrorBoundary recovery events, pagehide & visibilitychange cleanup
   useEffect(() => {
     const onRecover = () => {
       handleBackHome();
       setNewProjectOpen(false);
     };
     const onPageHide = () => {
-      // Pause media cleanly on background/hide WITHOUT revoking protected project blob URLs
+      // Pause & mute media cleanly on background/hide WITHOUT revoking protected project blob URLs
       releaseEditorResources();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        releaseEditorResources();
+      }
     };
     window.addEventListener('editadel:recover', onRecover);
     window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('editadel:recover', onRecover);
       window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
     };
@@ -810,6 +976,13 @@ export default function App() {
       audioElRef.current = null;
       return;
     }
+    if (activeTab !== 'editor') {
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      }
+      return;
+    }
     if (project.audio.src && project.primaryAudioVisible !== false) {
       let created = false;
       if (!audioElRef.current || audioElRef.current.src !== project.audio.src) {
@@ -818,12 +991,14 @@ export default function App() {
         mediaEl.crossOrigin = 'anonymous';
         mediaEl.playsInline = true;
         mediaEl.preload = 'metadata';
+        mediaEl.muted = true;
         mediaEl.src = project.audio.src;
         audioElRef.current = mediaEl;
         created = true;
       }
       const el = audioElRef.current;
-      el.muted = project.audio.muted;
+      const shouldUnmute = isPlayingRef.current && !project.audio.muted;
+      el.muted = !shouldUnmute;
       el.volume = project.audio.muted ? 0 : project.audio.volume;
       if (created && isPlayingRef.current && !project.audio.muted) {
         const sharesTrack1Vid = project.clips.some(
@@ -837,13 +1012,26 @@ export default function App() {
         if (!sharesTrack1Vid) {
           const target = Math.max(0, timeRef.current - project.audio.start);
           const startSynced = () => {
-            if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audioElRef.current !== el) return;
+            if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audioElRef.current !== el) {
+              el.pause();
+              el.muted = true;
+              return;
+            }
             try {
               el.currentTime = target;
             } catch {
               // ignore seek before ready
             }
-            el.play().catch(() => undefined);
+            el.muted = false;
+            el.play().then(
+              () => {
+                if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+                  el.pause();
+                  el.muted = true;
+                }
+              },
+              () => undefined
+            );
           };
           el.addEventListener('canplay', startSynced, { once: true });
           startSynced();
@@ -862,6 +1050,13 @@ export default function App() {
       audio2ElRef.current = null;
       return;
     }
+    if (activeTab !== 'editor') {
+      if (audio2ElRef.current) {
+        audio2ElRef.current.pause();
+        audio2ElRef.current.muted = true;
+      }
+      return;
+    }
     if (project.audio2?.src) {
       let created = false;
       if (!audio2ElRef.current || audio2ElRef.current.src !== project.audio2.src) {
@@ -870,23 +1065,38 @@ export default function App() {
         mediaEl.crossOrigin = 'anonymous';
         mediaEl.playsInline = true;
         mediaEl.preload = 'metadata';
+        mediaEl.muted = true;
         mediaEl.src = project.audio2.src;
         audio2ElRef.current = mediaEl;
         created = true;
       }
       const el = audio2ElRef.current;
-      el.muted = project.audio2.muted;
+      const shouldUnmute = isPlayingRef.current && !project.audio2.muted;
+      el.muted = !shouldUnmute;
       el.volume = project.audio2.muted ? 0 : project.audio2.volume;
       if (created && isPlayingRef.current && !project.audio2.muted) {
         const audio2Start = project.audio2.start;
         const startSynced = () => {
-          if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audio2ElRef.current !== el) return;
+          if (!isPlayingRef.current || activeTabRef.current !== 'editor' || audio2ElRef.current !== el) {
+            el.pause();
+            el.muted = true;
+            return;
+          }
           try {
             el.currentTime = Math.max(0, timeRef.current - audio2Start);
           } catch {
             // ignore seek before ready
           }
-          el.play().catch(() => undefined);
+          el.muted = false;
+          el.play().then(
+            () => {
+              if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+                el.pause();
+                el.muted = true;
+              }
+            },
+            () => undefined
+          );
         };
         el.addEventListener('canplay', startSynced, { once: true });
         startSynced();
@@ -952,11 +1162,21 @@ export default function App() {
 
       const nowMs = performance.now();
       const safePlayVideo = (src: string, vid: HTMLVideoElement) => {
+        if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+          vid.pause();
+          vid.muted = true;
+          return;
+        }
         if (!vid.paused || inFlightPlayBySrcRef.current.has(src)) return;
         inFlightPlayBySrcRef.current.add(src);
         vid.play().then(
           () => {
             inFlightPlayBySrcRef.current.delete(src);
+            // Guard against race condition where user tapped Back while play() promise was resolving
+            if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+              vid.pause();
+              vid.muted = true;
+            }
           },
           () => {
             inFlightPlayBySrcRef.current.delete(src);
@@ -1069,11 +1289,7 @@ export default function App() {
             }
           } else {
             if (!vid.paused) vid.pause();
-            if (usesNativeVideoAudio) {
-              vid.muted = false;
-              const targetVol = Number.isFinite(project.audio.volume) ? project.audio.volume : 1.0;
-              vid.volume = Math.max(0, Math.min(1, targetVol));
-            }
+            vid.muted = true;
             if (Math.abs(vid.currentTime - safeTarget) > 0.08 && !vid.seeking) {
               try {
                 vid.currentTime = safeTarget;
@@ -1148,11 +1364,23 @@ export default function App() {
       firedSfxIdsRef.current.clear();
       firedMotionIdsRef.current.clear();
       synthRef.current.stop();
-      audioElRef.current?.pause();
-      audio2ElRef.current?.pause();
+      closeSfxPreviewCtx();
+      closeCaptionSfxCtx();
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      }
+      if (audio2ElRef.current) {
+        audio2ElRef.current.pause();
+        audio2ElRef.current.muted = true;
+      }
       mediaMapRef.current.forEach((m) => {
-        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
+        if (m instanceof HTMLVideoElement) {
+          m.pause();
+          m.muted = true;
+        }
       });
+      pauseRegisteredVideos();
       return;
     }
 
@@ -1175,11 +1403,15 @@ export default function App() {
 
     // Mute inactive audio elements immediately
     if (!audio1Active) {
-      audioElRef.current?.pause();
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      }
       synthRef.current.stop();
     }
-    if (!audio2Active) {
-      audio2ElRef.current?.pause();
+    if (!audio2Active && audio2ElRef.current) {
+      audio2ElRef.current.pause();
+      audio2ElRef.current.muted = true;
     }
 
     const initialTrack1Clip = project.clips.find(
@@ -1200,14 +1432,27 @@ export default function App() {
 
     if (audio1Active) {
       if (startsWithSharedVideoAudio) {
-        audioElRef.current?.pause();
+        if (audioElRef.current) {
+          audioElRef.current.pause();
+          audioElRef.current.muted = true;
+        }
       } else if (project.audio.src && audioElRef.current) {
+        const a1 = audioElRef.current;
         const audioEnd = project.audio.start + Math.max(0.5, project.audio.duration || duration);
-        audioElRef.current.playbackRate = playbackSpeed;
+        a1.playbackRate = playbackSpeed;
         if (timeRef.current >= project.audio.start && timeRef.current < audioEnd) {
-          audioElRef.current.currentTime = Math.max(0, timeRef.current - project.audio.start);
-          audioElRef.current.volume = project.audio.volume;
-          audioElRef.current.play().catch(() => undefined);
+          a1.currentTime = Math.max(0, timeRef.current - project.audio.start);
+          a1.muted = false;
+          a1.volume = project.audio.volume;
+          a1.play().then(
+            () => {
+              if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+                a1.pause();
+                a1.muted = true;
+              }
+            },
+            () => undefined
+          );
         }
       } else if (project.audio.isAmbientSynth) {
         synthRef.current.start(project.audio.volume);
@@ -1215,12 +1460,22 @@ export default function App() {
     }
 
     if (audio2Active && audio2 && audio2ElRef.current) {
+      const a2 = audio2ElRef.current;
       const audio2End = audio2.start + Math.max(0.5, audio2.duration || duration);
-      audio2ElRef.current.playbackRate = playbackSpeed;
+      a2.playbackRate = playbackSpeed;
       if (timeRef.current >= audio2.start && timeRef.current < audio2End) {
-        audio2ElRef.current.currentTime = Math.max(0, timeRef.current - audio2.start);
-        audio2ElRef.current.volume = audio2.volume;
-        audio2ElRef.current.play().catch(() => undefined);
+        a2.currentTime = Math.max(0, timeRef.current - audio2.start);
+        a2.muted = false;
+        a2.volume = audio2.volume;
+        a2.play().then(
+          () => {
+            if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+              a2.pause();
+              a2.muted = true;
+            }
+          },
+          () => undefined
+        );
       }
     }
 
@@ -1313,23 +1568,34 @@ export default function App() {
           }
           if (next >= project.audio.start && next < audioEnd) {
             const targetA1 = Math.max(0, next - project.audio.start);
-            audioElRef.current.volume = envVol;
-            if (audioElRef.current.paused || audioElRef.current.ended) {
+            const a1 = audioElRef.current;
+            a1.muted = false;
+            a1.volume = envVol;
+            if (a1.paused || a1.ended) {
               try {
-                audioElRef.current.currentTime = targetA1;
+                a1.currentTime = targetA1;
               } catch {
                 // ignore seek before ready
               }
-              audioElRef.current.play().catch(() => undefined);
-            } else if (Math.abs(audioElRef.current.currentTime - targetA1) > 0.35) {
+              a1.play().then(
+                () => {
+                  if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+                    a1.pause();
+                    a1.muted = true;
+                  }
+                },
+                () => undefined
+              );
+            } else if (Math.abs(a1.currentTime - targetA1) > 0.35) {
               try {
-                audioElRef.current.currentTime = targetA1;
+                a1.currentTime = targetA1;
               } catch {
                 // ignore seek error
               }
             }
           } else if (!audioElRef.current.paused) {
             audioElRef.current.pause();
+            audioElRef.current.muted = true;
           }
         } else if (project.audio.isAmbientSynth) {
           synthRef.current.setVolume(envVol);
@@ -1337,32 +1603,43 @@ export default function App() {
       }
 
       if (audio2Active && audio2 && audio2ElRef.current) {
+        const a2 = audio2ElRef.current;
         const fadeIn2 = audio2.fadeIn > 0 ? Math.min(1, next / audio2.fadeIn) : 1;
         const fadeOut2 = audio2.fadeOut > 0 ? Math.min(1, (duration - next) / audio2.fadeOut) : 1;
         const envVol2 = audio2.volume * Math.max(0, Math.min(fadeIn2, fadeOut2));
         const audio2End = audio2.start + Math.max(0.5, audio2.duration || duration);
-        if (Math.abs(audio2ElRef.current.playbackRate - playbackSpeedRef.current) > 0.02) {
-          audio2ElRef.current.playbackRate = playbackSpeedRef.current;
+        if (Math.abs(a2.playbackRate - playbackSpeedRef.current) > 0.02) {
+          a2.playbackRate = playbackSpeedRef.current;
         }
         if (next >= audio2.start && next < audio2End) {
           const targetA2 = Math.max(0, next - audio2.start);
-          audio2ElRef.current.volume = envVol2;
-          if (audio2ElRef.current.paused || audio2ElRef.current.ended) {
+          a2.muted = false;
+          a2.volume = envVol2;
+          if (a2.paused || a2.ended) {
             try {
-              audio2ElRef.current.currentTime = targetA2;
+              a2.currentTime = targetA2;
             } catch {
               // ignore seek before ready
             }
-            audio2ElRef.current.play().catch(() => undefined);
-          } else if (Math.abs(audio2ElRef.current.currentTime - targetA2) > 0.35) {
+            a2.play().then(
+              () => {
+                if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+                  a2.pause();
+                  a2.muted = true;
+                }
+              },
+              () => undefined
+            );
+          } else if (Math.abs(a2.currentTime - targetA2) > 0.35) {
             try {
-              audio2ElRef.current.currentTime = targetA2;
+              a2.currentTime = targetA2;
             } catch {
               // ignore seek error
             }
           }
-        } else if (!audio2ElRef.current.paused) {
-          audio2ElRef.current.pause();
+        } else if (!a2.paused) {
+          a2.pause();
+          a2.muted = true;
         }
       }
 
@@ -1422,11 +1699,23 @@ export default function App() {
         playbackRafRef.current = null;
       }
       synthRef.current.stop();
-      audioElRef.current?.pause();
-      audio2ElRef.current?.pause();
+      closeSfxPreviewCtx();
+      closeCaptionSfxCtx();
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      }
+      if (audio2ElRef.current) {
+        audio2ElRef.current.pause();
+        audio2ElRef.current.muted = true;
+      }
       mediaMapRef.current.forEach((m) => {
-        if (m instanceof HTMLVideoElement && !m.paused) m.pause();
+        if (m instanceof HTMLVideoElement) {
+          m.pause();
+          m.muted = true;
+        }
       });
+      pauseRegisteredVideos();
     };
   }, [
     isPlaying,
@@ -3442,84 +3731,82 @@ export default function App() {
     (id: string) => {
       const found = snapshots.find((s) => s.id === id);
       if (!found) return;
-      commitProject(() => JSON.parse(JSON.stringify(found.project)) as ProjectState);
+      const cloned = JSON.parse(JSON.stringify(found.project)) as ProjectState;
+      releaseEditorResources();
+      captionsRef.current = cloned.captions || [];
+      captionSfxRef.current = cloned.captionSfx;
+      sfxEventsRef.current = cloned.sfxEvents || [];
+      motionGraphicsRef.current = cloned.motionGraphics || [];
+      firedSfxIdsRef.current.clear();
+      firedMotionIdsRef.current.clear();
+      lastSfxCueRef.current = null;
+      timeRef.current = 0;
+      setCurrentTime(0);
+      pendingSeekRef.current = true;
+      setResumeTimeSec(0);
+      setInPoint(null);
+      setOutPoint(null);
+      setCompareSplit(null);
+      setProject({
+        ...cloned,
+        safeZone: 'none',
+        captions: cloned.captions || [],
+        motionGraphics: cloned.motionGraphics || [],
+        sfxEvents: cloned.sfxEvents || [],
+        markers: cloned.markers || [],
+      });
+      setSelectedClipId(cloned.clips[0]?.id ?? null);
+      setSelectedCaptionId(null);
       setActiveTab('editor');
       showToast(locale === 'ar' ? 'تمت استعادة النسخة المحفوظة' : 'Snapshot restored');
     },
-    [snapshots, commitProject, locale, showToast]
+    [snapshots, releaseEditorResources, locale, showToast]
   );
 
   const handleCreateNewProject = useCallback(
     (opts: NewProjectOptions) => {
-      if (opts.saveBackup && project.clips.length > 0) {
-        const snap: ProjectSnapshot = {
-          id: `snap-${Date.now()}`,
-          name: `${project.title} (${locale === 'ar' ? 'نسخة تلقائية' : 'Auto Backup'})`,
-          savedAt: new Date().toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-          project: JSON.parse(JSON.stringify(project)) as ProjectState,
-        };
-        setSnapshots((prev) => [snap, ...prev].slice(0, 12));
+      if (opts.mode === 'demo') {
+        if (opts.saveBackup && project.clips.length > 0) {
+          const snap: ProjectSnapshot = {
+            id: `snap-${Date.now()}`,
+            name: `${project.title} (${locale === 'ar' ? 'نسخة تلقائية' : 'Auto Backup'})`,
+            savedAt: new Date().toLocaleTimeString(locale === 'ar' ? 'ar-SA' : 'en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            project: sanitizeHeavyMediaUrls(JSON.parse(JSON.stringify(project)) as ProjectState),
+          };
+          setSnapshots((prev) => [snap, ...prev].slice(0, 12));
+        }
+        const demoProj = createInitialProject();
+        resetEditorToCleanProject({
+          title: opts.title,
+          aspectRatio: opts.aspectRatio,
+          fps: opts.fps,
+          clips: demoProj.clips,
+          captions: demoProj.captions,
+          audio: demoProj.audio,
+          assets: SAMPLE_MEDIA_ASSETS,
+          openEditor: true,
+        });
+      } else {
+        resetEditorToCleanProject({
+          title: opts.title,
+          aspectRatio: opts.aspectRatio,
+          fps: opts.fps,
+          saveBackup: opts.saveBackup,
+          openEditor: true,
+        });
       }
 
-      const nextProject: ProjectState =
-        opts.mode === 'demo'
-          ? {
-              ...createInitialProject(),
-              title: opts.title,
-              aspectRatio: opts.aspectRatio,
-              fps: opts.fps,
-            }
-          : {
-              title: opts.title,
-              fps: opts.fps,
-              aspectRatio: opts.aspectRatio,
-              safeZone: 'none',
-              clips: [],
-              captions: [],
-              markers: [],
-              audio: {
-                id: `audio-empty-${Date.now()}`,
-                name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
-                src: null,
-                isAmbientSynth: false,
-                start: 0,
-                duration: 0,
-                volume: 0.9,
-                muted: true,
-                fadeIn: 0,
-                fadeOut: 0,
-                peaks: Array(72).fill(0.06),
-              },
-              audio2: null,
-              primaryAudioVisible: true,
-              secondaryVideoEnabled: false,
-              secondaryVideoVisible: true,
-            };
-
-      setIsPlaying(false);
-      synthRef.current.stop();
-      audioElRef.current?.pause();
-      audio2ElRef.current?.pause();
-      setCurrentTime(0);
-      timeRef.current = 0;
-      setPast([]);
-      setFuture([]);
-      setCompareSplit(null);
-      setProject(nextProject);
-      setSelectedClipId(nextProject.clips[0]?.id ?? null);
-      setSelectedCaptionId(null);
       setNewProjectOpen(false);
-      setActiveTab('editor');
       showToast(
         locale === 'ar'
           ? `تم إنشاء المشروع "${opts.title}"`
           : `Created project "${opts.title}"`
       );
     },
-    [project, locale, showToast]
+    [project, resetEditorToCleanProject, locale, showToast]
   );
 
   // Captions
@@ -4399,6 +4686,8 @@ export default function App() {
             setAiInitialPrompt(prompt);
             if (applyToCurrent && project.clips.length > 0) {
               handleContinueCurrentProject();
+            } else if (!applyToCurrent) {
+              resetEditorToCleanProject();
             }
             setAutoEditOpen(true);
           }}
@@ -4747,13 +5036,13 @@ export default function App() {
             exportVTT(project);
             showToast(copy.downloadReady);
           }}
-          onAutoTranscribeVideo={async (onStatus, dialect) => {
+          onAutoTranscribeVideo={async (onStatus, dialect, contextHint) => {
             try {
               const targetVideo =
                 project.clips.find((c) => (c.track ?? 1) === 1 && c.kind === 'video') ||
                 project.clips.find((c) => c.kind === 'video');
               const src =
-                targetVideo?.src ||
+                (targetVideo ? resolveClipSourceUrl(targetVideo) || targetVideo.src : null) ||
                 (project.audio.src && !project.audio.isAmbientSynth ? project.audio.src : null) ||
                 (project.audio2?.src && !project.audio2.isAmbientSynth ? project.audio2.src : null);
               if (!src) {
@@ -4765,7 +5054,15 @@ export default function App() {
                       : 'Add a video or audio clip to the timeline first.',
                 };
               }
-              const res = await transcribeMediaUrl(src, locale, onStatus, undefined, dialect);
+              const res = await transcribeMediaUrl(
+                src,
+                locale,
+                onStatus,
+                undefined,
+                dialect,
+                undefined,
+                contextHint
+              );
               const rawCaps = res.captions?.length ? res.captions : res.segments || [];
               if (!rawCaps.length) {
                 return {
@@ -4995,6 +5292,7 @@ export default function App() {
           setManualSheetOpen(false);
           if (files.length === 0) return;
 
+          const newEntries: Array<{ asset: MediaAsset; file: File }> = [];
           const newAssets: MediaAsset[] = [];
           const newClips: VideoClip[] = [];
           let cursor = 0;
@@ -5027,17 +5325,6 @@ export default function App() {
             }
 
             const assetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-            registerProjectMedia({
-              mediaId: assetId,
-              name: file.name.replace(/\.[^/.]+$/, ''),
-              kind: isVideo ? 'video' : 'image',
-              file,
-              blobUrl: url,
-              duration: dur,
-              width: mediaW,
-              height: mediaH,
-              isMasterVideo: isVideo,
-            });
             const asset: MediaAsset = {
               id: assetId,
               name: file.name.replace(/\.[^/.]+$/, ''),
@@ -5048,6 +5335,7 @@ export default function App() {
               height: mediaH,
               isBlob: true,
             };
+            newEntries.push({ asset, file });
             newAssets.push(asset);
             if (isVideo && !firstVideoAsset) firstVideoAsset = asset;
 
@@ -5117,28 +5405,23 @@ export default function App() {
             };
           }
 
-          setAssets((prev) => [...newAssets, ...prev]);
-          setIsPlaying(false);
-          setCurrentTime(0);
-          commitProject((prev) => ({
-            ...prev,
-            title: newAssets[0]?.name || prev.title,
+          // Start a 100% clean new project — wipes old clips, captions, "كل عام وأنتم بخير" motion graphics, audio & SFX
+          resetEditorToCleanProject({
+            title: newAssets[0]?.name || (locale === 'ar' ? 'مشروع جديد' : 'New Project'),
             aspectRatio: chosenAspect,
-            safeZone: 'none',
             clips: newClips,
             captions: [],
-            markers: [],
+            motionGraphics: [],
+            sfxEvents: [],
             audio: audioTrack,
-            audio2: null,
-            primaryAudioVisible: true,
-          }));
-          setSelectedClipId(newClips[0]?.id ?? null);
-          setSelectedCaptionId(null);
-          setActiveTab('editor');
+            assets: newAssets,
+            mediaEntries: newEntries,
+            openEditor: true,
+          });
           showToast(
             locale === 'ar'
-              ? `تم فتح ${newAssets.length} ملف في المحرر بمقاس ${chosenAspect}`
-              : `Opened ${newAssets.length} item(s) at ${chosenAspect}`
+              ? `تم فتح مشروع جديد نظيف بـ ${newAssets.length} ملف بمقاس ${chosenAspect}`
+              : `Started clean project with ${newAssets.length} item(s) at ${chosenAspect}`
           );
         }}
       />
@@ -5148,42 +5431,32 @@ export default function App() {
         locale={locale}
         onClose={() => setPhotoToVideoOpen(false)}
         onComplete={(result) => {
-          result.assets.forEach((asset) => {
-            registerProjectMedia({
-              mediaId: asset.id,
-              name: asset.name,
-              kind: asset.kind,
-              blobUrl: asset.src,
-              duration: asset.duration,
-              width: asset.width,
-              height: asset.height,
-              isMasterVideo: asset.kind === 'video',
-            });
+          const normalizedClips = result.project.clips.map((c) => ({
+            ...c,
+            mediaId: c.mediaId || c.assetId,
+            sourceUrl: c.sourceUrl || c.src,
+            motion: { ...c.motion, fitMode: 'cover' as const },
+          }));
+
+          // Wipe previous session completely and load strictly the chosen template's photos, audio & captions
+          resetEditorToCleanProject({
+            title: result.project.title || (locale === 'ar' ? 'مشروع جديد' : 'New Project'),
+            aspectRatio: result.project.aspectRatio,
+            fps: result.project.fps,
+            clips: normalizedClips,
+            captions: result.project.captions,
+            motionGraphics: result.project.motionGraphics || [],
+            sfxEvents: [],
+            audio: result.project.audio,
+            assets: result.assets,
+            openEditor: true,
           });
-          const normalizedProject: ProjectState = {
-            ...result.project,
-            clips: result.project.clips.map((c) => ({
-              ...c,
-              mediaId: c.mediaId || c.assetId,
-              sourceUrl: c.sourceUrl || c.src,
-            })),
-          };
-          setAssets((prev) => [...result.assets, ...prev]);
-          setIsPlaying(false);
-          setCurrentTime(0);
-          timeRef.current = 0;
-          setResumeTimeSec(0);
-          setLastEditedLabel(locale === 'ar' ? 'الآن' : 'Just now');
-          commitProject(() => normalizedProject);
-          setSelectedClipId(normalizedProject.clips[0]?.id ?? null);
-          setSelectedCaptionId(null);
-          setActiveTab('editor');
           showToast(
             result.transcriptionWarning
               ? result.transcriptionWarning
               : locale === 'ar'
-                ? `تم إنشاء الفيديو الذكي (${result.project.clips.length} صور${result.captionCount > 0 ? ` + ${result.captionCount} جملة ترجمة` : ''})`
-                : `Smart video ready (${result.project.clips.length} photos${result.captionCount > 0 ? ` + ${result.captionCount} captions` : ''})`
+                ? `تم إنشاء الفيديو الذكي (${normalizedClips.length} صور${result.captionCount > 0 ? ` + ${result.captionCount} جملة ترجمة` : ''})`
+                : `Smart video ready (${normalizedClips.length} photos${result.captionCount > 0 ? ` + ${result.captionCount} captions` : ''})`
           );
         }}
       />
