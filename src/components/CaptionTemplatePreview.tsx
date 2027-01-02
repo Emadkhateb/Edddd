@@ -54,33 +54,43 @@ export function CaptionTemplatePreview({
     case 'editorial-news': {
       return (
         <div
-          className={`flex items-center justify-center gap-1 font-black ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}
+          className={`flex items-center justify-center gap-1.5 font-black ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}
           dir="rtl"
           style={font}
         >
           <span
+            className="font-black inline-block leading-none"
+            style={{
+              fontSize: compact ? '15px' : '18px',
+              backgroundImage: 'linear-gradient(180deg, #60A5FA 0%, #2563EB 100%)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              WebkitTextStroke: '0.8px #FFFFFF',
+              filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.95)) drop-shadow(0 0 6px rgba(37,99,235,0.55))',
+            }}
+          >
+            14
+          </span>
+          <span
             className="text-white"
-            style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
-          >
-            {isAr ? 'عام' : 'In'}
-          </span>
-          <span
-            className="font-black scale-[1.18] inline-block"
             style={{
-              color: '#38BDF8',
-              textShadow: '0 0 8px rgba(56,189,248,0.65), 0 1px 4px rgba(0,0,0,0.95)',
+              WebkitTextStroke: '1px #000000',
+              paintOrder: 'stroke fill',
+              textShadow: '0 0 6px rgba(255,255,255,0.45), 0 1px 4px rgba(0,0,0,0.95)',
             }}
           >
-            2026
+            {isAr ? 'عاماً' : 'YEARS'}
           </span>
           <span
-            className="font-black scale-[1.1] inline-block"
+            className="font-black scale-[1.12] inline-block"
             style={{
-              color: '#FF3B30',
-              textShadow: '0 0 8px rgba(255,59,48,0.58), 0 1px 4px rgba(0,0,0,0.95)',
+              color: '#EF4444',
+              WebkitTextStroke: '1px #000000',
+              paintOrder: 'stroke fill',
+              textShadow: '0 0 9px rgba(239,68,68,0.68), 0 1px 4px rgba(0,0,0,0.95)',
             }}
           >
-            {isAr ? 'تغيّر' : 'SHIFT'}
+            {isAr ? 'غيّرت' : 'SHIFT'}
           </span>
         </div>
       );

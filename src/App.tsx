@@ -78,6 +78,7 @@ import {
   buildEditorialWhooshEvent,
   createDefaultSpeakerBadge,
   getEditorialDuckedMusicVolume,
+  normalizeEditorialNumbersInText,
 } from './utils/editorialNews';
 import {
   computePreviewCanvasDimensions,
@@ -3440,7 +3441,9 @@ export default function App() {
                 ) as CaptionStyleId;
                 const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
                 const resolvedHighlight = isEditorialNews
-                  ? features.captionHighlight || '#FF3B30'
+                  ? features.captionHighlight && features.captionHighlight !== '#FF3B30'
+                    ? features.captionHighlight
+                    : '#EF4444'
                   : c.highlightColor ||
                     (features.captionStyle && features.captionStyle !== 'auto'
                       ? features.captionHighlight
@@ -3448,21 +3451,27 @@ export default function App() {
                     (features.wordByWord ? '#E2C275' : styleMeta?.defaultHighlight || '#E2C275');
                 const resolvedColor =
                   features.captionColor || styleMeta?.defaultColor || '#FFFFFF';
+                const cleanedText = isEditorialNews
+                  ? normalizeEditorialNumbersInText(c.text.trim())
+                  : c.text.trim();
                 return {
                   id: `ai-cap-${stamp}-${i}`,
-                  text: c.text.trim(),
+                  text: cleanedText,
                   start,
                   end,
                   style: resolvedStyle,
-                  positionY: isEditorialNews ? 80 : 82,
+                  positionY: isEditorialNews ? 23 : 82,
                   fontScale: 1,
+                  fontFamily: isEditorialNews ? 'Cairo' : undefined,
                   color: resolvedColor,
                   highlightColor: resolvedHighlight,
                   ...(features.captionAnimation
                     ? { animationId: features.captionAnimation }
-                    : styleMeta?.defaultAnimation
-                      ? { animationId: styleMeta.defaultAnimation }
-                      : {}),
+                    : isEditorialNews
+                      ? { animationId: 'news-ticker' as TextAnimationId }
+                      : styleMeta?.defaultAnimation
+                        ? { animationId: styleMeta.defaultAnimation }
+                        : {}),
                 };
               })
               .filter((c): c is CaptionItem => Boolean(c && c.end > c.start + 0.05))
@@ -3521,8 +3530,9 @@ export default function App() {
         ),
       ];
 
-      // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
-      if (features.autoCaptions) {
+      // Auto Title Hook during the first ~2 seconds:
+      // Skip when Editorial News Style is active (uses upper subtitle zone) or when no real speech captions exist (no hallucinated text on silent/music clips)
+      if (features.autoCaptions && !isEditorialNews && rawCaptions.length > 0) {
         const rawHook =
           (plan.hookTitle && plan.hookTitle.trim()) ||
           (plan.transcript
@@ -3547,8 +3557,8 @@ export default function App() {
         });
       }
 
-      // Dark & gold Outro CTA card during the final ~2 seconds
-      if (features.addCtaCard) {
+      // Dark & gold Outro CTA card during the final ~2 seconds (never inject during silent closing outro of Editorial News Style)
+      if (features.addCtaCard && !isEditorialNews) {
         nextCaptions.push({
           id: `ai-cta-${stamp}`,
           text: locale === 'ar' ? 'تابعنا للمزيد ✨' : 'Follow for More ✨',
@@ -4463,11 +4473,14 @@ export default function App() {
 
         const nextCaptions = prev.captions.map((c) => ({
           ...c,
+          text: normalizeEditorialNumbersInText(c.text),
           style: 'editorial-news' as CaptionStyleId,
           templateId: undefined,
-          positionY: 80,
+          positionY: 23,
+          fontFamily: 'Cairo',
+          animationId: 'news-ticker' as TextAnimationId,
           color: '#FFFFFF',
-          highlightColor: '#FF3B30',
+          highlightColor: '#EF4444',
         }));
 
         const track1ClipsOnly = nextClips
@@ -6001,11 +6014,14 @@ export default function App() {
           }}
           onApplyCaptionTemplateAll={(style, highlightColor, color, extra) => {
             commitProject((prev) => {
+              const isEd = style === 'editorial-news';
               const mapped = prev.captions.map((c) => ({
                 ...c,
+                ...(isEd ? { text: normalizeEditorialNumbersInText(c.text) } : {}),
                 style,
                 templateId: undefined,
-                ...(highlightColor ? { highlightColor } : {}),
+                ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
+                ...(highlightColor ? { highlightColor } : isEd ? { highlightColor: '#EF4444' } : {}),
                 ...(color ? { color } : {}),
                 ...(extra || {}),
               }));
@@ -6230,11 +6246,14 @@ export default function App() {
           }}
           onApplyTemplateAll={(style, highlightColor, color) => {
             commitProject((prev) => {
+              const isEd = style === 'editorial-news';
               const mapped = prev.captions.map((c) => ({
                 ...c,
+                ...(isEd ? { text: normalizeEditorialNumbersInText(c.text) } : {}),
                 style,
                 templateId: undefined,
-                ...(highlightColor ? { highlightColor } : {}),
+                ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
+                ...(highlightColor ? { highlightColor } : isEd ? { highlightColor: '#EF4444' } : {}),
                 ...(color ? { color } : {}),
               }));
               return {

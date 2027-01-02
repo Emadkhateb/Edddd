@@ -297,30 +297,39 @@ export function TextPanelSheet({
       }
       case 'editorial-news-smart': {
         return (
-          <div className="flex flex-wrap items-center justify-center gap-1 leading-tight" dir="rtl" style={fontStyle}>
-            <span className="text-[10.5px] font-bold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-              {isAr ? 'عام' : 'In'}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 leading-tight" dir="rtl" style={fontStyle}>
+            <span
+              className="text-[16px] font-black leading-none"
+              style={{
+                backgroundImage: 'linear-gradient(180deg, #60A5FA 0%, #2563EB 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                WebkitTextStroke: '0.8px #FFFFFF',
+                filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.95)) drop-shadow(0 0 6px rgba(37,99,235,0.55))',
+              }}
+            >
+              14
+            </span>
+            <span
+              className="text-[10.5px] font-black text-white"
+              style={{
+                WebkitTextStroke: '1px #000000',
+                paintOrder: 'stroke fill',
+                textShadow: '0 0 6px rgba(255,255,255,0.45), 0 1px 3px rgba(0,0,0,0.95)',
+              }}
+            >
+              {isAr ? 'عاماً' : 'YRS'}
             </span>
             <span
               className="text-[12px] font-black"
               style={{
-                color: '#38BDF8',
-                textShadow: '0 0 8px rgba(56,189,248,0.65), 0 1px 3px rgba(0,0,0,0.95)',
+                color: '#EF4444',
+                WebkitTextStroke: '1px #000000',
+                paintOrder: 'stroke fill',
+                textShadow: '0 0 9px rgba(239,68,68,0.68), 0 1px 3px rgba(0,0,0,0.95)',
               }}
             >
-              2026
-            </span>
-            <span
-              className="text-[11px] font-black"
-              style={{
-                color: '#FF3B30',
-                textShadow: '0 0 8px rgba(255,59,48,0.58), 0 1px 3px rgba(0,0,0,0.95)',
-              }}
-            >
-              {isAr ? 'غيّر' : 'SHIFT'}
-            </span>
-            <span className="text-[10.5px] font-bold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-              {isAr ? 'اللعبة' : 'GAME'}
+              {isAr ? 'غيّرت' : 'SHIFT'}
             </span>
           </div>
         );

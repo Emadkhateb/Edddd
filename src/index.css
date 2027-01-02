@@ -267,9 +267,10 @@
   100% { letter-spacing: 0.09em; transform: scaleX(1.06); opacity: 0; }
 }
 @keyframes tp-news-ticker {
-  0% { transform: translateX(36px); opacity: 0; }
-  18%, 82% { transform: translateX(0); opacity: 1; }
-  100% { transform: translateX(-32px); opacity: 0; }
+  0% { transform: scale(0.82); filter: blur(4px); opacity: 0; }
+  12% { transform: scale(1.04); filter: blur(0px); opacity: 1; }
+  18%, 85% { transform: scale(1); filter: blur(0px); opacity: 1; }
+  100% { transform: scale(1); filter: blur(0px); opacity: 0; }
 }
 @keyframes tp-neon-pulse {
   0%, 100% { text-shadow: 0 0 4px rgba(226, 194, 117, 0.45); transform: scale(1); }

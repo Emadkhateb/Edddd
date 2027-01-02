@@ -674,8 +674,9 @@ export function AiAutoEditModal({
         .join('\n');
 
       const transcriptInstruction = realTranscript
-        ? '- Base projectTitle, summary, and marker labels strictly on the REAL spoken transcript below. NEVER invent generic editing-feature descriptions as captions.'
-        : '- Leave captions empty ([]). NEVER invent fake generic marketing or editing-feature descriptions as captions.';
+        ? `- CRITICAL NO-HALLUCINATION RULE: Base projectTitle, summary, and marker labels strictly on the REAL spoken transcript below. During instrumental music-only intervals, applause, silence, or closing logo screens with no speaker, NEVER invent or fabricate caption sentences.
+- NEVER invent generic editing-feature descriptions as captions.`
+        : `- CRITICAL NO-HALLUCINATION RULE: No clear human speech was detected (music-only, ambient noise, or silent logo screen). Leave captions strictly EMPTY ([]). NEVER invent, guess, or fabricate fake sentences or descriptions as captions.`;
 
       const lowerPrompt = prompt.trim().toLowerCase();
       const promptRequestsVoiceover =
@@ -787,14 +788,17 @@ ${
       }
 
       const fallbackPlan = buildLocalAutoEditPlan(realTranscript, geminiCaptions, speechRanges, analyzedDuration);
-      const syncedCaptions = applyOffsetToGeminiCaptions(geminiCaptions, analyzedDuration);
+      const syncedCaptions =
+        realTranscript.trim().length > 0
+          ? applyOffsetToGeminiCaptions(geminiCaptions, analyzedDuration)
+          : [];
       const finalPlan: AutoEditPlan = plan
         ? {
             ...plan,
             hookTitle: (plan.hookTitle && plan.hookTitle.trim()) || fallbackPlan.hookTitle,
             captions: syncedCaptions,
             transcript: realTranscript,
-            speechDetected: syncedCaptions.length > 0 || realTranscript.length > 0,
+            speechDetected: syncedCaptions.length > 0 || realTranscript.trim().length > 0,
             speechRanges,
             sourceAnalyzedDuration: analyzedDuration,
             captionsAlreadyPostCut,
@@ -1255,6 +1259,7 @@ ${
                                   wordPopAutoZoom: false,
                                   autoTransitionSfx: true,
                                   autoMusic: true,
+                                  addCtaCard: false,
                                 }
                               : {}),
                           }))

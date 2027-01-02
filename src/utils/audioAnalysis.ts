@@ -507,10 +507,15 @@ export function extractInteractionText(data: unknown): string {
 }
 
 function cleanTranscriptReply(raw: string): string {
-  const cleaned = raw.replace(/^["'«»]+|["'«»]+$/g, '').trim();
+  const cleaned = raw
+    .replace(/[\[(](?:موسيقى|تصفيق|صمت|عزف|ضوضاء|music|applause|silence|instrumental|laughter|noise)[\])]/gi, ' ')
+    .replace(/[♪♫]+/g, ' ')
+    .replace(/^["'«»]+|["'«»]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (
     !cleaned ||
-    /^(\[.*\]|\(.*\)|لا يوجد كلام.*|لا يوجد أي كلام.*|فارغ|نص فارغ|بدون كلام|موسيقى فقط|صمت)$/i.test(
+    /^(\[.*\]|\(.*\)|لا يوجد كلام.*|لا يوجد أي كلام.*|فارغ|نص فارغ|بدون كلام|موسيقى فقط|موسيقى|تصفيق|صمت|music|applause|silence|instrumental)$/i.test(
       cleaned
     )
   ) {
@@ -928,11 +933,18 @@ export function mergeCaptionItemsIntoThreeWords<
 export function extendCaptionSegmentsSmartDuration(
   segments: TimedCaptionSegment[],
   totalDuration?: number,
-  options?: { minDurationSec?: number; bridgeGapMaxSec?: number; tailPadSec?: number }
+  options?: {
+    minDurationSec?: number;
+    bridgeGapMaxSec?: number;
+    tailPadSec?: number;
+    maxLastDurationSec?: number;
+    lastSpeechEndSec?: number;
+  }
 ): TimedCaptionSegment[] {
   const minDur = options?.minDurationSec ?? 1.8;
   const bridgeGapMax = options?.bridgeGapMaxSec ?? 2.5;
   const tailPad = options?.tailPadSec ?? 0.05;
+  const maxLastDur = options?.maxLastDurationSec ?? 2.5;
 
   const sorted = [...segments]
     .filter(
@@ -957,27 +969,33 @@ export function extendCaptionSegmentsSmartDuration(
       ? totalDuration
       : Math.max(...sorted.map((s) => Math.max(s.end, s.start + minDur)));
 
+  const speechTail =
+    typeof options?.lastSpeechEndSec === 'number' && Number.isFinite(options.lastSpeechEndSec)
+      ? options.lastSpeechEndSec + 0.08
+      : maxEndOverall;
+
   const out = sorted.map((s) => ({ ...s }));
   for (let i = 0; i < out.length; i++) {
     const cur = out[i];
     const next = i < out.length - 1 ? out[i + 1] : null;
-    const hardCap = next
-      ? Number(Math.max(cur.start + 0.08, next.start - tailPad).toFixed(3))
-      : Number(Math.max(cur.end, maxEndOverall).toFixed(3));
-
     if (next) {
+      const hardCap = Number(Math.max(cur.start + 0.08, next.start - tailPad).toFixed(3));
       const gap = next.start - cur.end;
       if (gap > 0 && gap < bridgeGapMax) {
         cur.end = Math.max(cur.end, hardCap);
       }
+      if (cur.end - cur.start < minDur) {
+        const desired = Number((cur.start + minDur).toFixed(3));
+        cur.end = Math.min(hardCap, Math.max(cur.end, desired));
+      }
+      cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
+    } else {
+      // End the final caption right when the last spoken word ends (max 2.5s), never extending onto a silent closing logo screen
+      const lastHardCap = Number(
+        Math.min(maxEndOverall, speechTail, cur.start + maxLastDur).toFixed(3)
+      );
+      cur.end = Number(Math.min(lastHardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
     }
-
-    if (cur.end - cur.start < minDur) {
-      const desired = Number((cur.start + minDur).toFixed(3));
-      cur.end = Math.min(hardCap, Math.max(cur.end, desired));
-    }
-
-    cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
   }
   return out;
 }
@@ -985,19 +1003,26 @@ export function extendCaptionSegmentsSmartDuration(
 /**
  * Extends timeline CaptionItem durations for singing & slow pacing:
  * bridges gaps < 2.5s cleanly up to (next.start - 0.05s) within the same vertical zone
- * and applies a minimum readable display duration of 1.8s without touching hook/CTA cards.
+ * and applies a minimum readable display duration of 1.8s without stretching the final
+ * caption beyond the end of speech / max 2.5s into a silent closing logo screen.
  */
 export function extendCaptionItemsForSinging<
   T extends { id: string; text: string; start: number; end: number; positionY?: number },
 >(
   items: T[],
   totalDuration?: number,
-  options?: { minDurationSec?: number; bridgeGapMaxSec?: number; tailPadSec?: number }
+  options?: {
+    minDurationSec?: number;
+    bridgeGapMaxSec?: number;
+    tailPadSec?: number;
+    maxLastDurationSec?: number;
+  }
 ): T[] {
   if (!items.length) return [];
   const minDur = options?.minDurationSec ?? 1.8;
   const bridgeGapMax = options?.bridgeGapMaxSec ?? 2.5;
   const tailPad = options?.tailPadSec ?? 0.05;
+  const maxLastDur = options?.maxLastDurationSec ?? 2.5;
 
   const sorted = [...items].sort((a, b) => a.start - b.start);
   const maxEndOverall =
@@ -1024,23 +1049,22 @@ export function extendCaptionItemsForSinging<
       }
     }
 
-    const hardCap = nextSameZone
-      ? Number(Math.max(cur.start + 0.08, nextSameZone.start - tailPad).toFixed(3))
-      : Number(Math.max(cur.end, maxEndOverall).toFixed(3));
-
-    let nextEnd = cur.end;
     if (nextSameZone) {
+      const hardCap = Number(Math.max(cur.start + 0.08, nextSameZone.start - tailPad).toFixed(3));
+      let nextEnd = cur.end;
       const gap = nextSameZone.start - cur.end;
       if (gap > 0 && gap < bridgeGapMax) {
         nextEnd = Math.max(nextEnd, hardCap);
       }
+      if (nextEnd - cur.start < minDur) {
+        const desired = Number((cur.start + minDur).toFixed(3));
+        nextEnd = Math.min(hardCap, Math.max(nextEnd, desired));
+      }
+      cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, nextEnd)).toFixed(3));
+    } else {
+      const lastHardCap = Number(Math.min(maxEndOverall, cur.start + maxLastDur).toFixed(3));
+      cur.end = Number(Math.min(lastHardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
     }
-    if (nextEnd - cur.start < minDur) {
-      const desired = Number((cur.start + minDur).toFixed(3));
-      nextEnd = Math.min(hardCap, Math.max(nextEnd, desired));
-    }
-
-    cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, nextEnd)).toFixed(3));
   }
 
   return out;
@@ -1191,7 +1215,8 @@ export function alignCaptionsToSpeechRanges(
     }
     return extendCaptionSegmentsSmartDuration(
       groupCaptionsIntoThreeWordSlices(clamped, 1.5, 3),
-      maxDur
+      maxDur,
+      { maxLastDurationSec: 2.5 }
     );
   }
 
@@ -1224,8 +1249,8 @@ export function alignCaptionsToSpeechRanges(
       }
     }
 
-    // 3. Keep end strictly inside active audio bounds without pulling start earlier or inflating duration
-    const hardEnd = Math.min(maxDur, lastSpeechEnd + 0.25);
+    // 3. Keep end strictly inside active audio bounds without bleeding onto silent closing logo screen
+    const hardEnd = Math.min(maxDur, lastSpeechEnd + 0.08);
     end = Math.min(hardEnd, Math.max(start + 0.08, end));
 
     return {
@@ -1250,10 +1275,11 @@ export function alignCaptionsToSpeechRanges(
     }
   }
 
-  // 5. Group consecutive words into 3-word slices and bridge < 2.5s gaps cleanly with 1.8s min readability
+  // 5. Group consecutive words into 3-word slices, bridge < 2.5s internal gaps, and cap final caption at speech end (<= 2.5s)
   return extendCaptionSegmentsSmartDuration(
     groupCaptionsIntoThreeWordSlices(aligned, 1.5, 3),
-    maxDur
+    maxDur,
+    { maxLastDurationSec: 2.5, lastSpeechEndSec: lastSpeechEnd }
   );
 }
 
@@ -1299,8 +1325,20 @@ const ARABIC_SLOW_SINGING_PACING_RULE =
 const EN_SLOW_SINGING_PACING_RULE =
   'This clip may contain slow singing or deliberate delivery with sustained vowels and musical pauses. NEVER crowd timestamps at the start of the video; follow exact real-world seconds from 0:00 to the end of the audio, and extend each slice end until pronunciation and vocal sustain of the 3rd word actually finish.';
 
+const ARABIC_NO_HALLUCINATION_RULE =
+  'فرّغ الكلام البشري المنطوق بوضوح فقط. إذا كان هناك مقطع يحتوي على موسيقى فقط أو تصفيق أو صمت بدون صوت متحدث، لا تكتب أي نص ولا تؤلف عبارات من عندك.';
+
+const EN_NO_HALLUCINATION_RULE =
+  'Transcribe clearly spoken human speech ONLY. If any section contains only music, applause, or silence without a speaker, write zero text and NEVER fabricate phrases.';
+
+const ARABIC_FINAL_CAPTION_END_RULE =
+  'اجعل نهاية (end) آخر شريحة ترجمة تنتهي فور انتهاء نطق الكلمة الأخيرة (بحد أقصى 2.5 ثانية) ولا تمتد حتى نهاية شاشة الشعار الختامي الصامتة.';
+
+const EN_FINAL_CAPTION_END_RULE =
+  'End the final caption slice (end) immediately when the last spoken word finishes (maximum 2.5 seconds duration) and NEVER extend it across a silent closing logo screen.';
+
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  `أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${ARABIC_SLOW_SINGING_PACING_RULE} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفصلة في كل شريحة)، إلا إذا وُجد فاصل صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل. أرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً لبداية الكلمة الأولى ونهاية مدّ الكلمة الثالثة.`;
+  `أنت خبير تفريغ صوتي عربي محترف. ${ARABIC_NO_HALLUCINATION_RULE} افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${ARABIC_SLOW_SINGING_PACING_RULE} ${ARABIC_FINAL_CAPTION_END_RULE} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفصلة في كل شريحة)، إلا إذا وُجد فاصل صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل. أرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً لبداية الكلمة الأولى ونهاية نطق الكلمة الثالثة.`;
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -1322,13 +1360,13 @@ function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
         : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
     case 'lyrics':
       return isAr
-        ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${ARABIC_SLOW_SINGING_PACING_RULE} استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل موسيقي > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.`
-        : `Smart Lyrics Mode Sync: ${EN_SLOW_SINGING_PACING_RULE} Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Group every 3 consecutive sung words into one line (unless separated by a >1.5s instrumental pause), locking start to the first word onset and extending end across sustained singing notes until the 3rd word finishes.`;
+        ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${ARABIC_NO_HALLUCINATION_RULE} ${ARABIC_SLOW_SINGING_PACING_RULE} استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل موسيقي > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة فقط.`
+        : `Smart Lyrics Mode Sync: ${EN_NO_HALLUCINATION_RULE} ${EN_SLOW_SINGING_PACING_RULE} Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Group every 3 consecutive sung words into one line (unless separated by a >1.5s instrumental pause), locking start to the first word onset and extending end across sustained singing notes until the 3rd word finishes.`;
     case 'auto':
     default:
       return isAr
-        ? `اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية). ${ARABIC_SLOW_SINGING_PACING_RULE} إذا كان الصوت أغنية، تجاهل فترات الموسيقى الخالية من الغناء (Instrumental Pauses).`
-        : `Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics). ${EN_SLOW_SINGING_PACING_RULE} If audio is a song, skip pure instrumental pauses.`;
+        ? `اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية). ${ARABIC_NO_HALLUCINATION_RULE} ${ARABIC_SLOW_SINGING_PACING_RULE}`
+        : `Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics). ${EN_NO_HALLUCINATION_RULE} ${EN_SLOW_SINGING_PACING_RULE}`;
   }
 }
 
@@ -1339,7 +1377,7 @@ function buildTranscriptionSystemPrompt(
 ): string {
   const base = isAr
     ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
-    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). STRICT MANDATORY RULE: group consecutive words into balanced 3-word phrases per slice (NOT single words one by one, and NEVER 4+ words), splitting before any silence or instrumental pause > 1.5s, where start equals word 1 onset and end equals word 3 offset. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
+    : `You are an expert audio transcriptionist. ${EN_NO_HALLUCINATION_RULE} Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). ${EN_SLOW_SINGING_PACING_RULE} ${EN_FINAL_CAPTION_END_RULE} STRICT MANDATORY RULE: group consecutive words into balanced 3-word phrases per slice (NOT single words one by one, and NEVER 4+ words), splitting before any silence or instrumental pause > 1.5s, where start equals word 1 onset and end equals word 3 offset. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.`;
   const cleanCtx = (contextHint || '').trim();
   const ctxLine = cleanCtx
     ? isAr
@@ -1392,6 +1430,8 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
+- ${ARABIC_NO_HALLUCINATION_RULE}
+- ${ARABIC_FINAL_CAPTION_END_RULE}
 - ${ARABIC_SLOW_SINGING_PACING_RULE}
 - أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 2.35, "text": "اليوم راح نتعلم"}].
 - اجمع كل 3 كلمات متتالية معاً في شريحة واحدة (لا تُخرج كلمة واحدة منفردة لكل شريحة إلا قبل فاصل صمت > 1.5 ثانية أو في نهاية المقطع).
@@ -1403,6 +1443,8 @@ ${dialectLine}${ctxLine}${lyricsRulesAr}
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
 ${dialectLine}${ctxLine}${lyricsRulesEn}
 Timing requirements:
+- ${EN_NO_HALLUCINATION_RULE}
+- ${EN_FINAL_CAPTION_END_RULE}
 - ${EN_SLOW_SINGING_PACING_RULE}
 - Return strictly JSON Array format: [{"start": 0.45, "end": 2.35, "text": "Welcome back everyone"}].
 - Group every 3 consecutive words into ONE slice (never 1 word per slice unless separated by a silence/instrumental pause > 1.5s; never 4+ words), verbatim with zero fabricated words.
@@ -1452,8 +1494,8 @@ export async function transcribeMediaUrl(
   const systemInstruction = buildTranscriptionSystemPrompt(isAr, dialect, cleanCtx);
   const dialectLine = getDialectHint(dialect, isAr);
   const promptPlainFallback = isAr
-    ? `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}\n${dialectLine}${cleanCtx ? `\nموضوع الفيديو / كلمات مفتاحية: ${cleanCtx}` : ''}\nفرّغ جميع الكلمات المنطوقة أو المغنّاة في هذا الصوت بدقة تامة، حتى لو كانت هناك موسيقى في الخلفية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.`
-    : `${systemInstruction}\nTranscribe all spoken words or sung lyrics in this audio accurately with natural punctuation. Ignore background music and output only the transcribed text.`;
+    ? `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}\n${dialectLine}${cleanCtx ? `\nموضوع الفيديو / كلمات مفتاحية: ${cleanCtx}` : ''}\n${ARABIC_NO_HALLUCINATION_RULE} أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.`
+    : `${systemInstruction}\n${EN_NO_HALLUCINATION_RULE} Output only the transcribed text.`;
 
   const tryServerTranscribe = async (
     audioBytes: Uint8Array | Blob,

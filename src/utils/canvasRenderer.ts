@@ -9,7 +9,7 @@ import {
 import { CAPTION_STYLES, getColorFilterPreset, mapLutToColorFilter } from '../data/presets';
 import { ArabicTextTemplate, getTextTemplateById } from '../data/textTemplates';
 import { drawMotionGraphics } from './motionGraphicsRenderer';
-import { classifyEditorialPhraseWords } from './editorialNews';
+import { classifyEditorialPhraseWords, normalizeEditorialNumbersInText } from './editorialNews';
 
 export interface RenderOptions {
   showSafeZone?: boolean;
@@ -751,14 +751,30 @@ function computeTextAnimation(
       break;
     }
     case 'news-ticker': {
-      // Sharp fast horizontal slide from right to left with snappy exit
-      const nDur = 0.28 / speed;
-      const tn = Math.max(0, Math.min(1, elapsed / nDur));
-      const e = 1 - Math.pow(1 - tn, 4);
-      const slideIn = (1 - e) * Math.min(w * 0.28, 180);
-      const slideOut = tOut < 1 ? -(1 - tOut) * Math.min(w * 0.2, 130) : 0;
-      dx = slideIn + slideOut;
-      alpha = Math.min(Math.min(1, tn * 2.8), tOut);
+      // Al Arabiya–style kinetic pop & glow:
+      // 0.18s entry: fast scale pop (0.82 -> 1.04 -> 1.0) + Fade In + subtle Motion Blur In
+      // 0.12s exit: smooth fast Fade Out
+      const nInDur = 0.18 / speed;
+      const nOutDur = 0.12 / speed;
+      const tn = Math.max(0, Math.min(1, elapsed / nInDur));
+      let sc = 1.0;
+      if (tn < 1) {
+        if (tn <= 0.62) {
+          const p1 = tn / 0.62;
+          const e1 = 1 - Math.pow(1 - p1, 3);
+          sc = 0.82 + (1.04 - 0.82) * e1;
+        } else {
+          const p2 = (tn - 0.62) / 0.38;
+          const s2 = p2 * p2 * (3 - 2 * p2);
+          sc = 1.04 - 0.04 * s2;
+        }
+      }
+      const alphaIn = Math.min(1, Math.pow(tn, 0.68));
+      const alphaOut = Math.max(0, Math.min(1, remaining / nOutDur));
+      scaleX = sc;
+      scaleY = sc;
+      blurPx = tn < 1 ? (1 - tn) * 5.2 : 0;
+      alpha = Math.min(alphaIn, alphaOut);
       break;
     }
     case 'neon-pulse': {
@@ -1063,11 +1079,12 @@ function computeEditorialSlowZoom(project: ProjectState, clip: VideoClip, time: 
 }
 
 /**
- * Standalone Editorial News Style Smart Highlighted Caption renderer:
- * - Single wide centered Bold Arabic line (36px at 720x1280 reference) with soft black stroke & gentle shadow
- * - Regular words: crisp white (#FFFFFF, 1.0x)
- * - ONE key name/verb/impact word: bright red (#FF3B30, 1.1x)
- * - Numbers, dates, years: bright sky blue (#38BDF8, 1.18x)
+ * Standalone Editorial News Style (Al Arabiya Reels) Smart Highlighted Caption renderer:
+ * - Upper-zone centered Ultra-Bold Arabic typography (Cairo / Tajawal 900)
+ * - Regular words: 46px (at 720p ref), pure white (#FFFFFF), 2.5px crisp black border + soft white glow
+ * - Key impact words & names: 52px (at 720p ref), glowing crimson red (#EF4444), 2.5px black border + soft red glow
+ * - Numbers & years (converted to standard digits): 72px ExtraBold, sky-blue vertical gradient (#60A5FA -> #2563EB),
+ *   1.5px crisp white border + deep drop shadow, towering prominently beside or above companion words
  */
 function drawEditorialNewsCaption(
   ctx: CanvasRenderingContext2D,
@@ -1078,27 +1095,32 @@ function drawEditorialNewsCaption(
   fontFamOverride?: string,
   impactColorOverride?: string
 ) {
-  const words = cap.text.trim().split(/\s+/).filter(Boolean);
+  const normalizedText = normalizeEditorialNumbersInText(cap.text);
+  const words = normalizedText.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return;
 
   const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
+  const unit = refEdge / 720;
   const fScale = Math.max(0.7, Math.min(1.5, cap.fontScale || 1));
-  const baseFontSize = Math.round(refEdge * 0.05 * fScale); // 36px at 720x1280
+  const normalSz = Math.round(46 * unit * fScale); // 46px at 720x1280
+  const impactSz = Math.round(52 * unit * fScale); // 52px at 720x1280
+  const numberSz = Math.round(72 * unit * fScale); // 72px ExtraBold giant 3D numbers
   const fontFam = cap.fontFamily || fontFamOverride || 'Cairo';
   const impactColor =
-    impactColorOverride && impactColorOverride !== '#FFFFFF' && impactColorOverride !== '#EF4444'
+    impactColorOverride &&
+    impactColorOverride !== '#FFFFFF' &&
+    impactColorOverride !== '#FF3B30' &&
+    impactColorOverride !== '#EF4444'
       ? impactColorOverride
-      : '#FF3B30';
-  const numberColor = '#38BDF8';
+      : '#EF4444';
   const normalColor = cap.color || '#FFFFFF';
 
   const classified = classifyEditorialPhraseWords(words);
   const maxLineW = w * 0.9;
 
   const measureItem = (item: { word: string; kind: 'normal' | 'impact' | 'number' }) => {
-    const mult = item.kind === 'number' ? 1.18 : item.kind === 'impact' ? 1.1 : 1.0;
-    const sz = Math.round(baseFontSize * mult);
-    ctx.font = `800 ${sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    const sz = item.kind === 'number' ? numberSz : item.kind === 'impact' ? impactSz : normalSz;
+    ctx.font = `900 ${sz}px "${fontFam}", "Cairo", "Tajawal", "IBM Plex Sans Arabic", sans-serif`;
     return {
       ...item,
       sz,
@@ -1107,12 +1129,31 @@ function drawEditorialNewsCaption(
   };
 
   const measured = classified.map(measureItem);
-  const baseGap = Math.round(baseFontSize * 0.34);
+  const baseGap = Math.round(normalSz * 0.28);
 
-  // Always render on ONE wide centered line; scale down slightly only if wider than canvas margin
-  const totalSingleW =
-    measured.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, measured.length - 1);
-  const fitScale = totalSingleW > maxLineW ? maxLineW / totalSingleW : 1;
+  const calcLineWidth = (items: typeof measured) =>
+    items.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, items.length - 1);
+
+  const totalSingleW = calcLineWidth(measured);
+  const hasNumber = measured.some((it) => it.kind === 'number');
+
+  // Keep short phrases (e.g., "14 عاماً") on one bold line; if 3+ words with a giant 72px numeral
+  // would exceed safe width and shrink the numeral, cleanly stack the numeral above its companion words!
+  let rows: Array<typeof measured> = [measured];
+  if (totalSingleW > maxLineW * 0.96 && measured.length >= 2) {
+    if (hasNumber) {
+      const numIdx = measured.findIndex((it) => it.kind === 'number');
+      const rowNum = [measured[numIdx]];
+      const rowRest = measured.filter((_, idx) => idx !== numIdx);
+      rows = numIdx <= Math.floor(measured.length / 2) ? [rowNum, rowRest] : [rowRest, rowNum];
+    } else {
+      const splitAt = Math.ceil(measured.length / 2);
+      rows = [measured.slice(0, splitAt), measured.slice(splitAt)];
+    }
+  }
+
+  const widestRowW = Math.max(...rows.map(calcLineWidth), normalSz * 2);
+  const fitScale = widestRowW > maxLineW ? maxLineW / widestRowW : 1;
 
   ctx.save();
   ctx.scale(fitScale, fitScale);
@@ -1122,44 +1163,86 @@ function drawEditorialNewsCaption(
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  let cursor = isRtl ? totalSingleW / 2 : -totalSingleW / 2;
-  const ly = 0;
+  const rowHeights = rows.map((row) =>
+    Math.max(...row.map((it) => it.sz))
+  );
+  const rowGap = Math.round(normalSz * 0.28);
+  const totalBlockH =
+    rowHeights.reduce((s, rh) => s + rh, 0) + rowGap * Math.max(0, rows.length - 1);
+  let yCursor = -totalBlockH / 2;
 
-  for (const item of measured) {
-    const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
-    ctx.font = `800 ${item.sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+  rows.forEach((row, rIdx) => {
+    const rowW = calcLineWidth(row);
+    const ly = yCursor + rowHeights[rIdx] / 2;
+    let cursor = isRtl ? rowW / 2 : -rowW / 2;
 
-    // Soft black stroke (~2-3px at 36px) & light drop shadow for legibility over any background
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-    ctx.shadowBlur = Math.round(item.sz * 0.24);
-    ctx.shadowOffsetY = Math.max(2, Math.round(item.sz * 0.055));
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
-    ctx.lineWidth = Math.max(2, Math.round(item.sz * 0.075));
-    ctx.strokeText(item.word, cx, ly);
+    for (const item of row) {
+      const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
+      ctx.font = `900 ${item.sz}px "${fontFam}", "Cairo", "Tajawal", "IBM Plex Sans Arabic", sans-serif`;
 
-    // Subtle colored glow on red impact word or sky-blue numbers/dates
-    if (item.kind === 'number') {
-      ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
-      ctx.shadowBlur = Math.round(item.sz * 0.34);
-      ctx.shadowOffsetY = 0;
-      ctx.fillStyle = numberColor;
-    } else if (item.kind === 'impact') {
-      ctx.shadowColor =
-        impactColor === '#FF3B30' ? 'rgba(255, 59, 48, 0.52)' : impactColor;
-      ctx.shadowBlur = Math.round(item.sz * 0.32);
-      ctx.shadowOffsetY = 0;
-      ctx.fillStyle = impactColor;
-    } else {
-      ctx.shadowBlur = Math.round(item.sz * 0.14);
-      ctx.shadowOffsetY = 1;
-      ctx.fillStyle = normalColor;
+      if (item.kind === 'number') {
+        // Giant 72px ExtraBold Sky-Blue Linear Gradient (#60A5FA -> #2563EB), 1.5px white border & deep 3D drop shadow
+        const numY = rows.length === 1 && row.length > 1 ? ly - normalSz * 0.06 : ly;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = Math.max(10, Math.round(18 * unit * fScale));
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.max(3, Math.round(6 * unit * fScale));
+        ctx.strokeStyle = '#FFFFFF';
+        // 3px centered stroke -> 1.5px crisp visible white edge around fill
+        ctx.lineWidth = Math.max(2, 3 * unit * fScale);
+        ctx.strokeText(item.word, cx, numY);
+
+        const grad = ctx.createLinearGradient(0, numY - item.sz * 0.48, 0, numY + item.sz * 0.48);
+        grad.addColorStop(0, '#60A5FA');
+        grad.addColorStop(1, '#2563EB');
+
+        ctx.shadowColor = 'rgba(37, 99, 235, 0.55)';
+        ctx.shadowBlur = Math.max(8, Math.round(14 * unit * fScale));
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = grad;
+        ctx.fillText(item.word, cx, numY);
+        ctx.restore();
+      } else if (item.kind === 'impact') {
+        // Glowing Crimson Red (#EF4444, 52px), 2.5px black border + soft red glow
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = Math.max(6, Math.round(10 * unit * fScale));
+        ctx.shadowOffsetY = Math.max(2, Math.round(3 * unit * fScale));
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = Math.max(3, 5 * unit * fScale); // 2.5px visible outer black border
+        ctx.strokeText(item.word, cx, ly);
+
+        ctx.shadowColor =
+          impactColor === '#EF4444' ? 'rgba(239, 68, 68, 0.65)' : impactColor;
+        ctx.shadowBlur = Math.max(8, Math.round(14 * unit * fScale));
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = impactColor;
+        ctx.fillText(item.word, cx, ly);
+        ctx.restore();
+      } else {
+        // Normal crisp White (#FFFFFF, 46px), 2.5px black border + soft white glow
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+        ctx.shadowBlur = Math.max(5, Math.round(9 * unit * fScale));
+        ctx.shadowOffsetY = Math.max(2, Math.round(3 * unit * fScale));
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = Math.max(3, 5 * unit * fScale); // 2.5px visible outer black border
+        ctx.strokeText(item.word, cx, ly);
+
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.48)';
+        ctx.shadowBlur = Math.max(6, Math.round(12 * unit * fScale));
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = normalColor;
+        ctx.fillText(item.word, cx, ly);
+        ctx.restore();
+      }
+
+      cursor = isRtl ? cursor - item.width - baseGap : cursor + item.width + baseGap;
     }
-    ctx.fillText(item.word, cx, ly);
-    ctx.restore();
 
-    cursor = isRtl ? cursor - item.width - baseGap : cursor + item.width + baseGap;
-  }
+    yCursor += rowHeights[rIdx] + rowGap;
+  });
 
   ctx.restore();
 }
@@ -1688,8 +1771,12 @@ function drawCaptions(
     const scaled = Math.round(refEdge * 0.05 * cap.fontScale);
     const baseFontSize =
       cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.044), scaled) : Math.max(20, scaled);
+    const isEditorialCap =
+      cap.style === 'editorial-news' ||
+      cap.templateId === 'editorial-news' ||
+      cap.textTemplateId === 'cap-editorial-news-style';
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
-    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 84) / 100));
+    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? (isEditorialCap ? 23 : 84)) / 100));
     const anchorX = normX * w;
     const anchorY = normY * h;
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
@@ -1697,8 +1784,10 @@ function drawCaptions(
     const richTemplate = getTextTemplateById(cap.textTemplateId);
     const effectiveStyleForAnim = cap.templateId || cap.style;
     const stylePresetMeta = CAPTION_STYLES.find((s) => s.id === effectiveStyleForAnim);
-    const animId: TextAnimationId =
+    const rawAnimId: TextAnimationId =
       cap.animationId || richTemplate?.defaultAnimation || stylePresetMeta?.defaultAnimation || 'none';
+    const animId: TextAnimationId =
+      isEditorialCap && rawAnimId === 'none' ? 'news-ticker' : rawAnimId;
     const wordCountForAnim = cap.text.trim().split(/\s+/).filter(Boolean).length || 3;
     const anim =
       animId !== 'none'
@@ -1813,10 +1902,10 @@ function drawCaptions(
       drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, cap.fontFamily || 'Cairo', highlight || '#F59E0B');
       ctx.restore();
     } else if (effectiveStyle === 'editorial-news') {
-      // Smart Editorial News Style (36px lower-third, white / glowing red / sky-blue)
-      const lowerThirdY = cap.positionY ? y : Math.round(h * 0.8);
+      // Smart Editorial News Style (upper broadcast subtitle zone, 46px/52px/72px gradient blue)
+      const upperSubtitleY = cap.positionY !== undefined ? y : Math.round(h * 0.23);
       ctx.save();
-      ctx.translate(x, lowerThirdY);
+      ctx.translate(x, upperSubtitleY);
       drawEditorialNewsCaption(ctx, cap, w, h, isRtl, cap.fontFamily || 'Cairo', highlight);
       ctx.restore();
     } else if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {

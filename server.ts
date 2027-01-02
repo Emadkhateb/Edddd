@@ -496,8 +496,8 @@ async function transcribeWavWithFallback(wavBuf: Buffer, locale: string): Promis
   const wavBase64 = wavBuf.toString('base64');
   const primaryPrompt =
     locale === 'en'
-      ? 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or inventing words. Fix spelling errors and understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). Output only the transcribed text.'
-      : 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.';
+      ? 'You are an expert audio transcriptionist. Transcribe clearly spoken human speech ONLY. If a section contains only music, applause, or silence with no speaker, emit zero text and NEVER invent phrases. Fix spelling errors and understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). Output only the transcribed text.'
+      : 'أنت خبير تفريغ صوتي عربي محترف. فرّغ الكلام البشري المنطوق بوضوح فقط. إذا كان هناك مقطع يحتوي على موسيقى فقط أو تصفيق أو صمت بدون صوت متحدث، لا تكتب أي نص ولا تؤلف عبارات من عندك. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. أخرج النص المفرّغ فقط دون أي مقدمات أو شرح.';
 
   // Primary engine: dedicated speech transcription model
   try {
@@ -525,8 +525,8 @@ async function transcribeWavWithFallback(wavBuf: Buffer, locale: string): Promis
   // Fallback engine: multimodal flash-lite handles heavy music + dialect speech cleanly
   const fbPrompt =
     locale === 'en'
-      ? 'Listen carefully and transcribe verbatim every spoken word or lyric in this audio. Output ONLY the exact transcript. If there is truly zero speech or singing, output an empty string.'
-      : 'استمع جيداً لهذا المقطع الصوتي وفرّغ حرفياً كل كلمة منطوقة أو جملة تُقال أو تُغنّى فيه بنفس لغتها. أخرج النص فقط دون أي شرح أو وصف للموسيقى. إذا لم يوجد أي كلام أو غناء نهائياً أخرج نصاً فارغاً.';
+      ? 'Transcribe clearly spoken human speech ONLY. If any section contains only music, applause, or silence without a speaker, emit zero text and NEVER invent or guess phrases. Output ONLY the exact transcript, or an empty string if there is no speech.'
+      : 'فرّغ الكلام البشري المنطوق بوضوح فقط. إذا كان هناك مقطع يحتوي على موسيقى فقط أو تصفيق أو صمت بدون صوت متحدث، لا تكتب أي نص ولا تؤلف عبارات من عندك. أخرج النص الحقيقي فقط دون أي شرح أو وصف للموسيقى، وإذا لم يوجد كلام أخرج نصاً فارغاً.';
   const fb = await ai.interactions.create({
     model: 'gemini-3.5-flash-lite',
     input: [
@@ -723,18 +723,26 @@ app.post(
       }
 
       const wavBase64 = wavBuf.toString('base64');
+      const noHallucinationRuleAr =
+        'فرّغ الكلام البشري المنطوق بوضوح فقط. إذا كان هناك مقطع يحتوي على موسيقى فقط أو تصفيق أو صمت بدون صوت متحدث، لا تكتب أي نص ولا تؤلف عبارات من عندك.';
+      const noHallucinationRuleEn =
+        'Transcribe clearly spoken human speech ONLY. If any segment contains only music, applause, or silence without a speaker, write NO text and NEVER fabricate phrases.';
+      const lastCaptionRuleAr =
+        'اجعل نهاية (end) آخر شريحة ترجمة تنتهي فور انتهاء نطق الكلمة الأخيرة (بحد أقصى 2.5 ثانية) ولا تمتد حتى نهاية شاشة الشعار الختامي الصامتة.';
+      const lastCaptionRuleEn =
+        'End the final caption slice (end) immediately when the last spoken word finishes (maximum 2.5 seconds duration) and NEVER extend it across a silent closing logo screen.';
       const slowSingingRuleAr =
         'هذا المقطع قد يحتوي على غناء أو إلقاء بطيء مع مدّ في الحروف وفواصل موسيقية. لا تكدّس التوقيتات في أول الفيديو؛ التزم بالوقت الفعلي الدقيق بالثواني من بداية الملف الصوتي (0:00) حتى نهايته، واجعل نهاية كل شريحة (end) تمتد حتى ينتهي نطق ومدّ الكلمة الثالثة فعلياً.';
       const slowSingingRuleEn =
         'This clip may contain slow singing or deliberate delivery with sustained vowels and musical pauses. NEVER crowd timestamps at the start; follow exact real-world seconds from 0:00 to audio end and extend end until pronunciation & sustain of word 3 finish.';
       const precisionSystemPrompt = isAr
-        ? `أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${slowSingingRuleAr} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفردة في كل شريحة)، إلا عند وجود صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة لبداية الكلمة الأولى ونهاية مدّ الكلمة الثالثة.`
-        : `You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. ${slowSingingRuleEn} Group consecutive words into 3-word phrases per slice (NOT single words one by one, splitting on pauses > 1.5s), and return strictly a JSON Array containing start (word 1 onset), end (word 3 offset & sustain), and text.`;
+        ? `أنت خبير تفريغ صوتي عربي محترف. ${noHallucinationRuleAr} افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${slowSingingRuleAr} ${lastCaptionRuleAr} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفردة في كل شريحة)، إلا عند وجود صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة لبداية الكلمة الأولى ونهاية نطق الكلمة الثالثة.`
+        : `You are an expert Arabic & multilingual audio transcriptionist. ${noHallucinationRuleEn} Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. ${slowSingingRuleEn} ${lastCaptionRuleEn} Group consecutive words into 3-word phrases per slice (NOT single words one by one, splitting on pauses > 1.5s), and return strictly a JSON Array containing start (word 1 onset), end (word 3 offset), and text.`;
       const isLyrics = dialect === 'lyrics';
       const dialectHint = isLyrics
         ? isAr
-          ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${slowSingingRuleAr} استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.`
-          : `Smart Lyrics Mode Sync: ${slowSingingRuleEn} Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Group every 3 consecutive sung words per line (unless gap > 1.5s), locking start to vocal onset and extending end through sustained sung notes.`
+          ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${noHallucinationRuleAr} ${slowSingingRuleAr} استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة فقط.`
+          : `Smart Lyrics Mode Sync: ${noHallucinationRuleEn} ${slowSingingRuleEn} Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Group every 3 consecutive sung words per line (unless gap > 1.5s), locking start to vocal onset and extending end through sustained sung notes.`
         : dialect === 'msa'
           ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
           : dialect === 'levantine'
@@ -771,15 +779,19 @@ app.post(
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
 ${dialectHint}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
+- ${noHallucinationRuleAr}
+- ${lastCaptionRuleAr}
 - ${slowSingingRuleAr}
 - اجمع كل 3 كلمات متتالية في شريحة واحدة واضحة (ممنوع كلمة واحدة منفصلة لكل شريحة إلا قبل صمت > 1.5 ثانية).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية عبر كامل المدة بحيث start = بداية الكلمة الأولى و end = نهاية مدّ ونطق الكلمة الثالثة.
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية عبر كامل المدة بحيث start = بداية الكلمة الأولى و end = نهاية نطق الكلمة الثالثة.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
 - أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 2.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
         : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).
 ${dialectHint}${ctxLine}${lyricsRulesEn}
+- ${noHallucinationRuleEn}
+- ${lastCaptionRuleEn}
 ${slowSingingRuleEn}
-Return strictly a JSON Array like [{"start": 0.45, "end": 2.35, "text": "Welcome back everyone"}]. Group every 3 consecutive words per slice (NEVER 1 word per slice unless separated by pause > 1.5s; NEVER 4+ words) with exact decimal start/end timestamps matching word 1 onset and word 3 sustain/offset across 0:00 to audio end.${rangesHint}`;
+Return strictly a JSON Array like [{"start": 0.45, "end": 2.35, "text": "Welcome back everyone"}]. Group every 3 consecutive words per slice (NEVER 1 word per slice unless separated by pause > 1.5s; NEVER 4+ words) with exact decimal start/end timestamps matching word 1 onset and word 3 completion across 0:00 to audio end.${rangesHint}`;
 
       const schema = {
         type: 'array',
@@ -824,10 +836,21 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 2.35, "text": "Welcome
               : [];
           const wordTokens: Array<{ text: string; start: number; end: number }> = [];
           for (const c of rawCaps) {
-            const rawText = typeof c?.text === 'string' ? c.text.trim().replace(/\s+/g, ' ') : '';
+            const rawText = typeof c?.text === 'string'
+              ? c.text
+                  .replace(/[\[(](?:موسيقى|تصفيق|صمت|عزف|ضوضاء|music|applause|silence|instrumental|laughter|noise)[\])]/gi, ' ')
+                  .replace(/[♪♫]+/g, ' ')
+                  .trim()
+                  .replace(/\s+/g, ' ')
+              : '';
             const st = Math.max(0, Number(c?.start) || 0);
             const en = Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0));
-            if (!rawText || en <= st + 0.04) continue;
+            const isStageNoiseOnly =
+              !rawText ||
+              /^(?:موسيقى فقط|موسيقى|تصفيق|صمت|لا يوجد كلام.*|بدون كلام|music|applause|silence|instrumental)$/i.test(
+                rawText
+              );
+            if (isStageNoiseOnly || en <= st + 0.04) continue;
             const words = rawText.split(/\s+/).filter(Boolean);
             if (words.length === 1) {
               wordTokens.push({
@@ -888,23 +911,33 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 2.35, "text": "Welcome
             }
           }
 
-          // Smart Duration Extension: bridge short gaps (< 2.5s) up to next.start - 0.05s & enforce >= 1.8s readability
+          // Smart Duration Extension: bridge short gaps (< 2.5s) between slices,
+          // and end the final caption immediately after the last spoken word (max 2.5s, never onto silent logo outro)
+          const lastVoiceEndCap =
+            !isLyrics && pcm.speechRanges.length > 0
+              ? pcm.speechRanges[pcm.speechRanges.length - 1].end + 0.08
+              : pcm.duration;
           for (let i = 0; i < cleanCaps.length; i++) {
             const cur = cleanCaps[i];
             const next = i < cleanCaps.length - 1 ? cleanCaps[i + 1] : null;
-            const hardCap = next
-              ? Number(Math.max(cur.start + 0.08, next.start - 0.05).toFixed(3))
-              : Number(Math.min(pcm.duration, Math.max(cur.end, cur.start + 1.8)).toFixed(3));
             if (next) {
+              const hardCap = Number(Math.max(cur.start + 0.08, next.start - 0.05).toFixed(3));
               const gap = next.start - cur.end;
               if (gap > 0 && gap < 2.5) {
                 cur.end = Math.max(cur.end, hardCap);
               }
+              if (cur.end - cur.start < 1.8) {
+                cur.end = Math.min(hardCap, Math.max(cur.end, Number((cur.start + 1.8).toFixed(3))));
+              }
+              cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
+            } else {
+              const lastHardCap = Number(
+                Math.min(pcm.duration, lastVoiceEndCap, cur.start + 2.5).toFixed(3)
+              );
+              cur.end = Number(
+                Math.min(lastHardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3)
+              );
             }
-            if (cur.end - cur.start < 1.8) {
-              cur.end = Math.min(hardCap, Math.max(cur.end, Number((cur.start + 1.8).toFixed(3))));
-            }
-            cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
           }
 
           const text =
@@ -979,9 +1012,10 @@ app.post('/api/ai/auto-edit', async (req, res) => {
   };
 
   const transcriptInstruction = realTranscript
-    ? `- CRITICAL: The video's REAL spoken transcript is provided below. Base projectTitle, summary, markers labels, and captions strictly on what the speaker ACTUALLY says in the video!
+    ? `- CRITICAL NO-HALLUCINATION RULE: The video's REAL spoken transcript is provided below. Base projectTitle, summary, markers labels, and captions strictly on what the speaker ACTUALLY says in the video!
+- During instrumental music-only segments, applause, silence, or closing logo screens with no speaker, NEVER invent or hallucinate sentences, commentary, or generic descriptions.
 - NEVER write generic editing-feature descriptions (like "opening shot in cinematic style", "dynamic pacing", or "balanced colors") as captions.`
-    : `- If no transcript is available, leave the captions array EMPTY ([]). NEVER invent fake generic marketing or editing-feature descriptions as captions.`;
+    : `- CRITICAL NO-HALLUCINATION RULE: No clear human speech was detected (the audio may contain only music, applause, ambient sound, or silent closing logos). Leave the captions array STRICTLY EMPTY ([]). NEVER invent, guess, or fabricate sentences or generic descriptions as captions.`;
 
   try {
     const interaction = await ai.interactions.create({
@@ -1091,6 +1125,9 @@ ${transcriptInstruction}
       .replace(/```$/i, '')
       .trim();
     const parsed = JSON.parse(rawText || '{}');
+    if (!realTranscript) {
+      parsed.captions = [];
+    }
     res.json(parsed);
   } catch (err) {
     const info = formatApiError(err);

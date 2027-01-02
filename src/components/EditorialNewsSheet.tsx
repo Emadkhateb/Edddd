@@ -87,7 +87,7 @@ export function EditorialNewsSheet({
       {/* Header */}
       <div className="shrink-0 px-4 pt-3 pb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-9 h-9 rounded-xl bg-[#FF3B30]/15 border border-[#FF3B30]/40 text-[#FF3B30] flex items-center justify-center shrink-0">
+          <span className="w-9 h-9 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] flex items-center justify-center shrink-0">
             <Mic className="w-4 h-4" />
           </span>
           <div className="min-w-0">
@@ -98,8 +98,8 @@ export function EditorialNewsSheet({
             </h2>
             <p className="text-[10.5px] text-[#98A0B3] truncate">
               {isAr
-                ? '3 كلمات كحد أقصى • أحمر #FF3B30 (1.1x) • أرقام #38BDF8 (1.18x)'
-                : 'Max 3 words • Red #FF3B30 (1.1x) • Sky-blue #38BDF8 (1.18x)'}
+                ? 'ترجمة علوية 46px • أحمر متوهج #EF4444 (52px) • أرقام عملاقة 72px (#60A5FA→#2563EB)'
+                : 'Upper captions 46px • Red #EF4444 (52px) • Giant 72px #60A5FA→#2563EB numbers'}
             </p>
           </div>
         </div>

@@ -22,19 +22,6 @@ const EDITORIAL_STOP_WORDS = new Set([
   'would', 'could', 'should', 'has', 'have', 'had', 'do', 'does', 'did', 'very',
 ]);
 
-const ARABIC_MONTHS_AND_TIME_WORDS = new Set([
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'ابريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس',
-  'اغسطس', 'سبتمبر', 'أكتوبر', 'اكتوبر', 'نوفمبر', 'ديسمبر', 'كانون', 'شباط', 'آذار',
-  'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين', 'رمضان', 'شعبان', 'شوال',
-  'محرم', 'صفر', 'ربيع', 'جمادى', 'رجب', 'الأول', 'الثاني', 'الثالث', 'الرابع',
-  'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر',
-  'مليون', 'مليار', 'تريليون', 'ملايين', 'مليارات', 'آلاف', 'الاف', 'ألف', 'الف',
-  'بالمئة', 'بالمية', 'دولار', 'ريال', 'درهم', 'يورو', 'جنيه', 'دينار',
-  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
-  'september', 'october', 'november', 'december', 'million', 'billion', 'thousand',
-  'percent', 'usd', 'eur', 'sar', 'aed',
-]);
-
 const EDITORIAL_IMPACT_WORDS = new Set([
   // High-signal Arabic verbs & editorial impact words
   'غيّر', 'غير', 'أطلق', 'اطلق', 'كشف', 'يكشف', 'كشفت', 'حقق', 'يحقق', 'حققت',
@@ -65,26 +52,232 @@ const EDITORIAL_IMPACT_WORDS = new Set([
   'revolution', 'game', 'rules', 'economy', 'market', 'deal', 'first', 'biggest',
 ]);
 
+const ARABIC_INDIC_MAP: Record<string, string> = {
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+  '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+  '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+};
+
+const UNIT_WORDS: Record<string, number> = {
+  'صفر': 0,
+  'واحد': 1, 'واحدة': 1,
+  'اثنان': 2, 'اثنين': 2, 'اثنتان': 2, 'اثنتين': 2, 'تنين': 2,
+  'ثلاث': 3, 'ثلاثة': 3, 'تلات': 3, 'تلاتة': 3,
+  'أربع': 4, 'أربعة': 4, 'اربع': 4, 'اربعة': 4,
+  'خمس': 5, 'خمسة': 5,
+  'ست': 6, 'ستة': 6,
+  'سبع': 7, 'سبعة': 7,
+  'ثمان': 8, 'ثماني': 8, 'ثمانية': 8, 'تمن': 8,
+  'تسع': 9, 'تسعة': 9,
+};
+
+const TEN_WORDS: Record<string, number> = {
+  'عشرون': 20, 'عشرين': 20,
+  'ثلاثون': 30, 'ثلاثين': 30, 'تلاتين': 30,
+  'أربعون': 40, 'أربعين': 40, 'اربعون': 40, 'اربعين': 40,
+  'خمسون': 50, 'خمسين': 50,
+  'ستون': 60, 'ستين': 60,
+  'سبعون': 70, 'سبعين': 70,
+  'ثمانون': 80, 'ثمانين': 80, 'تمانين': 80,
+  'تسعون': 90, 'تسعين': 90,
+};
+
+const HUNDRED_WORDS: Record<string, number> = {
+  'مئة': 100, 'مائة': 100, 'مية': 100,
+  'مئتان': 200, 'مئتين': 200, 'مائتان': 200, 'مائتين': 200, 'ميتين': 200,
+  'ثلاثمئة': 300, 'ثلاثمائة': 300, 'تلتمية': 300,
+  'أربعمئة': 400, 'أربعمائة': 400, 'اربعمئة': 400, 'اربعمائة': 400, 'ربعمية': 400,
+  'خمسمئة': 500, 'خمسمائة': 500, 'خمسمية': 500,
+  'ستمئة': 600, 'ستمائة': 600, 'ستمية': 600,
+  'سبعمئة': 700, 'سبعمائة': 700, 'سبعمية': 700,
+  'ثمانمئة': 800, 'ثمانمائة': 800, 'ثمانيمئة': 800, 'تمنمية': 800,
+  'تسعمئة': 900, 'تسعمائة': 900, 'تسعمية': 900,
+};
+
+const THOUSAND_WORDS: Record<string, number> = {
+  'ألف': 1000, 'الف': 1000,
+  'ألفان': 2000, 'ألفين': 2000, 'الفان': 2000, 'الفين': 2000,
+};
+
+const TEEN_PREFIX_MAP: Record<string, number> = {
+  'أحد': 11, 'احد': 11, 'إحدى': 11, 'احدى': 11,
+  'اثنا': 12, 'اثني': 12, 'اثنتا': 12, 'اثنتي': 12,
+  'ثلاثة': 13, 'ثلاث': 13,
+  'أربعة': 14, 'أربع': 14, 'اربعة': 14, 'اربع': 14,
+  'خمسة': 15, 'خمس': 15,
+  'ستة': 16, 'ست': 16,
+  'سبعة': 17, 'سبع': 17,
+  'ثمانية': 18, 'ثماني': 18, 'ثمان': 18,
+  'تسعة': 19, 'تسع': 19,
+};
+
+function normalizeDigitsOnly(input: string): string {
+  return input.replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_INDIC_MAP[ch] ?? ch);
+}
+
+function splitTokenPunctuation(raw: string): { lead: string; core: string; trail: string } {
+  const m = raw.match(/^([("'«\[{]*)(.*?)([.,،؛:!?؟"')\]}»…]*)$/);
+  if (!m) return { lead: '', core: raw, trail: '' };
+  return { lead: m[1], core: m[2], trail: m[3] };
+}
+
+function stripDiacritics(s: string): string {
+  return s.replace(/[\u064B-\u065F\u0670]/g, '');
+}
+
+/**
+ * Parses a single Arabic number atom (1 or 2 tokens) starting at `idx`.
+ * Returns `{ value, consumed, isStandaloneSafe }` or null.
+ */
+function parseArabicNumberAtom(
+  cores: string[],
+  idx: number,
+  allowWawPrefix: boolean
+): { value: number; consumed: number; kind: 'thousand' | 'hundred' | 'ten' | 'teen' | 'unit'; standaloneSafe: boolean } | null {
+  if (idx >= cores.length) return null;
+  let token = stripDiacritics(cores[idx]);
+  if (!token) return null;
+  const hadWaw = allowWawPrefix && token.startsWith('و') && token.length > 2;
+  if (hadWaw) token = token.slice(1);
+  if (allowWawPrefix && !hadWaw && idx > 0) {
+    // Continuation in compound Arabic numbers almost always starts with و
+    // unless it's a bare numeral token.
+    return null;
+  }
+
+  const nextToken = idx + 1 < cores.length ? stripDiacritics(cores[idx + 1]) : '';
+
+  // 1) Two-token thousands: "ثلاثة آلاف" .. "عشرة آلاف"
+  if (nextToken === 'آلاف' || nextToken === 'الاف') {
+    const mult = token === 'عشرة' || token === 'عشر' ? 10 : UNIT_WORDS[token];
+    if (mult !== undefined && mult >= 3 && mult <= 10) {
+      return { value: mult * 1000, consumed: 2, kind: 'thousand', standaloneSafe: true };
+    }
+  }
+
+  // 2) Two-token hundreds: "ثلاث مئة", "خمس مائة"
+  if (nextToken === 'مئة' || nextToken === 'مائة' || nextToken === 'مية') {
+    const mult = UNIT_WORDS[token];
+    if (mult !== undefined && mult >= 3 && mult <= 9) {
+      return { value: mult * 100, consumed: 2, kind: 'hundred', standaloneSafe: true };
+    }
+  }
+
+  // 3) Two-token teens: "أربعة عشر", "اثني عشر", "أحد عشر", ...
+  if (nextToken === 'عشر' || nextToken === 'عشرة') {
+    const teen = TEEN_PREFIX_MAP[token];
+    if (teen !== undefined) {
+      return { value: teen, consumed: 2, kind: 'teen', standaloneSafe: true };
+    }
+  }
+
+  // 4) Single-token thousands, hundreds, tens
+  if (THOUSAND_WORDS[token] !== undefined) {
+    return { value: THOUSAND_WORDS[token], consumed: 1, kind: 'thousand', standaloneSafe: true };
+  }
+  if (HUNDRED_WORDS[token] !== undefined) {
+    return { value: HUNDRED_WORDS[token], consumed: 1, kind: 'hundred', standaloneSafe: true };
+  }
+  if (TEN_WORDS[token] !== undefined) {
+    return { value: TEN_WORDS[token], consumed: 1, kind: 'ten', standaloneSafe: true };
+  }
+
+  // 5) Standalone 10 ("عشر"/"عشرة")
+  if (token === 'عشر' || token === 'عشرة') {
+    return { value: 10, consumed: 1, kind: 'ten', standaloneSafe: true };
+  }
+
+  // 6) Units 0..9
+  if (UNIT_WORDS[token] !== undefined) {
+    const val = UNIT_WORDS[token];
+    // Avoid converting idiomatic "واحد من أهم..." unless it's part of a compound number
+    const followedByFrom = nextToken === 'من' || nextToken === 'في';
+    const standaloneSafe = !(val === 1 && !allowWawPrefix && followedByFrom);
+    return { value: val, consumed: 1, kind: 'unit', standaloneSafe };
+  }
+
+  return null;
+}
+
+/**
+ * Converts written-out Arabic number phrases and Arabic-Indic/Persian numerals
+ * into standard clear Western numerals (e.g., "أربعة عشر" -> "14", "ألفين واثني عشر" -> "2012",
+ * "ألفين وخمسة عشر" -> "2015", "ثلاثة" -> "3", "٢٠٢٦" -> "2026").
+ */
+export function normalizeEditorialNumbersInText(text: string): string {
+  const withDigits = normalizeDigitsOnly(text);
+  const rawTokens = withDigits.trim().split(/\s+/).filter(Boolean);
+  if (!rawTokens.length) return text;
+
+  const parsed = rawTokens.map(splitTokenPunctuation);
+  const cores = parsed.map((p) => p.core);
+  const out: string[] = [];
+
+  let i = 0;
+  while (i < parsed.length) {
+    const first = parseArabicNumberAtom(cores, i, false);
+    if (!first) {
+      out.push(rawTokens[i]);
+      i += 1;
+      continue;
+    }
+
+    let total = first.value;
+    let consumed = first.consumed;
+    let lastLead = parsed[i].lead;
+    let lastTrail = parsed[i + consumed - 1].trail;
+    let hasCompound = false;
+
+    // Accumulate Arabic compound parts joined by "و..." (e.g. ألفين واثني عشر -> 2012, ثلاثة وعشرين -> 23)
+    while (i + consumed < parsed.length && !lastTrail) {
+      const nextAtom = parseArabicNumberAtom(cores, i + consumed, true);
+      if (!nextAtom) break;
+
+      // Ensure valid downward/additive composition (e.g., 2000 + 12, 1000 + 900 + 5 + 80, 3 + 20)
+      const isUnitBeforeTen = total >= 1 && total <= 9 && nextAtom.kind === 'ten';
+      const isLargerFirst = total >= 100 && nextAtom.value < 1000;
+      const isHundredPlusBelow = (total % 1000) >= 100 && nextAtom.value < 100;
+      if (!isUnitBeforeTen && !isLargerFirst && !isHundredPlusBelow) {
+        break;
+      }
+
+      total += nextAtom.value;
+      consumed += nextAtom.consumed;
+      lastTrail = parsed[i + consumed - 1].trail;
+      hasCompound = true;
+    }
+
+    if (!hasCompound && !first.standaloneSafe) {
+      out.push(rawTokens[i]);
+      i += 1;
+      continue;
+    }
+
+    out.push(`${lastLead}${total}${lastTrail}`);
+    i += consumed;
+  }
+
+  return out.join(' ');
+}
+
 function stripPunctuation(raw: string): string {
   return raw.replace(/[.,،؛:!?؟"'«»()[\]{}<>…\-—_]/g, '').trim();
 }
 
 /**
  * Classifies an individual word for the Editorial News Style template:
- * - 'number': Digits (0-9, ٠-٩), dates, years, currencies, months, ordinals -> Sky Blue (#38BDF8, 1.18x)
- * - 'impact': Names, strong verbs, key nouns/impact words -> Bright Red (#FF3B30, 1.1x)
- * - 'normal': Regular words -> Pure White (#FFFFFF, 1.0x)
+ * - 'number': Digits (0-9, ٠-٩) -> Giant 3D Gradient Blue (#60A5FA -> #2563EB, 72px)
+ * - 'impact': Names, strong verbs, key nouns/impact words -> Glowing Crimson Red (#EF4444, 52px)
+ * - 'normal': Regular words -> Pure White (#FFFFFF, 46px)
  */
 export function classifyEditorialWord(rawWord: string): EditorialWordKind {
   const clean = stripPunctuation(rawWord);
   if (!clean) return 'normal';
   const lower = clean.toLowerCase();
 
-  // 1) Numbers, years, dates, percentages, Arabic-Indic digits
-  if (/[0-9٠-٩]/.test(clean) || /[%٪$€£]/.test(rawWord)) {
-    return 'number';
-  }
-  if (ARABIC_MONTHS_AND_TIME_WORDS.has(clean) || ARABIC_MONTHS_AND_TIME_WORDS.has(lower)) {
+  // 1) Actual numbers, years, dates with digits, percentages
+  if (/[0-9٠-٩۰-۹]/.test(clean)) {
     return 'number';
   }
 
@@ -155,7 +348,7 @@ export function classifyEditorialPhraseWords(
   }
 
   // Strictly cap red impact words to at most 1 per short 2-3 word slice
-  // so only ONE key word pops in red (#FF3B30, 1.1x) next to white words (or sky-blue numbers).
+  // so only ONE key word pops in red (#EF4444, 52px) next to white words (or giant gradient-blue numbers).
   let impactCount = 0;
   for (const item of result) {
     if (item.kind === 'impact') {
