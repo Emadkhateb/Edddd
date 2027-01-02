@@ -797,7 +797,8 @@ export function splitCaptionItemsForWordPop<
 export function alignCaptionsToSpeechRanges(
   segments: TimedCaptionSegment[],
   speechRanges?: { start: number; end: number }[],
-  totalDuration?: number
+  totalDuration?: number,
+  options?: { isLyrics?: boolean }
 ): TimedCaptionSegment[] {
   const validSegs = segments
     .filter(
@@ -823,27 +824,33 @@ export function alignCaptionsToSpeechRanges(
       ? totalDuration
       : Math.max(...validSegs.map((s) => s.end)) + 0.25;
 
-  const validRanges = (speechRanges || [])
-    .filter(
-      (r) =>
-        Number.isFinite(r.start) &&
-        Number.isFinite(r.end) &&
-        r.end > r.start + 0.12 &&
-        r.start < maxDur
-    )
-    .map((r) => ({
-      start: Math.max(0, r.start),
-      end: Math.min(maxDur, r.end),
-    }))
-    .sort((a, b) => a.start - b.start);
+  const isLyrics = Boolean(options?.isLyrics);
+
+  const validRanges = isLyrics
+    ? []
+    : (speechRanges || [])
+        .filter(
+          (r) =>
+            Number.isFinite(r.start) &&
+            Number.isFinite(r.end) &&
+            r.end > r.start + 0.12 &&
+            r.start < maxDur
+        )
+        .map((r) => ({
+          start: Math.max(0, r.start),
+          end: Math.min(maxDur, r.end),
+        }))
+        .sort((a, b) => a.start - b.start);
 
   if (!validRanges.length) {
     // Clamp strictly within [0, maxDur] and prevent literal overlap only
+    // (In Lyrics Mode, this preserves Gemini 2.5 Flash's exact vocal onset & sustained vocal end
+    // while leaving instrumental pauses completely caption-free.)
     const clamped: TimedCaptionSegment[] = [];
     for (let i = 0; i < validSegs.length; i++) {
       const cur = { ...validSegs[i] };
       cur.start = Math.max(0, Math.min(maxDur - 0.05, cur.start));
-      cur.end = Math.max(cur.start + 0.05, Math.min(maxDur, cur.end));
+      cur.end = Math.max(cur.start + 0.08, Math.min(maxDur, cur.end));
       if (clamped.length > 0 && clamped[clamped.length - 1].end > cur.start) {
         clamped[clamped.length - 1].end = Number(
           Math.max(clamped[clamped.length - 1].start + 0.05, cur.start).toFixed(3)
@@ -976,13 +983,13 @@ function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
         : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
     case 'lyrics':
       return isAr
-        ? 'نوع الصوت: أغنية (كلمات أغنية). ركّز على الصوت الغنائي فوق الموسيقى، وفرّغ كل شطر أو عبارة مغناة بدقة وتوقيت مطابق لبداية ونهاية الغناء دون تأليف كلمات غير موجودة.'
-        : 'Audio type: Song lyrics. Focus on sung vocals over background music, transcribing each sung line accurately with matching start/end timing.';
+        ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اربط بداية (start) كل شريحة باللحظة الدقيقة لبدء غناء المطرب لأول حرف، واربط نهاية (end) بانتهاء الغناء الفعلي مع إطالة مدة بقاء الشريحة لتغطي كامل مدّ الصوت والنغمة الممدودة في الغناء (vocal sustain) دون قطعها مبكراً.'
+        : 'Smart Lyrics Mode Sync: Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Lock each slice start to the exact millisecond the singer begins singing the phrase and extend end naturally to cover sustained sung vowels/notes until singing truly finishes.';
     case 'auto':
     default:
       return isAr
-        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية) وفرّغ الكلام المنطوق أو المغنى كما يُنطق بدقة تامة.'
-        : 'Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics) and transcribe spoken words faithfully.';
+        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية). إذا كان الصوت أغنية، تجاهل فترات الموسيقى الخالية من الغناء (Instrumental Pauses) واطل مدة الشريحة لتغطي مدّ الصوت الغنائي بدقة.'
+        : 'Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics). If audio is a song, skip pure instrumental pauses and extend end smoothly across sustained sung notes.';
   }
 }
 
@@ -1012,13 +1019,28 @@ function buildTimedTranscriptPrompt(
 ): string {
   const durHint = durationSec > 0.3 ? ` (المدة الكلية للصوت: ${durationSec.toFixed(2)} ثانية)` : '';
   const durHintEn = durationSec > 0.3 ? ` (total audio duration: ${durationSec.toFixed(2)} seconds)` : '';
+  const isLyrics = dialect === 'lyrics';
+  // In Lyrics Mode, raw RMS speechRanges include instrumental-only drums/music, so omit them
+  // and let Gemini 2.5 Flash isolate vocal entries vs instrumental pauses directly by ear.
   const rangesHint =
-    speechRanges.length > 0
+    !isLyrics && speechRanges.length > 0
       ? `\nDetected active voice energy windows (seconds): ${speechRanges
           .slice(0, 28)
           .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
           .join(', ')}. Align start and end timestamps precisely to these spoken onset/offset windows so there is zero delay and zero caption during silence.`
       : '';
+  const lyricsRulesAr = isLyrics
+    ? `\nقواعد وضع الأغاني الإلزامية (Lyrics Mode Sync):
+- اكتشف جميع فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) واتركها فارغة تماماً بدون أي شرائح.
+- اربط start باللحظة الدقيقة لبدء غناء المطرب فقط (لا تبدأ مع العزف قبل صوته).
+- مدّد وقت النهاية (end) لكل شريحة ليغطي كامل مدّ الصوت في الغناء والنبرة الممدودة (Vocal Sustain) ولا تقص الشريحة قبل انقطاع صوت المطرب.`
+    : '';
+  const lyricsRulesEn = isLyrics
+    ? `\nMandatory Song Lyrics Sync Rules:
+- Detect all instrumental-only intros, interludes, solos, and pauses with zero singing and emit NO captions during them.
+- Anchor start precisely to vocal onset when the singer starts singing (never during music-only lead-in).
+- Extend end smoothly across sustained vocals and held notes until singing stops or breathes.`
+    : '';
   const dialectLine = getDialectHint(dialect, isAr);
   const cleanCtx = (contextHint || '').trim();
   const ctxLine = cleanCtx
@@ -1029,17 +1051,17 @@ function buildTimedTranscriptPrompt(
 
   if (isAr) {
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
-${dialectLine}${ctxLine}
+${dialectLine}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
 - أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
 - كل شريحة يجب أن تحتوي على كلمتين إلى 3 كلمات كحد أقصى فقط (ممنوع 4 كلمات أو أكثر أبداً).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني أو تداخل.
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق أو الغناء الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني أو تداخل.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
 
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
-${dialectLine}${ctxLine}
+${dialectLine}${ctxLine}${lyricsRulesEn}
 Timing requirements:
 - Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
 - STRICT MAX 3 WORDS per slice (2 to 3 words ideal, NEVER 4+ words), verbatim with zero fabricated words.
@@ -1143,7 +1165,9 @@ export async function transcribeMediaUrl(
       }
       const aligned =
         Array.isArray(data.captions) && data.captions.length > 0
-          ? alignCaptionsToSpeechRanges(data.captions, effRanges, effDur)
+          ? alignCaptionsToSpeechRanges(data.captions, effRanges, effDur, {
+              isLyrics: dialect === 'lyrics',
+            })
           : buildCaptionSegmentsFromTranscript(data.text || '', effDur, effRanges, 3);
       return {
         text: data.text || aligned.map((c) => c.text).join(' ').trim(),
@@ -1203,7 +1227,9 @@ export async function transcribeMediaUrl(
                 : 0;
           const aligned =
             parsed.captions.length > 0
-              ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur)
+              ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur, {
+                  isLyrics: dialect === 'lyrics',
+                })
               : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 3);
           return {
             text: parsed.text,

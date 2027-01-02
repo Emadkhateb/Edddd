@@ -47,7 +47,9 @@ import {
   TransitionType,
 } from '../types/editor';
 import {
+  CAPTION_DIALECT_OPTIONS,
   CAPTION_OFFSET_STORAGE,
+  CaptionDialectMode,
   GEMINI_API_KEY_STORAGE,
   TimedCaptionSegment,
   analyzeAudioBuffer,
@@ -202,6 +204,7 @@ export function AiAutoEditModal({
   const [mood, setMood] = useState(moods[1]);
   const [pacing, setPacing] = useState<'fast' | 'medium' | 'cinematic'>('fast');
   const [voice, setVoice] = useState(AI_VOICES[0].id);
+  const [captionDialect, setCaptionDialect] = useState<CaptionDialectMode>('auto');
   const [showStylePanel, setShowStylePanel] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showKeyPanel, setShowKeyPanel] = useState(false);
@@ -238,6 +241,7 @@ export function AiAutoEditModal({
 
   const applyPresetToForm = (preset: AiEditPreset) => {
     setSelectedPresetId(preset.id);
+    setCaptionDialect(preset.category === 'lyrics' ? 'lyrics' : 'auto');
     setPrompt(isAr ? preset.promptAr : preset.promptEn);
     setMood(isAr ? preset.config.moodAr : preset.config.moodEn);
     setPacing(preset.config.pacing);
@@ -288,9 +292,11 @@ export function AiAutoEditModal({
         }
       } else if (initialPrompt && initialPrompt.trim()) {
         setSelectedPresetId(null);
+        setCaptionDialect(/أغنية|كلمات|طرب|lyrics|song/i.test(initialPrompt) ? 'lyrics' : 'auto');
         setPrompt(initialPrompt.trim());
       } else {
         setSelectedPresetId(null);
+        setCaptionDialect('auto');
       }
     } else {
       recRef.current?.stop();
@@ -616,6 +622,16 @@ export function AiAutoEditModal({
       }
 
       // Step 2: Run Gemini 2.5 Flash transcription AFTER computing silence cuts so timestamps match 100%
+      const activePreset = selectedPresetId
+        ? AI_EDIT_PRESETS.find((p) => p.id === selectedPresetId)
+        : null;
+      const effectiveDialect: CaptionDialectMode =
+        captionDialect !== 'auto'
+          ? captionDialect
+          : activePreset?.category === 'lyrics' || /أغنية|كلمات|طرب|lyrics|song/i.test(prompt)
+            ? 'lyrics'
+            : 'auto';
+
       if (analyzeSrc && (features.autoCaptions || features.wordByWord)) {
         const result = await transcribeMediaUrl(
           analyzeSrc,
@@ -624,7 +640,7 @@ export function AiAutoEditModal({
             setStepText(isAr ? `2/4 — ${status}` : `2/4 — ${status}`);
           },
           cleanKey,
-          'auto',
+          effectiveDialect,
           precomputedKeptRanges
         );
         realTranscript = result.text;
@@ -1504,6 +1520,24 @@ ${
               </div>
 
               <div className="pt-2.5 border-t border-white/8 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <label htmlFor="modal-caption-dialect" className="text-[#E6E8EE] font-semibold">
+                    {isAr ? 'نوع الصوت / اللهجة (التفريغ الصوتي)' : 'Audio Mode / Dialect'}
+                  </label>
+                  <select
+                    id="modal-caption-dialect"
+                    value={captionDialect}
+                    disabled={busy}
+                    onChange={(e) => setCaptionDialect(e.target.value as CaptionDialectMode)}
+                    className="h-8 px-2.5 rounded-xl bg-[#090A0F] border border-[#E2C275]/35 text-xs text-white focus:outline-none focus:border-[#E2C275]"
+                  >
+                    {CAPTION_DIALECT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {isAr ? opt.labelAr : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="flex items-center justify-between">
                   <label htmlFor="modal-caption-offset" className="text-[#E6E8EE] font-semibold">
                     {isAr ? 'إزاحة توقيت الترجمة (Caption Offset)' : 'Caption Offset'}

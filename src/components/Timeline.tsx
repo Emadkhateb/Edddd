@@ -57,6 +57,7 @@ interface TimelineProps {
   onSeek: (time: number) => void;
   onSelectClip: (id: string) => void;
   onSelectCaption: (id: string) => void;
+  onOpenCaptionQuickEdit?: (id: string) => void;
   onSplit: () => void;
   onDuplicate: () => void;
   onDeleteClip: () => void;
@@ -168,6 +169,7 @@ export function Timeline({
   onUpdateAudio2,
   onShiftAllCaptions,
   onUpdateCaption,
+  onOpenCaptionQuickEdit,
 }: TimelineProps) {
   const [syncBarOpen, setSyncBarOpen] = useState(false);
   const [syncCustomVal, setSyncCustomVal] = useState('0');
@@ -238,6 +240,20 @@ export function Timeline({
     originX: number;
     originStart: number;
   } | null>(null);
+  const [draggingCapPreview, setDraggingCapPreview] = useState<{
+    id: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const captionDragRef = useRef<{
+    id: string;
+    edge: 'move' | 'left' | 'right';
+    pointerId: number;
+    originX: number;
+    originStart: number;
+    originEnd: number;
+    moved: boolean;
+  } | null>(null);
   const hasAudio = Boolean(audio.src || audio.isAmbientSynth);
   const hasAudio2 = Boolean(audio2 && (audio2.src || audio2.isAmbientSynth));
 
@@ -292,6 +308,80 @@ export function Timeline({
       // ignore
     }
     audioDragRef.current = null;
+  };
+
+  const startCaptionTrackDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    cap: CaptionItem,
+    edge: 'move' | 'left' | 'right'
+  ) => {
+    if (captionLocked) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (edge !== 'move') {
+      onSelectCaption(cap.id);
+    }
+    captionDragRef.current = {
+      id: cap.id,
+      edge,
+      pointerId: e.pointerId,
+      originX: e.clientX,
+      originStart: cap.start,
+      originEnd: cap.end,
+      moved: false,
+    };
+    setDraggingCapPreview({ id: cap.id, start: cap.start, end: cap.end });
+  };
+
+  const moveCaptionTrackDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const d = captionDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - d.originX;
+    if (Math.abs(dx) > 4) d.moved = true;
+    const dt = dx / Math.max(8, pxPerSec);
+    const maxDur = Math.max(duration, 1);
+    const minDur = 0.25;
+    if (d.edge === 'move') {
+      const capDur = Math.max(minDur, d.originEnd - d.originStart);
+      const rawStart = Math.max(0, Math.min(Math.max(0, maxDur - capDur), d.originStart + dt));
+      const nextStart = Number((Math.abs(dx) > 6 ? snapTime(rawStart) : rawStart).toFixed(2));
+      const clampedStart = Math.max(0, Math.min(Math.max(0, maxDur - capDur), nextStart));
+      const nextEnd = Number((clampedStart + capDur).toFixed(2));
+      setDraggingCapPreview({ id: d.id, start: clampedStart, end: nextEnd });
+      onUpdateCaption?.(d.id, { start: clampedStart, end: nextEnd });
+    } else if (d.edge === 'left') {
+      const rawStart = Math.max(0, Math.min(d.originEnd - minDur, d.originStart + dt));
+      const snappedStart = Number(snapTime(rawStart).toFixed(2));
+      const nextStart = Math.max(0, Math.min(d.originEnd - minDur, snappedStart));
+      setDraggingCapPreview({ id: d.id, start: nextStart, end: d.originEnd });
+      onUpdateCaption?.(d.id, { start: nextStart });
+    } else {
+      const rawEnd = Math.min(maxDur, Math.max(d.originStart + minDur, d.originEnd + dt));
+      const snappedEnd = Number(snapTime(rawEnd).toFixed(2));
+      const nextEnd = Math.min(maxDur, Math.max(d.originStart + minDur, snappedEnd));
+      setDraggingCapPreview({ id: d.id, start: d.originStart, end: nextEnd });
+      onUpdateCaption?.(d.id, { end: nextEnd });
+    }
+  };
+
+  const endCaptionTrackDrag = (e: React.PointerEvent<HTMLElement>, cap: CaptionItem) => {
+    const d = captionDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const wasTap = !d.moved && d.edge === 'move';
+    captionDragRef.current = null;
+    setDraggingCapPreview(null);
+    if (wasTap) {
+      onSelectCaption(cap.id);
+      onSeek(cap.start + 0.05);
+      onOpenCaptionQuickEdit?.(cap.id);
+    }
   };
 
   // Auto-follow playhead smoothly while playing
@@ -684,74 +774,138 @@ export function Timeline({
         </div>
       </div>
 
-      {syncBarOpen && captions.length > 0 && (
-        <div className="px-3 py-2 bg-[#13151D] border-b border-[#E2C275]/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>{isAr ? 'تزامن مسار النصوص:' : 'Caption Sync:'}</span>
-            <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
-              {syncTotal > 0 ? `+${syncTotal.toFixed(2)}s` : `${syncTotal.toFixed(2)}s`}
-            </span>
+      {syncBarOpen && captions.length > 0 && (() => {
+        const maxDur = Math.max(duration, 1);
+        const syncTarget =
+          captions.find((c) => c.id === selectedCaptionId) ||
+          captions.find((c) => currentTime >= c.start && currentTime <= c.end) ||
+          [...captions].sort(
+            (a, b) => Math.abs(a.start - currentTime) - Math.abs(b.start - currentTime)
+          )[0] ||
+          null;
+        const setTargetStartHere = () => {
+          if (!syncTarget || !onUpdateCaption) return;
+          const t = Number(Math.max(0, Math.min(maxDur - 0.25, currentTime)).toFixed(2));
+          const nextEnd =
+            t >= syncTarget.end - 0.25
+              ? Number(Math.min(maxDur, Math.max(t + 0.4, syncTarget.end)).toFixed(2))
+              : syncTarget.end;
+          onSelectCaption(syncTarget.id);
+          onUpdateCaption(syncTarget.id, {
+            start: t,
+            ...(nextEnd !== syncTarget.end ? { end: nextEnd } : {}),
+          });
+        };
+        const setTargetEndHere = () => {
+          if (!syncTarget || !onUpdateCaption) return;
+          const t = Number(Math.max(0.25, Math.min(maxDur, currentTime)).toFixed(2));
+          const nextEnd = Number(Math.max(syncTarget.start + 0.25, t).toFixed(2));
+          onSelectCaption(syncTarget.id);
+          onUpdateCaption(syncTarget.id, { end: nextEnd });
+        };
+        return (
+          <div className="px-3 py-2 bg-[#13151D] border-b border-[#E2C275]/40 space-y-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'تزامن مسار النصوص:' : 'Caption Sync:'}</span>
+                <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
+                  {syncTotal > 0 ? `+${syncTotal.toFixed(2)}s` : `${syncTotal.toFixed(2)}s`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applySyncShift(-0.5)}
+                  className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySyncShift(0.5)}
+                  className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
+                >
+                  +0.5s
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const val = Number(syncCustomVal);
+                    if (Number.isFinite(val) && val !== 0) applySyncShift(val);
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={-10}
+                    max={10}
+                    dir="ltr"
+                    value={syncCustomVal}
+                    onChange={(e) => setSyncCustomVal(e.target.value)}
+                    className="w-16 h-6 px-1.5 rounded bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[10.5px] text-center outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-6 px-2 rounded bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px]"
+                  >
+                    {isAr ? 'تطبيق' : 'Apply'}
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  disabled={syncTotal === 0}
+                  onClick={resetSyncShift}
+                  className="h-6 px-2 rounded bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35"
+                >
+                  {isAr ? 'تصفير' : 'Reset'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncBarOpen(false)}
+                  className="w-6 h-6 rounded bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
+                  aria-label={isAr ? 'إغلاق' : 'Close'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {syncTarget && onUpdateCaption && (
+              <div className="pt-1.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[10px] text-[#98A0B3] whitespace-nowrap">
+                    {isAr ? 'الجملة المختارة:' : 'Target line:'}
+                  </span>
+                  <span dir="auto" className="text-[10.5px] font-bold text-white truncate max-w-[160px]">
+                    {syncTarget.text}
+                  </span>
+                  <span dir="ltr" className="text-[10px] font-mono tabular-nums text-[#E2C275] whitespace-nowrap">
+                    ({syncTarget.start.toFixed(2)}s–{syncTarget.end.toFixed(2)}s)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={setTargetStartHere}
+                    className="h-6 px-2.5 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? 'بداية الجملة هنا' : 'Set Start Here'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={setTargetEndHere}
+                    className="h-6 px-2.5 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? 'نهاية الجملة هنا' : 'Set End Here'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => applySyncShift(-0.5)}
-              className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
-            >
-              -0.5s
-            </button>
-            <button
-              type="button"
-              onClick={() => applySyncShift(0.5)}
-              className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
-            >
-              +0.5s
-            </button>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const val = Number(syncCustomVal);
-                if (Number.isFinite(val) && val !== 0) applySyncShift(val);
-              }}
-              className="flex items-center gap-1"
-            >
-              <input
-                type="number"
-                step="0.05"
-                min={-10}
-                max={10}
-                dir="ltr"
-                value={syncCustomVal}
-                onChange={(e) => setSyncCustomVal(e.target.value)}
-                className="w-16 h-6 px-1.5 rounded bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[10.5px] text-center outline-none"
-              />
-              <button
-                type="submit"
-                className="h-6 px-2 rounded bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px]"
-              >
-                {isAr ? 'تطبيق' : 'Apply'}
-              </button>
-            </form>
-            <button
-              type="button"
-              disabled={syncTotal === 0}
-              onClick={resetSyncShift}
-              className="h-6 px-2 rounded bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35"
-            >
-              {isAr ? 'تصفير' : 'Reset'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSyncBarOpen(false)}
-              className="w-6 h-6 rounded bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
-              aria-label={isAr ? 'إغلاق' : 'Close'}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Multi-Track Headers + Classic Horizontal Scrollable Tracks */}
       <div className="flex">
@@ -1147,24 +1301,33 @@ export function Timeline({
               {captionVisible &&
                 captions.map((cap) => {
                   const isSelected = cap.id === selectedCaptionId;
+                  const isDraggingThis = draggingCapPreview?.id === cap.id;
                   const hasCustom = Boolean(cap.templateId) || cap.sfxId !== undefined;
-                  const widthPx = Math.max(42, (cap.end - cap.start) * pxPerSec);
+                  const widthPx = Math.max(46, (cap.end - cap.start) * pxPerSec);
                   return (
-                    <button
+                    <div
                       key={cap.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectCaption(cap.id);
-                        onSeek(cap.start + 0.05);
-                      }}
-                      className={`absolute top-1.5 bottom-1.5 rounded-sm px-2 text-left overflow-hidden flex flex-col justify-center border transition-colors ${
+                      onPointerDown={(e) => startCaptionTrackDrag(e, cap, 'move')}
+                      onPointerMove={moveCaptionTrackDrag}
+                      onPointerUp={(e) => endCaptionTrackDrag(e, cap)}
+                      onPointerCancel={(e) => endCaptionTrackDrag(e, cap)}
+                      title={`${cap.text} (${cap.start.toFixed(2)}s – ${cap.end.toFixed(2)}s)`}
+                      className={`group absolute top-1 bottom-1 rounded-[5px] px-3.5 text-left overflow-visible flex flex-col justify-center border select-none touch-none cursor-grab active:cursor-grabbing transition-colors ${
                         isSelected
-                          ? 'bg-[#699846] border-[#E88224] text-[#111419]'
-                          : 'bg-[#5B843D] border-[#7AA858] text-[#F1F5F9] hover:brightness-110'
+                          ? 'bg-[#3A2E75] border-[#E2C275] ring-1 ring-[#E2C275]/75 text-white z-20'
+                          : 'bg-[#5B843D] border-[#7AA858] text-[#F1F5F9] hover:border-[#E2C275]/80 hover:brightness-110'
                       }`}
                       style={{ left: cap.start * pxPerSec, width: widthPx }}
                     >
-                      <span className="flex items-center gap-1 w-full min-w-0">
+                      {isDraggingThis && draggingCapPreview && (
+                        <span
+                          dir="ltr"
+                          className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275] text-[9px] font-mono tabular-nums text-[#E2C275] whitespace-nowrap shadow-md z-30"
+                        >
+                          {draggingCapPreview.start.toFixed(2)}s–{draggingCapPreview.end.toFixed(2)}s
+                        </span>
+                      )}
+                      <span className="flex items-center gap-1 w-full min-w-0 pointer-events-none">
                         {hasCustom && (
                           <span
                             className="w-1.5 h-1.5 rounded-full bg-[#FACC15] shrink-0"
@@ -1175,8 +1338,38 @@ export function Timeline({
                           {cap.text}
                         </span>
                       </span>
-                      <span className="h-[2px] w-full bg-[#244E9C]/80 mt-0.5 rounded-full" />
-                    </button>
+                      <span className="h-[2px] w-full bg-[#E2C275]/45 mt-0.5 rounded-full pointer-events-none" />
+                      {/* Prominent Gold Left Trim Handle (adjusts start) */}
+                      <span
+                        onPointerDown={(e) => startCaptionTrackDrag(e, cap, 'left')}
+                        onPointerMove={moveCaptionTrackDrag}
+                        onPointerUp={(e) => endCaptionTrackDrag(e, cap)}
+                        onPointerCancel={(e) => endCaptionTrackDrag(e, cap)}
+                        aria-label={isAr ? 'تعديل وقت البداية' : 'Trim caption start'}
+                        className={`absolute -inset-y-[1px] -left-[2px] w-3 rounded-l-[5px] cursor-ew-resize touch-none flex items-center justify-center transition-colors ${
+                          isSelected
+                            ? 'bg-[#E2C275] shadow-[0_0_8px_rgba(226,194,117,0.55)]'
+                            : 'bg-[#E2C275]/40 opacity-75 group-hover:opacity-100 group-hover:bg-[#E2C275]'
+                        }`}
+                      >
+                        <span className="w-[1.5px] h-3.5 rounded-full bg-[#090A0F]/85 pointer-events-none" />
+                      </span>
+                      {/* Prominent Gold Right Trim Handle (adjusts end) */}
+                      <span
+                        onPointerDown={(e) => startCaptionTrackDrag(e, cap, 'right')}
+                        onPointerMove={moveCaptionTrackDrag}
+                        onPointerUp={(e) => endCaptionTrackDrag(e, cap)}
+                        onPointerCancel={(e) => endCaptionTrackDrag(e, cap)}
+                        aria-label={isAr ? 'تعديل وقت النهاية' : 'Trim caption end'}
+                        className={`absolute -inset-y-[1px] -right-[2px] w-3 rounded-r-[5px] cursor-ew-resize touch-none flex items-center justify-center transition-colors ${
+                          isSelected
+                            ? 'bg-[#E2C275] shadow-[0_0_8px_rgba(226,194,117,0.55)]'
+                            : 'bg-[#E2C275]/40 opacity-75 group-hover:opacity-100 group-hover:bg-[#E2C275]'
+                        }`}
+                      >
+                        <span className="w-[1.5px] h-3.5 rounded-full bg-[#090A0F]/85 pointer-events-none" />
+                      </span>
+                    </div>
                   );
                 })}
             </div>

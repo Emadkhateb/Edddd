@@ -414,6 +414,11 @@ export function EditorWorkspace({
     originX: number;
     originStart: number;
   } | null>(null);
+  const [draggingCapPreview, setDraggingCapPreview] = useState<{
+    id: string;
+    start: number;
+    end: number;
+  } | null>(null);
   const captionDragRef = useRef<{
     id: string;
     edge: 'move' | 'left' | 'right';
@@ -1091,6 +1096,10 @@ export function EditorWorkspace({
   ) => {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (edge !== 'move') {
+      pauseMediaForTextEdit();
+      onSelectCaption(cap.id);
+    }
     captionDragRef.current = {
       id: cap.id,
       edge,
@@ -1100,6 +1109,7 @@ export function EditorWorkspace({
       originEnd: cap.end,
       moved: false,
     };
+    setDraggingCapPreview({ id: cap.id, start: cap.start, end: cap.end });
   };
 
   const moveCaptionBarDrag = (e: React.PointerEvent<HTMLElement>) => {
@@ -1109,29 +1119,33 @@ export function EditorWorkspace({
     const dx = e.clientX - drag.originX;
     if (Math.abs(dx) > 4) drag.moved = true;
     const dt = dx / Math.max(8, pxPerSec);
-    const minDur = 0.35;
+    const minDur = 0.25;
     if (drag.edge === 'move') {
       const capDur = Math.max(minDur, drag.originEnd - drag.originStart);
       const nextStart = Math.max(
         0,
         Math.min(Math.max(0, safeDuration - capDur), drag.originStart + dt)
       );
-      onUpdateCaption(drag.id, {
-        start: Number(nextStart.toFixed(2)),
-        end: Number((nextStart + capDur).toFixed(2)),
-      });
+      const s = Number(nextStart.toFixed(2));
+      const en = Number((nextStart + capDur).toFixed(2));
+      setDraggingCapPreview({ id: drag.id, start: s, end: en });
+      onUpdateCaption(drag.id, { start: s, end: en });
     } else if (drag.edge === 'left') {
       const nextStart = Math.max(
         0,
         Math.min(drag.originEnd - minDur, drag.originStart + dt)
       );
-      onUpdateCaption(drag.id, { start: Number(nextStart.toFixed(2)) });
+      const s = Number(nextStart.toFixed(2));
+      setDraggingCapPreview({ id: drag.id, start: s, end: drag.originEnd });
+      onUpdateCaption(drag.id, { start: s });
     } else {
       const nextEnd = Math.min(
         safeDuration,
         Math.max(drag.originStart + minDur, drag.originEnd + dt)
       );
-      onUpdateCaption(drag.id, { end: Number(nextEnd.toFixed(2)) });
+      const en = Number(nextEnd.toFixed(2));
+      setDraggingCapPreview({ id: drag.id, start: drag.originStart, end: en });
+      onUpdateCaption(drag.id, { end: en });
     }
   };
 
@@ -1146,6 +1160,7 @@ export function EditorWorkspace({
     }
     const wasTap = !drag.moved && drag.edge === 'move';
     captionDragRef.current = null;
+    setDraggingCapPreview(null);
     if (wasTap) {
       pauseMediaForTextEdit();
       onSelectCaption(cap.id);
@@ -1677,80 +1692,143 @@ export function EditorWorkspace({
         </div>
       </div>
 
-      {/* Inline Caption Sync Bar (shift all captions earlier/later in seconds) */}
-      {captionSyncOpen && project.captions.length > 0 && (
-        <div className="shrink-0 bg-[#13151D] border-t border-[#E2C275]/45 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>{isAr ? 'ضبط تزامن جميع الترجمات' : 'Shift all captions'}</span>
-            <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
-              {syncDeltaTotal > 0 ? `+${syncDeltaTotal.toFixed(2)}s` : `${syncDeltaTotal.toFixed(2)}s`}
-            </span>
+      {/* Inline Caption Sync Bar (shift all captions + Set Start / Set End at playhead) */}
+      {captionSyncOpen && project.captions.length > 0 && (() => {
+        const syncTarget =
+          project.captions.find((c) => c.id === selectedCaptionId) ||
+          project.captions.find((c) => currentTime >= c.start && currentTime <= c.end) ||
+          [...project.captions].sort(
+            (a, b) => Math.abs(a.start - currentTime) - Math.abs(b.start - currentTime)
+          )[0] ||
+          null;
+        const setTargetStartHere = () => {
+          if (!syncTarget) return;
+          const t = Number(Math.max(0, Math.min(safeDuration - 0.25, currentTime)).toFixed(2));
+          const nextEnd =
+            t >= syncTarget.end - 0.25
+              ? Number(Math.min(safeDuration, Math.max(t + 0.4, syncTarget.end)).toFixed(2))
+              : syncTarget.end;
+          onSelectCaption(syncTarget.id);
+          onUpdateCaption(syncTarget.id, {
+            start: t,
+            ...(nextEnd !== syncTarget.end ? { end: nextEnd } : {}),
+          });
+        };
+        const setTargetEndHere = () => {
+          if (!syncTarget) return;
+          const t = Number(Math.max(0.25, Math.min(safeDuration, currentTime)).toFixed(2));
+          const nextEnd = Number(Math.max(syncTarget.start + 0.25, t).toFixed(2));
+          onSelectCaption(syncTarget.id);
+          onUpdateCaption(syncTarget.id, { end: nextEnd });
+        };
+        return (
+          <div className="shrink-0 bg-[#13151D] border-t border-[#E2C275]/45 px-3 py-2 space-y-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'ضبط تزامن جميع الترجمات' : 'Shift all captions'}</span>
+                <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
+                  {syncDeltaTotal > 0 ? `+${syncDeltaTotal.toFixed(2)}s` : `${syncDeltaTotal.toFixed(2)}s`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyCaptionSyncDelta(-0.5)}
+                  className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
+                  title={isAr ? 'تقديم الترجمة نصف ثانية' : 'Shift 0.5s earlier'}
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCaptionSyncDelta(0.5)}
+                  className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
+                  title={isAr ? 'تأخير الترجمة نصف ثانية' : 'Shift 0.5s later'}
+                >
+                  +0.5s
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const val = Number(syncCustomInput);
+                    if (Number.isFinite(val) && val !== 0) {
+                      applyCaptionSyncDelta(val);
+                    }
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={-10}
+                    max={10}
+                    dir="ltr"
+                    value={syncCustomInput}
+                    onChange={(e) => setSyncCustomInput(e.target.value)}
+                    aria-label={isAr ? 'مقدار الإزاحة بالثواني' : 'Offset in seconds'}
+                    className="w-16 h-7 px-1.5 rounded-md bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[11px] text-center outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-7 px-2 rounded-md bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px] transition-colors"
+                  >
+                    {isAr ? 'تطبيق' : 'Apply'}
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  onClick={resetCaptionSync}
+                  disabled={syncDeltaTotal === 0}
+                  className="h-7 px-2 rounded-md bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+                >
+                  {isAr ? 'تصفير' : 'Reset'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCaptionSyncOpen(false)}
+                  className="w-7 h-7 rounded-md bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
+                  aria-label={isAr ? 'إغلاق' : 'Close'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {syncTarget && (
+              <div className="pt-1.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[10.5px] text-[#98A0B3] whitespace-nowrap">
+                    {isAr ? 'الشريحة النشطة:' : 'Target line:'}
+                  </span>
+                  <span dir="auto" className="text-[11px] font-bold text-white truncate max-w-[140px]">
+                    {syncTarget.text}
+                  </span>
+                  <span dir="ltr" className="text-[10px] font-mono tabular-nums text-[#E2C275] whitespace-nowrap">
+                    ({syncTarget.start.toFixed(2)}s–{syncTarget.end.toFixed(2)}s)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={setTargetStartHere}
+                    className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? 'بداية الجملة هنا' : 'Set Start Here'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={setTargetEndHere}
+                    className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? 'نهاية الجملة هنا' : 'Set End Here'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => applyCaptionSyncDelta(-0.5)}
-              className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
-              title={isAr ? 'تقديم الترجمة نصف ثانية' : 'Shift 0.5s earlier'}
-            >
-              -0.5s
-            </button>
-            <button
-              type="button"
-              onClick={() => applyCaptionSyncDelta(0.5)}
-              className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
-              title={isAr ? 'تأخير الترجمة نصف ثانية' : 'Shift 0.5s later'}
-            >
-              +0.5s
-            </button>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const val = Number(syncCustomInput);
-                if (Number.isFinite(val) && val !== 0) {
-                  applyCaptionSyncDelta(val);
-                }
-              }}
-              className="flex items-center gap-1"
-            >
-              <input
-                type="number"
-                step="0.05"
-                min={-10}
-                max={10}
-                dir="ltr"
-                value={syncCustomInput}
-                onChange={(e) => setSyncCustomInput(e.target.value)}
-                aria-label={isAr ? 'مقدار الإزاحة بالثواني' : 'Offset in seconds'}
-                className="w-16 h-7 px-1.5 rounded-md bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[11px] text-center outline-none"
-              />
-              <button
-                type="submit"
-                className="h-7 px-2 rounded-md bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px] transition-colors"
-              >
-                {isAr ? 'تطبيق' : 'Apply'}
-              </button>
-            </form>
-            <button
-              type="button"
-              onClick={resetCaptionSync}
-              disabled={syncDeltaTotal === 0}
-              className="h-7 px-2 rounded-md bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35 transition-colors"
-            >
-              {isAr ? 'تصفير' : 'Reset'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCaptionSyncOpen(false)}
-              className="w-7 h-7 rounded-md bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
-              aria-label={isAr ? 'إغلاق' : 'Close'}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Visual Multi-Track Timeline (Video + Gold Waveform, Text/Captions, Audio/SFX) */}
       <div className="shrink-0 bg-[#0D0F16] border-t border-white/[0.08] relative">
@@ -2175,7 +2253,7 @@ export function EditorWorkspace({
                   ))}
                 </div>
 
-                {/* LANE 2: Real Text & Captions Track (Dark Blue/Purple Draggable & Resizable Bars) */}
+                {/* LANE 2: Real Text & Captions Track (Dark Blue/Purple Draggable & Gold Trim Bars) */}
                 <div className="h-10 border-b border-white/[0.06] bg-[#101322] relative">
                   {project.captions.length === 0 ? (
                     <button
@@ -2193,10 +2271,11 @@ export function EditorWorkspace({
                     project.captions.map((cap) => {
                       const leftPct = (cap.start / safeDuration) * 100;
                       const widthPct = Math.max(
-                        2.5,
+                        3.2,
                         ((cap.end - cap.start) / safeDuration) * 100
                       );
                       const isSelCap = cap.id === selectedCaptionId;
+                      const isDraggingThis = draggingCapPreview?.id === cap.id;
                       return (
                         <div
                           key={cap.id}
@@ -2204,33 +2283,58 @@ export function EditorWorkspace({
                           onPointerMove={moveCaptionBarDrag}
                           onPointerUp={(e) => endCaptionBarDrag(e, cap)}
                           onPointerCancel={(e) => endCaptionBarDrag(e, cap)}
-                          title={cap.text}
+                          title={`${cap.text} (${cap.start.toFixed(2)}s – ${cap.end.toFixed(2)}s)`}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          className={`absolute top-1.5 bottom-1.5 rounded-[5px] border px-2 flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                          className={`group absolute top-1 bottom-1 rounded-[5px] border px-3 flex items-center overflow-visible cursor-grab active:cursor-grabbing touch-none transition-colors ${
                             isSelCap
-                              ? 'bg-[#3A2E75] border-[#E2C275] ring-1 ring-[#E2C275]/60 text-white z-20'
-                              : 'bg-[#22284B]/95 border-[#6366F1]/60 hover:border-[#A5B4FC] text-[#EEF2FF]'
+                              ? 'bg-[#3A2E75] border-[#E2C275] ring-1 ring-[#E2C275]/75 text-white z-20'
+                              : 'bg-[#22284B]/95 border-[#6366F1]/60 hover:border-[#E2C275]/80 text-[#EEF2FF]'
                           }`}
                         >
+                          {isDraggingThis && draggingCapPreview && (
+                            <span
+                              dir="ltr"
+                              className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275] text-[9px] font-mono tabular-nums text-[#E2C275] whitespace-nowrap shadow-md z-30"
+                            >
+                              {draggingCapPreview.start.toFixed(2)}s–{draggingCapPreview.end.toFixed(2)}s
+                            </span>
+                          )}
                           <span
                             dir="auto"
-                            className="text-[10px] font-bold truncate pointer-events-none leading-none"
+                            className="text-[10px] font-bold truncate pointer-events-none leading-none flex-1 text-center"
                           >
                             {cap.text}
                           </span>
-                          {/* Left/Right Trim Handles */}
+                          {/* Prominent Gold Left Trim Handle (adjusts start) */}
                           <span
                             onPointerDown={(e) => startCaptionBarDrag(e, cap, 'left')}
                             onPointerMove={moveCaptionBarDrag}
                             onPointerUp={(e) => endCaptionBarDrag(e, cap)}
-                            className="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-[#E2C275]/80 touch-none"
-                          />
+                            onPointerCancel={(e) => endCaptionBarDrag(e, cap)}
+                            aria-label={isAr ? 'تعديل وقت البداية' : 'Trim caption start'}
+                            className={`absolute -inset-y-[1px] -left-[2px] w-3 rounded-l-[5px] cursor-ew-resize touch-none flex items-center justify-center transition-colors ${
+                              isSelCap
+                                ? 'bg-[#E2C275] shadow-[0_0_8px_rgba(226,194,117,0.55)]'
+                                : 'bg-[#E2C275]/35 opacity-70 group-hover:opacity-100 group-hover:bg-[#E2C275]/90'
+                            }`}
+                          >
+                            <span className="w-[1.5px] h-3 rounded-full bg-[#090A0F]/85 pointer-events-none" />
+                          </span>
+                          {/* Prominent Gold Right Trim Handle (adjusts end) */}
                           <span
                             onPointerDown={(e) => startCaptionBarDrag(e, cap, 'right')}
                             onPointerMove={moveCaptionBarDrag}
                             onPointerUp={(e) => endCaptionBarDrag(e, cap)}
-                            className="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-[#E2C275]/80 touch-none"
-                          />
+                            onPointerCancel={(e) => endCaptionBarDrag(e, cap)}
+                            aria-label={isAr ? 'تعديل وقت النهاية' : 'Trim caption end'}
+                            className={`absolute -inset-y-[1px] -right-[2px] w-3 rounded-r-[5px] cursor-ew-resize touch-none flex items-center justify-center transition-colors ${
+                              isSelCap
+                                ? 'bg-[#E2C275] shadow-[0_0_8px_rgba(226,194,117,0.55)]'
+                                : 'bg-[#E2C275]/35 opacity-70 group-hover:opacity-100 group-hover:bg-[#E2C275]/90'
+                            }`}
+                          >
+                            <span className="w-[1.5px] h-3 rounded-full bg-[#090A0F]/85 pointer-events-none" />
+                          </span>
                         </div>
                       );
                     })
@@ -2919,6 +3023,10 @@ export function EditorWorkspace({
                 onSelectCaption(null);
               }}
               onSelectCaption={(id) => {
+                pauseMediaForTextEdit();
+                onSelectCaption(id);
+              }}
+              onOpenCaptionQuickEdit={(id) => {
                 openQuickEditCaption(id);
               }}
               onShiftAllCaptions={onShiftAllCaptions}
@@ -3029,6 +3137,8 @@ export function EditorWorkspace({
           const idx = ordered.findIndex((c) => c.id === quickEditCaptionId);
           return idx >= 0 ? idx + 1 : undefined;
         })()}
+        currentTime={currentTime}
+        totalDuration={safeDuration}
         globalSfx={project.captionSfx}
         locale={locale}
         onClose={() => setQuickEditCaptionId(null)}

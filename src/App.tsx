@@ -5781,6 +5781,7 @@ export default function App() {
         <CaptionsView
           captions={project.captions}
           currentTime={currentTime}
+          duration={duration}
           selectedCaptionId={selectedCaptionId}
           locale={locale}
           captionSfx={project.captionSfx}

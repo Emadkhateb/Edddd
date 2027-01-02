@@ -859,6 +859,43 @@ export function CaptionsBottomSheet({
                       }
                       className="w-full h-9 px-3 rounded-lg bg-[#090A0F] border border-white/10 text-xs text-white focus:outline-none focus:border-[#E2C275]"
                     />
+
+                    {(cap.id === selectedCaptionId || isActive) && (
+                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const t = Number(Math.max(0, currentTime).toFixed(2));
+                            const nextEnd =
+                              t >= cap.end - 0.25
+                                ? Number(Math.max(t + 0.4, cap.end).toFixed(2))
+                                : cap.end;
+                            onSelectCaption(cap.id);
+                            onUpdateCaption(cap.id, {
+                              start: t,
+                              ...(nextEnd !== cap.end ? { end: nextEnd } : {}),
+                            });
+                          }}
+                          className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                        >
+                          {isAr ? 'بداية الجملة هنا' : 'Set Start Here'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const t = Number(Math.max(0.25, currentTime).toFixed(2));
+                            const nextEnd = Number(Math.max(cap.start + 0.25, t).toFixed(2));
+                            onSelectCaption(cap.id);
+                            onUpdateCaption(cap.id, { end: nextEnd });
+                          }}
+                          className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                        >
+                          {isAr ? 'نهاية الجملة هنا' : 'Set End Here'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

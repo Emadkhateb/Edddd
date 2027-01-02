@@ -42,6 +42,7 @@ import { CaptionTemplatePreview } from './CaptionTemplatePreview';
 interface CaptionsViewProps {
   captions: CaptionItem[];
   currentTime: number;
+  duration?: number;
   selectedCaptionId: string | null;
   locale: Locale;
   captionSfx?: CaptionSfxSettings;
@@ -77,6 +78,7 @@ interface CaptionsViewProps {
 export function CaptionsView({
   captions,
   currentTime,
+  duration = 0,
   selectedCaptionId,
   locale,
   captionSfx,
@@ -364,6 +366,14 @@ export function CaptionsView({
                 );
               })}
             </div>
+
+            {dialect === 'lyrics' && (
+              <div className="px-3 py-2 rounded-lg bg-[#E2C275]/10 border border-[#E2C275]/35 text-[11px] text-[#FDE68A] leading-relaxed">
+                {isAr
+                  ? '🎵 وضع الأغاني الذكي (Lyrics Mode Sync): يكشف Gemini 2.5 Flash فترات الموسيقى الصامتة (Instrumental Pauses) ويتجاهلها تلقائياً، ويربط بداية ونهاية كل شريحة بلحظة غناء المطرب مع إطالة المدة لتغطي مدّ الصوت.'
+                  : '🎵 Smart Lyrics Mode Sync: Gemini 2.5 Flash automatically skips instrumental-only pauses and extends caption timing through sustained sung vocals.'}
+              </div>
+            )}
 
             <div className="pt-1 space-y-1">
               <label
@@ -998,6 +1008,40 @@ export function CaptionsView({
                         }
                         className="w-20 bg-[#090A0F] text-[#E6EDF3] text-xs font-mono tabular-nums px-2 py-1 rounded border border-[rgba(148,163,184,0.16)]"
                       />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const maxDur = Math.max(duration || 0, cap.end, currentTime + 1, 1);
+                          const t = Number(Math.max(0, Math.min(maxDur - 0.25, currentTime)).toFixed(2));
+                          const nextEnd =
+                            t >= cap.end - 0.25
+                              ? Number(Math.min(maxDur, Math.max(t + 0.4, cap.end)).toFixed(2))
+                              : cap.end;
+                          onSelectCaption(cap.id);
+                          onUpdateCaption(cap.id, {
+                            start: t,
+                            ...(nextEnd !== cap.end ? { end: nextEnd } : {}),
+                          });
+                        }}
+                        className="h-7 px-2 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-bold whitespace-nowrap transition-colors"
+                      >
+                        {isAr ? 'بداية الجملة هنا' : 'Set Start Here'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const maxDur = Math.max(duration || 0, cap.end, currentTime + 1, 1);
+                          const t = Number(Math.max(0.25, Math.min(maxDur, currentTime)).toFixed(2));
+                          const nextEnd = Number(Math.max(cap.start + 0.25, t).toFixed(2));
+                          onSelectCaption(cap.id);
+                          onUpdateCaption(cap.id, { end: nextEnd });
+                        }}
+                        className="h-7 px-2 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-bold whitespace-nowrap transition-colors"
+                      >
+                        {isAr ? 'نهاية الجملة هنا' : 'Set End Here'}
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1194,6 +1238,8 @@ export function CaptionsView({
           const idx = sorted.findIndex((c) => c.id === quickEditCaptionId);
           return idx >= 0 ? idx + 1 : undefined;
         })()}
+        currentTime={currentTime}
+        totalDuration={duration}
         globalSfx={captionSfx}
         locale={locale}
         onClose={() => setQuickEditCaptionId(null)}

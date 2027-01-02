@@ -726,41 +726,54 @@ app.post(
       const precisionSystemPrompt = isAr
         ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام مباشرة إلى شرائح قصيرة تتكون كل شريحة من كلمتين إلى 3 كلمات كحد أقصى، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً للحظة نطق كل 3 كلمات.'
         : 'You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. Split speech directly into short slices of 2 to 3 words maximum (NEVER 4+ words), and return strictly a JSON Array containing start, end (decimal seconds matching exact speech onset/offset), and text.';
-      const dialectHint =
-        dialect === 'lyrics'
-          ? 'نوع الصوت: أغنية (كلمات أغنية)؛ فرّغ كل شطر مغنى بدقة فوق الموسيقى دون تأليف كلمات.'
-          : dialect === 'msa'
-            ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
-            : dialect === 'levantine'
-              ? 'اللهجة المستهدفة: شامية / لبنانية كما تُنطق.'
-              : dialect === 'egyptian'
-                ? 'اللهجة المستهدفة: مصرية كما تُنطق.'
-                : dialect === 'gulf'
-                  ? 'اللهجة المستهدفة: خليجية كما تُنطق.'
-                  : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، شامية، مصرية، خليجية، أو كلمات أغنية).';
+      const isLyrics = dialect === 'lyrics';
+      const dialectHint = isLyrics
+        ? isAr
+          ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اربط start باللحظة الدقيقة لبدء الغناء، وأطِل نهاية الشريحة (end) لتغطي مدّ الصوت والنغمة الممدودة في الغناء حتى ينتهي صوت المطرب فعلياً.'
+          : 'Smart Lyrics Mode Sync: Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Lock start to exact vocal onset and extend end through sustained sung notes/vibrato until singing stops.'
+        : dialect === 'msa'
+          ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
+          : dialect === 'levantine'
+            ? 'اللهجة المستهدفة: شامية / لبنانية كما تُنطق.'
+            : dialect === 'egyptian'
+              ? 'اللهجة المستهدفة: مصرية كما تُنطق.'
+              : dialect === 'gulf'
+                ? 'اللهجة المستهدفة: خليجية كما تُنطق.'
+                : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، شامية، مصرية، خليجية، أو كلمات أغنية — وإذا كانت أغنية فتجاهل الفواصل الموسيقية وأطِل مدة الشريحة لتغطي مدّ الصوت المغنّى).';
       const ctxLine = contextHint
         ? isAr
           ? `\nموضوع الفيديو / كلمات مفتاحية (لزيادة دقة الأسماء والمصطلحات): ${contextHint}`
           : `\nVideo context / keywords hint: ${contextHint}`
         : '';
       const rangesHint =
-        pcm.speechRanges.length > 0
+        !isLyrics && pcm.speechRanges.length > 0
           ? `\nActive voice windows (seconds): ${pcm.speechRanges
               .slice(0, 28)
               .map((r) => `[${r.start.toFixed(2)}-${r.end.toFixed(2)}]`)
               .join(', ')}. Align start and end timestamps precisely to these spoken onset/offset windows with zero delay.`
           : '';
+      const lyricsRulesAr = isLyrics
+        ? `\nقواعد وضع الأغاني الإلزامية (Lyrics Mode Sync):
+- ممنوع وضع أي شريحة أثناء العزف الموسيقي أو المقدمات والفواصل الخالية من الغناء (Instrumental Pauses).
+- اربط start بلحظة دخول صوت المطرب فقط، ويمتد end ليغطي مدّ الصوت في الغناء والنبرة الممدودة بالكامل دون قطع مبكر.`
+        : '';
+      const lyricsRulesEn = isLyrics
+        ? `\nMandatory Lyrics Sync Rules:
+- Skip instrumental-only pauses completely (emit zero slices during music breaks).
+- Anchor start to exact vocal entry and extend end to cover full vocal sustain/held notes.`
+        : '';
 
       const promptText = isAr
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
-${dialectHint}${ctxLine}
+${dialectHint}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
 - كل شريحة يجب أن تحتوي على كلمتين إلى 3 كلمات كحد أقصى فقط (ممنوع 4 كلمات أو أكثر أبداً).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني.
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق أو الغناء الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
 - أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
-        : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).${ctxLine}
-Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. STRICT MAX 3 WORDS per slice (2 to 3 words ideal) with exact decimal start/end timestamps matching speech onset with zero drift.${rangesHint}`;
+        : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).
+${dialectHint}${ctxLine}${lyricsRulesEn}
+Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. STRICT MAX 3 WORDS per slice (2 to 3 words ideal) with exact decimal start/end timestamps matching speech/vocal onset and offset with zero drift.${rangesHint}`;
 
       const schema = {
         type: 'array',

@@ -4,6 +4,7 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Check,
+  Clock,
   Palette,
   Play,
   Sparkles,
@@ -51,6 +52,8 @@ export interface CaptionApplyAllExtras {
 interface CaptionQuickEditSheetProps {
   caption: CaptionItem | null;
   lineNumber?: number;
+  currentTime?: number;
+  totalDuration?: number;
   globalSfx?: CaptionSfxSettings;
   locale: Locale;
   onClose: () => void;
@@ -72,6 +75,8 @@ interface CaptionQuickEditSheetProps {
 export function CaptionQuickEditSheet({
   caption,
   lineNumber,
+  currentTime = 0,
+  totalDuration,
   globalSfx,
   locale,
   onClose,
@@ -236,6 +241,65 @@ export function CaptionQuickEditSheet({
               className="w-full px-3 py-2 rounded-xl bg-[#090A0F] border border-white/12 focus:border-[#E2C275] focus:outline-none text-sm text-white resize-none leading-relaxed"
             />
           </div>
+
+          {/* Playhead Start / End Timing Controls (for Songs & Vocal Sustain) */}
+          {(() => {
+            const safeMaxDur = Math.max(totalDuration || 0, caption.end, currentTime + 1, 1);
+            const handleSetStartAtPlayhead = () => {
+              const t = Number(Math.max(0, Math.min(safeMaxDur - 0.25, currentTime)).toFixed(2));
+              const nextEnd =
+                t >= caption.end - 0.25
+                  ? Number(Math.min(safeMaxDur, Math.max(t + 0.4, caption.end)).toFixed(2))
+                  : caption.end;
+              onApplySingle(caption.id, {
+                start: t,
+                ...(nextEnd !== caption.end ? { end: nextEnd } : {}),
+              });
+            };
+            const handleSetEndAtPlayhead = () => {
+              const t = Number(Math.max(0.25, Math.min(safeMaxDur, currentTime)).toFixed(2));
+              const nextEnd = Number(Math.max(caption.start + 0.25, t).toFixed(2));
+              onApplySingle(caption.id, { end: nextEnd });
+            };
+            return (
+              <div className="rounded-2xl p-3 bg-[#131620] border border-[#E2C275]/30 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#E2C275] inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr
+                        ? '⏱️ تثبيت بداية / نهاية الجملة عند المؤشر'
+                        : '⏱️ Set Start / End at Playhead'}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
+                    <span className="px-2 py-0.5 rounded bg-[#090A0F] border border-white/10 text-[#98A0B3]">
+                      {isAr ? 'المؤشر:' : 'Now:'} {currentTime.toFixed(2)}s
+                    </span>
+                    <span dir="ltr" className="px-2 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
+                      {caption.start.toFixed(2)}s → {caption.end.toFixed(2)}s
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSetStartAtPlayhead}
+                    className="h-9 px-3 rounded-xl bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+                  >
+                    {isAr ? 'بداية الجملة هنا' : 'Set Start Here'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSetEndAtPlayhead}
+                    className="h-9 px-3 rounded-xl bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+                  >
+                    {isAr ? 'نهاية الجملة هنا' : 'Set End Here'}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Template Picker (12 styles) */}
           <div className="space-y-2">
