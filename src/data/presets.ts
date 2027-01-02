@@ -12,6 +12,7 @@ import {
   ProjectState,
   SafeZoneMode,
   SpeedRampId,
+  TextAnimationId,
   TransitionType,
 } from '../types/editor';
 
@@ -288,6 +289,7 @@ export const CAPTION_STYLES: {
   descEn: string;
   defaultHighlight: string;
   defaultColor: string;
+  defaultAnimation: TextAnimationId;
 }[] = [
   {
     id: 'word-pop',
@@ -297,15 +299,17 @@ export const CAPTION_STYLES: {
     descEn: 'Extra-large glowing active word on top with crisp white context words below, no box',
     defaultHighlight: '#F59E0B',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'word-reveal',
   },
   {
     id: 'editorial-news',
     labelAr: '🎙️ قالب ريلز إخباري ووثائقي (Editorial News Style)',
     labelEn: '🎙️ Editorial News Style',
-    descAr: 'ترجمة ذكية بالأبيض مع تمييز الكلمات المؤثرة بالأحمر والأرقام بالأزرق السماوي، زووم بطيء، بطاقات صور، وموسيقى وثائقية',
-    descEn: 'Smart editorial captions (white/red/sky-blue), slow zoom, floating PiP cards, lower-third badge & documentary ducking',
-    defaultHighlight: '#EF4444',
+    descAr: 'ترجمة ذكية من 2 إلى 3 كلمات بسطر واحد، مع تمييز كلمة واحدة بالأحمر #FF3B30 والأرقام بالأزرق السماوي #38BDF8، زووم بطيء وموسيقى وثائقية',
+    descEn: 'Single-line 2-3 word smart captions (white / #FF3B30 red / #38BDF8 blue), slow zoom, floating PiP cards & documentary ducking',
+    defaultHighlight: '#FF3B30',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'news-ticker',
   },
   {
     id: 'bold-pop',
@@ -315,6 +319,7 @@ export const CAPTION_STYLES: {
     descEn: 'Vibrant yellow moving pill with bold black text',
     defaultHighlight: '#FACC15',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'elastic-pop',
   },
   {
     id: 'neon-green',
@@ -324,6 +329,7 @@ export const CAPTION_STYLES: {
     descEn: 'Neon green word pill with bold white text and black stroke',
     defaultHighlight: '#22C55E',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'impact-shake',
   },
   {
     id: 'modern-pill',
@@ -333,6 +339,7 @@ export const CAPTION_STYLES: {
     descEn: 'Semi-transparent dark pill with pure white text',
     defaultHighlight: '#FFFFFF',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'smooth-slide-up',
   },
   {
     id: 'white-pill',
@@ -342,6 +349,7 @@ export const CAPTION_STYLES: {
     descEn: 'Crisp white pill with luxury black text',
     defaultHighlight: '#FFFFFF',
     defaultColor: '#090A0F',
+    defaultAnimation: 'dynamic-expand',
   },
   {
     id: 'neon-glow',
@@ -351,6 +359,7 @@ export const CAPTION_STYLES: {
     descEn: 'White text with purple outer bloom and glow stroke',
     defaultHighlight: '#A855F7',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'neon-pulse',
   },
   {
     id: 'luxury-gold',
@@ -360,6 +369,7 @@ export const CAPTION_STYLES: {
     descEn: 'Metallic gold gradient with deep shadow',
     defaultHighlight: '#E2C275',
     defaultColor: '#E2C275',
+    defaultAnimation: 'dynamic-expand',
   },
   {
     id: 'breaking-red',
@@ -369,6 +379,7 @@ export const CAPTION_STYLES: {
     descEn: 'Bold crimson backdrop for urgent Reels & news',
     defaultHighlight: '#EF4444',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'news-ticker',
   },
   {
     id: 'cyan-glow',
@@ -378,6 +389,7 @@ export const CAPTION_STYLES: {
     descEn: 'Crisp white text with glowing sky-blue highlight',
     defaultHighlight: '#0EA5E9',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'blur-flash',
   },
   {
     id: 'cinema',
@@ -387,6 +399,7 @@ export const CAPTION_STYLES: {
     descEn: 'Clean white text with ultra-soft shadow and gentle fade',
     defaultHighlight: '#FFFFFF',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'smooth-slide-up',
   },
   {
     id: 'bold-stroke',
@@ -396,6 +409,7 @@ export const CAPTION_STYLES: {
     descEn: 'White text with thick crisp black outline',
     defaultHighlight: '#000000',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'impact-shake',
   },
   {
     id: 'fire-gradient',
@@ -405,6 +419,7 @@ export const CAPTION_STYLES: {
     descEn: 'Vibrant orange-to-pink gradient pill with white text',
     defaultHighlight: '#F97316',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'elastic-pop',
   },
   {
     id: 'frosted-glass',
@@ -414,6 +429,7 @@ export const CAPTION_STYLES: {
     descEn: 'Translucent glass pill with thin white border',
     defaultHighlight: '#FFFFFF',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'blur-flash',
   },
   {
     id: 'lower-third',
@@ -423,6 +439,7 @@ export const CAPTION_STYLES: {
     descEn: 'Editorial broadcast bar with gold accent edge',
     defaultHighlight: '#E2C275',
     defaultColor: '#FFFFFF',
+    defaultAnimation: 'news-ticker',
   },
   {
     id: 'minimal',
@@ -432,6 +449,7 @@ export const CAPTION_STYLES: {
     descEn: 'Clean shadowed text with no box',
     defaultHighlight: '#FFFFFF',
     defaultColor: '#F1F5F9',
+    defaultAnimation: 'fade',
   },
 ];
 
@@ -460,7 +478,7 @@ export const CAPTION_ACCENT_SWATCHES: Partial<Record<CaptionStyleId, { color: st
     { color: '#FACC15', labelAr: 'أصفر فاقع' },
   ],
   'editorial-news': [
-    { color: '#EF4444', labelAr: 'أحمر دافئ' },
+    { color: '#FF3B30', labelAr: 'أحمر إخباري' },
     { color: '#F97316', labelAr: 'برتقالي إخباري' },
     { color: '#38BDF8', labelAr: 'أزرق سماوي' },
     { color: '#E2C275', labelAr: 'ذهبي وثائقي' },

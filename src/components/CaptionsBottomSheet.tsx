@@ -21,11 +21,13 @@ import {
   PRO_CAPTION_TEMPLATE_IDS,
   formatShortTime,
 } from '../data/presets';
+import { TEXT_ANIMATIONS } from '../data/textTemplates';
 import {
   CaptionItem,
   CaptionSfxSettings,
   CaptionStyleId,
   Locale,
+  TextAnimationId,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
 import { CaptionTemplatePreview } from './CaptionTemplatePreview';
@@ -99,6 +101,7 @@ export function CaptionsBottomSheet({
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
   const [proofreading, setProofreading] = useState(false);
+  const [posScope, setPosScope] = useState<'single' | 'all'>('all');
   const [proofreadNotice, setProofreadNotice] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -165,10 +168,19 @@ export function CaptionsBottomSheet({
   };
 
   const positionPresets = [
-    { id: 'top', labelAr: 'أعلى', labelEn: 'Top', y: 22 },
-    { id: 'mid', labelAr: 'وسط', labelEn: 'Middle', y: 52 },
-    { id: 'bottom', labelAr: 'أسفل', labelEn: 'Bottom', y: 82 },
+    { id: 'top', labelAr: '⬆️ أعلى الفيديو', labelEn: '⬆️ Top', y: 18 },
+    { id: 'mid', labelAr: '⏺️ منتصف الفيديو', labelEn: '⏺️ Middle', y: 50 },
+    { id: 'bottom', labelAr: '⬇️ أسفل الفيديو', labelEn: '⬇️ Bottom', y: 80 },
   ];
+
+  const applyPositionY = (nextY: number) => {
+    const clamped = Math.max(10, Math.min(90, Math.round(nextY)));
+    if (posScope === 'single' && primary) {
+      onUpdateCaption(primary.id, { positionY: clamped });
+    } else {
+      onUpdateAllCaptions({ positionY: clamped });
+    }
+  };
 
   return (
     <div
@@ -563,44 +575,68 @@ export function CaptionsBottomSheet({
               </span>
             </label>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-[#D6DCE8] font-semibold">
-                  {isAr ? 'مكان الترجمة' : 'Position'}
+                  {isAr ? 'مكان الترجمة' : 'Caption Position'}
                 </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {positionPresets.map((pos) => {
-                    const isNear = Math.abs(activePosY - pos.y) <= 6;
-                    return (
-                      <button
-                        key={pos.id}
-                        type="button"
-                        onClick={() => onUpdateAllCaptions({ positionY: pos.y })}
-                        className={`h-7 px-3 rounded-lg border text-[11px] font-bold transition-colors ${
-                          isNear
-                            ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
-                            : 'bg-[#090A0F] border-white/10 text-[#B8BFCE] hover:border-white/25'
-                        }`}
-                      >
-                        {isAr ? pos.labelAr : pos.labelEn}
-                      </button>
-                    );
-                  })}
+                <div className="inline-flex rounded-lg bg-[#090A0F] border border-white/10 p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setPosScope('single')}
+                    className={`px-2 py-0.5 rounded-md font-bold transition-colors ${
+                      posScope === 'single'
+                        ? 'bg-white/15 text-white'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'هذه الجملة' : 'This line'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosScope('all')}
+                    className={`px-2 py-0.5 rounded-md font-bold transition-colors ${
+                      posScope === 'all'
+                        ? 'bg-[#E2C275]/25 text-[#E2C275]'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'الكل' : 'All'}
+                  </button>
                 </div>
               </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {positionPresets.map((pos) => {
+                  const isNear = Math.abs(activePosY - pos.y) <= 8;
+                  return (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() => applyPositionY(pos.y)}
+                      className={`h-8 px-2 rounded-lg border text-[10.5px] font-bold whitespace-nowrap transition-colors ${
+                        isNear
+                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                          : 'bg-[#090A0F] border-white/10 text-[#B8BFCE] hover:border-white/25'
+                      }`}
+                    >
+                      {isAr ? pos.labelAr : pos.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
               <label className="flex items-center gap-3 text-xs">
                 <span className="text-[#8B949E] text-[11px] whitespace-nowrap w-20">
-                  {isAr ? 'ضبط دقيق' : 'Fine Y'}
+                  {isAr ? 'ضبط دقيق (Y)' : 'Fine Y'}
                 </span>
                 <input
                   type="range"
-                  min={15}
-                  max={92}
+                  min={10}
+                  max={90}
                   step={1}
-                  value={activePosY}
-                  onChange={(e) =>
-                    onUpdateAllCaptions({ positionY: Number(e.target.value) })
-                  }
+                  value={Math.max(10, Math.min(90, activePosY))}
+                  onChange={(e) => applyPositionY(Number(e.target.value))}
                   className="studio-range flex-1"
                 />
                 <span
@@ -610,6 +646,43 @@ export function CaptionsBottomSheet({
                   {activePosY}%
                 </span>
               </label>
+
+              {/* Kinetic Text Animation Selector */}
+              <div className="pt-2 border-t border-white/8 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#D6DCE8] font-semibold">
+                    {isAr ? 'حركة النص (Kinetic Motion)' : 'Text Animation'}
+                  </span>
+                  <span className="text-[10px] font-bold text-[#E2C275]">
+                    {posScope === 'single'
+                      ? isAr
+                        ? 'هذه الجملة فقط'
+                        : 'This line'
+                      : isAr
+                        ? 'جميع الجمل'
+                        : 'All lines'}
+                  </span>
+                </div>
+                <select
+                  value={primary?.animationId || activeStyleMeta.defaultAnimation || 'none'}
+                  onChange={(e) => {
+                    const nextAnim = e.target.value as TextAnimationId;
+                    if (posScope === 'single' && primary) {
+                      onUpdateCaption(primary.id, { animationId: nextAnim });
+                    } else {
+                      onUpdateAllCaptions({ animationId: nextAnim });
+                    }
+                  }}
+                  aria-label={isAr ? 'حركة دخول وخروج النص' : 'Kinetic text animation'}
+                  className="w-full h-9 px-3 rounded-xl bg-[#090A0F] border border-white/12 text-xs text-white focus:outline-none focus:border-[#E2C275]"
+                >
+                  {TEXT_ANIMATIONS.map((anim) => (
+                    <option key={anim.id} value={anim.id}>
+                      {isAr ? `${anim.labelAr} — ${anim.descAr}` : anim.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
         </section>

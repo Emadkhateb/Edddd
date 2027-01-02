@@ -20,12 +20,14 @@ import {
   PRO_CAPTION_TEMPLATE_IDS,
   formatShortTime,
 } from '../data/presets';
+import { TEXT_ANIMATIONS } from '../data/textTemplates';
 import {
   CaptionItem,
   CaptionSfxSettings,
   CaptionSfxType,
   CaptionStyleId,
   Locale,
+  TextAnimationId,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
 import { CaptionTemplatePreview } from './CaptionTemplatePreview';
@@ -43,6 +45,7 @@ export interface CaptionApplyAllExtras {
   positionY: number;
   positionX: number;
   fontScale: number;
+  animationId?: TextAnimationId;
 }
 
 interface CaptionQuickEditSheetProps {
@@ -85,6 +88,7 @@ export function CaptionQuickEditSheet({
   const [draftPosY, setDraftPosY] = useState<number>(82);
   const [draftPosX, setDraftPosX] = useState<number>(50);
   const [draftFontScale, setDraftFontScale] = useState<number>(1);
+  const [draftAnimation, setDraftAnimation] = useState<TextAnimationId>('none');
   // 'inherit' means caption.sfxId = undefined (follows global captionSfx)
   const [draftSfx, setDraftSfx] = useState<CaptionSfxType | 'inherit'>('inherit');
 
@@ -99,6 +103,7 @@ export function CaptionQuickEditSheet({
     setDraftPosY(Math.max(10, Math.min(90, Math.round(caption.positionY ?? 82))));
     setDraftPosX(Math.max(8, Math.min(92, Math.round(caption.positionX ?? 50))));
     setDraftFontScale(Math.max(0.6, Math.min(2.0, Number((caption.fontScale ?? 1).toFixed(2)))));
+    setDraftAnimation(caption.animationId || meta.defaultAnimation || 'none');
     setDraftSfx(caption.sfxId !== undefined ? caption.sfxId : 'inherit');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caption?.id]);
@@ -116,6 +121,7 @@ export function CaptionQuickEditSheet({
     if (meta) {
       setDraftHighlight(meta.defaultHighlight);
       setDraftColor(meta.defaultColor);
+      setDraftAnimation(meta.defaultAnimation || 'none');
     }
   };
 
@@ -129,6 +135,7 @@ export function CaptionQuickEditSheet({
       positionY: draftPosY,
       positionX: draftPosX,
       fontScale: draftFontScale,
+      animationId: draftAnimation,
       sfxId: draftSfx === 'inherit' ? undefined : draftSfx,
     });
     onClose();
@@ -143,6 +150,7 @@ export function CaptionQuickEditSheet({
       positionY: draftPosY,
       positionX: draftPosX,
       fontScale: draftFontScale,
+      animationId: draftAnimation,
     });
     onClose();
   };
@@ -317,22 +325,22 @@ export function CaptionQuickEditSheet({
                 {
                   val: 18,
                   active: draftPosY <= 30,
-                  labelAr: 'أعلى الفيديو',
-                  labelEn: 'Top',
+                  labelAr: '⬆️ أعلى الفيديو',
+                  labelEn: '⬆️ Top',
                   Icon: ArrowUpToLine,
                 },
                 {
                   val: 50,
                   active: draftPosY > 30 && draftPosY < 70,
-                  labelAr: 'منتصف الفيديو',
-                  labelEn: 'Center',
+                  labelAr: '⏺️ منتصف الفيديو',
+                  labelEn: '⏺️ Center',
                   Icon: AlignVerticalJustifyCenter,
                 },
                 {
-                  val: 82,
+                  val: 80,
                   active: draftPosY >= 70,
-                  labelAr: 'أسفل الفيديو',
-                  labelEn: 'Bottom',
+                  labelAr: '⬇️ أسفل الفيديو',
+                  labelEn: '⬇️ Bottom',
                   Icon: ArrowDownToLine,
                 },
               ].map((pos) => (
@@ -436,6 +444,59 @@ export function CaptionQuickEditSheet({
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Kinetic Text Animation Picker */}
+          <div className="rounded-2xl p-3.5 bg-[#131620] border border-[#E2C275]/20 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#E2C275] inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isAr ? 'حركة دخول وخروج النص (Kinetic Motion)' : 'Kinetic Text Animation'}</span>
+              </span>
+              <span className="text-[10px] font-bold text-[#98A0B3]">
+                {TEXT_ANIMATIONS.find((a) => a.id === draftAnimation)?.[isAr ? 'labelAr' : 'labelEn'] || ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {TEXT_ANIMATIONS.slice(0, 8).map((anim) => {
+                const selected = draftAnimation === anim.id;
+                return (
+                  <button
+                    key={anim.id}
+                    type="button"
+                    onClick={() => setDraftAnimation(anim.id)}
+                    className={`px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                      selected
+                        ? 'bg-[#1D2230] border-[#E2C275] text-[#FDE68A]'
+                        : 'bg-[#090A0F] border-white/10 text-[#C5CBD9] hover:border-[#E2C275]/45'
+                    }`}
+                  >
+                    <span
+                      className={`text-[11px] font-extrabold leading-none ${anim.previewClass}`}
+                    >
+                      {isAr ? 'نَصّ' : 'Aa'}
+                    </span>
+                    <span className="text-[9.5px] font-bold leading-tight truncate w-full">
+                      {isAr ? anim.labelAr : anim.labelEn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <select
+              value={draftAnimation}
+              onChange={(e) => setDraftAnimation(e.target.value as TextAnimationId)}
+              aria-label={isAr ? 'جميع حركات النص' : 'All text animations'}
+              className="w-full h-9 px-3 rounded-xl bg-[#090A0F] border border-white/12 text-xs text-white focus:outline-none focus:border-[#E2C275]"
+            >
+              {TEXT_ANIMATIONS.map((anim) => (
+                <option key={anim.id} value={anim.id}>
+                  {isAr ? `${anim.labelAr} — ${anim.descAr}` : anim.labelEn}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Per-Line Motion SFX Picker */}

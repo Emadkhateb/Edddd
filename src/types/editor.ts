@@ -109,6 +109,14 @@ export type TextTemplateCategoryId =
 
 export type TextAnimationId =
   | 'none'
+  | 'elastic-pop'
+  | 'smooth-slide-up'
+  | 'word-reveal'
+  | 'blur-flash'
+  | 'dynamic-expand'
+  | 'news-ticker'
+  | 'neon-pulse'
+  | 'impact-shake'
   | 'typewriter'
   | 'bounce'
   | 'fade'

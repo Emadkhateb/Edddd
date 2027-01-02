@@ -6,6 +6,7 @@ import {
   TextAnimationId,
   VideoClip,
 } from '../types/editor';
+import { CAPTION_STYLES } from '../data/presets';
 import { ArabicTextTemplate, getTextTemplateById } from '../data/textTemplates';
 import { drawMotionGraphics } from './motionGraphicsRenderer';
 import { classifyEditorialPhraseWords } from './editorialNews';
@@ -566,6 +567,9 @@ interface TextAnimTransform {
   blurPx: number;
   glitchOffset: number;
   typewriterProgress: number; // 0..1 RTL-safe clip reveal
+  wordRevealProgress?: number; // 0..1 stepped word-by-word reveal
+  glowBoost?: number; // 0..1 extra neon glow aura pulse
+  flashAlpha?: number; // 0..1 crisp entry flash brightness
 }
 
 function computeTextAnimation(
@@ -574,11 +578,13 @@ function computeTextAnimation(
   remaining: number,
   speedRaw: number | undefined,
   w: number,
-  h: number
+  h: number,
+  duration = 1.2,
+  wordCount = 3
 ): TextAnimTransform {
   const speed = Math.max(0.4, Math.min(2.5, speedRaw || 1));
-  const inDur = 0.42 / speed;
-  const outDur = 0.24 / speed;
+  const inDur = 0.36 / speed;
+  const outDur = 0.2 / speed;
   const tIn = Math.max(0, Math.min(1, elapsed / inDur));
   const tOut = Math.max(0, Math.min(1, remaining / outDur));
   const easeOut = 1 - Math.pow(1 - tIn, 3);
@@ -593,11 +599,115 @@ function computeTextAnimation(
   let blurPx = 0;
   let glitchOffset = 0;
   let typewriterProgress = 1;
+  let wordRevealProgress: number | undefined;
+  let glowBoost = 0;
+  let flashAlpha = 0;
 
   switch (animationId) {
     case 'none':
       alpha = 1;
       break;
+    case 'elastic-pop': {
+      // Fast scale-up with smooth elastic bounce on entry, quick scale-down on exit
+      const eDur = 0.48 / speed;
+      const te = Math.max(0, Math.min(1, elapsed / eDur));
+      const elastic =
+        te >= 1
+          ? 1
+          : te === 0
+            ? 0.2
+            : 1 + Math.pow(2, -9 * te) * Math.sin((te * 10 - 0.75) * ((2 * Math.PI) / 3)) * 0.42;
+      const exitScale = tOut < 1 ? 0.65 + 0.35 * tOut : 1;
+      const sc = Math.max(0.25, elastic * exitScale);
+      scaleX = sc;
+      scaleY = sc;
+      alpha = Math.min(Math.min(1, te * 4.5), tOut);
+      break;
+    }
+    case 'smooth-slide-up': {
+      // Cinematic upward glide with Fade & TranslateY on entry + soft drift exit
+      const enterY = (1 - easeOut) * Math.min(48, h * 0.055);
+      const exitY = tOut < 1 ? -(1 - tOut) * Math.min(20, h * 0.025) : 0;
+      dy = enterY + exitY;
+      alpha = Math.min(easeOut, tOut);
+      break;
+    }
+    case 'word-reveal': {
+      // Progressive sequential reveal synced cleanly across the 3 spoken words
+      const wc = Math.max(1, Math.min(4, wordCount));
+      const safeDur = Math.max(0.35, duration * 0.86);
+      const ratio = Math.max(0, Math.min(1, elapsed / safeDur));
+      const stepIdx = Math.min(wc, Math.floor(ratio * wc) + 1);
+      wordRevealProgress = stepIdx / wc;
+      // Subtle micro-pop whenever a new word pops in
+      const slotPos = (ratio * wc) % 1;
+      const microPop = ratio < 0.99 && slotPos < 0.25 ? 1 + (1 - slotPos / 0.25) * 0.05 : 1;
+      scaleX = microPop;
+      scaleY = microPop;
+      alpha = Math.min(Math.min(1, elapsed / 0.08), tOut);
+      break;
+    }
+    case 'blur-flash': {
+      // Fast motion-blur + crisp luminous flash settling razor sharp
+      const bDur = 0.34 / speed;
+      const tb = Math.max(0, Math.min(1, elapsed / bDur));
+      const e = 1 - Math.pow(1 - tb, 3);
+      blurPx = (1 - e) * 11 + (tOut < 1 ? (1 - tOut) * 6 : 0);
+      flashAlpha = tb < 0.55 ? (1 - tb / 0.55) * 0.75 : 0;
+      const sc = (1.14 - 0.14 * e) * (tOut < 1 ? 0.94 + 0.06 * tOut : 1);
+      scaleX = sc;
+      scaleY = sc;
+      alpha = Math.min(Math.min(1, tb * 3.0), tOut);
+      break;
+    }
+    case 'dynamic-expand': {
+      // Gentle horizontal expansion on entry & smooth fade exit
+      const exDur = 0.44 / speed;
+      const tex = Math.max(0, Math.min(1, elapsed / exDur));
+      const e = 1 - Math.pow(1 - tex, 3);
+      const gentleDrift = Math.min(0.05, (elapsed / Math.max(1, duration)) * 0.04);
+      scaleX = 0.84 + 0.16 * e + gentleDrift;
+      scaleY = 0.94 + 0.06 * e;
+      alpha = Math.min(e, tOut);
+      break;
+    }
+    case 'news-ticker': {
+      // Sharp fast horizontal slide from right to left with snappy exit
+      const nDur = 0.28 / speed;
+      const tn = Math.max(0, Math.min(1, elapsed / nDur));
+      const e = 1 - Math.pow(1 - tn, 4);
+      const slideIn = (1 - e) * Math.min(w * 0.28, 180);
+      const slideOut = tOut < 1 ? -(1 - tOut) * Math.min(w * 0.2, 130) : 0;
+      dx = slideIn + slideOut;
+      alpha = Math.min(Math.min(1, tn * 2.8), tOut);
+      break;
+    }
+    case 'neon-pulse': {
+      // Luminous pulsing glow aura around text on entry and breathing throughout
+      const pDur = 0.3 / speed;
+      const tp = Math.max(0, Math.min(1, elapsed / pDur));
+      const entryBoost = tp < 1 ? 1 - tp : 0;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6.5 * speed);
+      glowBoost = Math.min(1, entryBoost * 0.85 + pulse * 0.55);
+      const sc = 0.92 + 0.08 * easeOut + pulse * 0.025;
+      scaleX = sc;
+      scaleY = sc;
+      alpha = Math.min(easeOut, tOut);
+      break;
+    }
+    case 'impact-shake': {
+      // Quick subtle damped horizontal/vertical shake on entry for punchy words
+      const sDur = 0.36 / speed;
+      const ts = Math.max(0, Math.min(1, elapsed / sDur));
+      const decay = ts < 1 ? Math.pow(1 - ts, 1.8) : 0;
+      dx = Math.sin(elapsed * 78 * speed) * 8 * decay;
+      dy = Math.cos(elapsed * 62 * speed) * 4 * decay;
+      const punch = ts < 0.25 ? 1.14 - (ts / 0.25) * 0.14 : 1;
+      scaleX = punch * (tOut < 1 ? 0.92 + 0.08 * tOut : 1);
+      scaleY = punch * (tOut < 1 ? 0.92 + 0.08 * tOut : 1);
+      alpha = Math.min(Math.min(1, ts * 6), tOut);
+      break;
+    }
     case 'typewriter': {
       const twDur = Math.max(0.28, 0.95 / speed);
       typewriterProgress = Math.max(0.02, Math.min(1, elapsed / twDur));
@@ -693,7 +803,20 @@ function computeTextAnimation(
       alpha = Math.min(easeOut, tOut);
   }
 
-  return { alpha, dx, dy, scaleX, scaleY, rotRad, blurPx, glitchOffset, typewriterProgress };
+  return {
+    alpha,
+    dx,
+    dy,
+    scaleX,
+    scaleY,
+    rotRad,
+    blurPx,
+    glitchOffset,
+    typewriterProgress,
+    wordRevealProgress,
+    glowBoost,
+    flashAlpha,
+  };
 }
 
 /**
@@ -862,9 +985,9 @@ function computeEditorialSlowZoom(project: ProjectState, clip: VideoClip, time: 
 
 /**
  * Standalone Editorial News Style Smart Highlighted Caption renderer:
- * - Bold Arabic 36px (at 720x1280 reference) in the lower third with soft black stroke & gentle shadow
+ * - Single wide centered Bold Arabic line (36px at 720x1280 reference) with soft black stroke & gentle shadow
  * - Regular words: crisp white (#FFFFFF, 1.0x)
- * - Names, verbs, impactful words: warm glowing red (#EF4444, 1.08x)
+ * - ONE key name/verb/impact word: bright red (#FF3B30, 1.1x)
  * - Numbers, dates, years: bright sky blue (#38BDF8, 1.18x)
  */
 function drawEditorialNewsCaption(
@@ -881,18 +1004,20 @@ function drawEditorialNewsCaption(
 
   const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
   const fScale = Math.max(0.7, Math.min(1.5, cap.fontScale || 1));
-  const baseFontSize = Math.round(refEdge * 0.05 * fScale); // ~36px at 720x1280
+  const baseFontSize = Math.round(refEdge * 0.05 * fScale); // 36px at 720x1280
   const fontFam = cap.fontFamily || fontFamOverride || 'Cairo';
   const impactColor =
-    impactColorOverride && impactColorOverride !== '#FFFFFF' ? impactColorOverride : '#EF4444';
+    impactColorOverride && impactColorOverride !== '#FFFFFF' && impactColorOverride !== '#EF4444'
+      ? impactColorOverride
+      : '#FF3B30';
   const numberColor = '#38BDF8';
   const normalColor = cap.color || '#FFFFFF';
 
   const classified = classifyEditorialPhraseWords(words);
-  const maxLineW = w * 0.88;
+  const maxLineW = w * 0.9;
 
   const measureItem = (item: { word: string; kind: 'normal' | 'impact' | 'number' }) => {
-    const mult = item.kind === 'number' ? 1.18 : item.kind === 'impact' ? 1.08 : 1.0;
+    const mult = item.kind === 'number' ? 1.18 : item.kind === 'impact' ? 1.1 : 1.0;
     const sz = Math.round(baseFontSize * mult);
     ctx.font = `800 ${sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
     return {
@@ -905,37 +1030,10 @@ function drawEditorialNewsCaption(
   const measured = classified.map(measureItem);
   const baseGap = Math.round(baseFontSize * 0.34);
 
-  // Split naturally into 1 or 2 balanced lines if wider than canvas width
+  // Always render on ONE wide centered line; scale down slightly only if wider than canvas margin
   const totalSingleW =
     measured.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, measured.length - 1);
-  const lines: Array<typeof measured> = [];
-  if (totalSingleW <= maxLineW || measured.length <= 2) {
-    lines.push(measured);
-  } else {
-    let bestSplit = Math.ceil(measured.length / 2);
-    let bestDiff = Infinity;
-    for (let i = 1; i < measured.length; i++) {
-      const w1 =
-        measured.slice(0, i).reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, i - 1);
-      const w2 =
-        measured.slice(i).reduce((s, it) => s + it.width, 0) +
-        baseGap * Math.max(0, measured.length - i - 1);
-      const overflow = Math.max(0, w1 - maxLineW) * 5 + Math.max(0, w2 - maxLineW) * 5;
-      const diff = Math.abs(w1 - w2) + overflow;
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        bestSplit = i;
-      }
-    }
-    lines.push(measured.slice(0, bestSplit), measured.slice(bestSplit));
-  }
-
-  const lineWidths = lines.map(
-    (ln) => ln.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, ln.length - 1)
-  );
-  const widest = Math.max(...lineWidths, baseFontSize * 2);
-  const fitScale = widest > maxLineW ? maxLineW / widest : 1;
-  const lineStep = Math.round(baseFontSize * 1.48);
+  const fitScale = totalSingleW > maxLineW ? maxLineW / totalSingleW : 1;
 
   ctx.save();
   ctx.scale(fitScale, fitScale);
@@ -945,47 +1043,44 @@ function drawEditorialNewsCaption(
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  lines.forEach((ln, lineIdx) => {
-    const lineW = lineWidths[lineIdx];
-    const ly = (lineIdx - (lines.length - 1) / 2) * lineStep;
-    let cursor = isRtl ? lineW / 2 : -lineW / 2;
+  let cursor = isRtl ? totalSingleW / 2 : -totalSingleW / 2;
+  const ly = 0;
 
-    for (const item of ln) {
-      const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
-      ctx.font = `800 ${item.sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+  for (const item of measured) {
+    const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
+    ctx.font = `800 ${item.sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
 
-      // Soft black stroke & subtle outer shadow for readability over any video background
-      ctx.save();
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-      ctx.shadowBlur = Math.round(item.sz * 0.28);
-      ctx.shadowOffsetY = Math.max(2, Math.round(item.sz * 0.06));
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
-      ctx.lineWidth = Math.max(3, Math.round(item.sz * 0.13));
-      ctx.strokeText(item.word, cx, ly);
+    // Soft black stroke (~2-3px at 36px) & light drop shadow for legibility over any background
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = Math.round(item.sz * 0.24);
+    ctx.shadowOffsetY = Math.max(2, Math.round(item.sz * 0.055));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+    ctx.lineWidth = Math.max(2, Math.round(item.sz * 0.075));
+    ctx.strokeText(item.word, cx, ly);
 
-      // Subtle warm glow on red impact words or sky-blue numbers/dates
-      if (item.kind === 'number') {
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
-        ctx.shadowBlur = Math.round(item.sz * 0.36);
-        ctx.shadowOffsetY = 0;
-        ctx.fillStyle = numberColor;
-      } else if (item.kind === 'impact') {
-        ctx.shadowColor =
-          impactColor === '#EF4444' ? 'rgba(239, 68, 68, 0.58)' : impactColor;
-        ctx.shadowBlur = Math.round(item.sz * 0.34);
-        ctx.shadowOffsetY = 0;
-        ctx.fillStyle = impactColor;
-      } else {
-        ctx.shadowBlur = Math.round(item.sz * 0.14);
-        ctx.shadowOffsetY = 1;
-        ctx.fillStyle = normalColor;
-      }
-      ctx.fillText(item.word, cx, ly);
-      ctx.restore();
-
-      cursor = isRtl ? cursor - item.width - baseGap : cursor + item.width + baseGap;
+    // Subtle colored glow on red impact word or sky-blue numbers/dates
+    if (item.kind === 'number') {
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+      ctx.shadowBlur = Math.round(item.sz * 0.34);
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = numberColor;
+    } else if (item.kind === 'impact') {
+      ctx.shadowColor =
+        impactColor === '#FF3B30' ? 'rgba(255, 59, 48, 0.52)' : impactColor;
+      ctx.shadowBlur = Math.round(item.sz * 0.32);
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = impactColor;
+    } else {
+      ctx.shadowBlur = Math.round(item.sz * 0.14);
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = normalColor;
     }
-  });
+    ctx.fillText(item.word, cx, ly);
+    ctx.restore();
+
+    cursor = isRtl ? cursor - item.width - baseGap : cursor + item.width + baseGap;
+  }
 
   ctx.restore();
 }
@@ -1509,11 +1604,11 @@ function drawCaptions(
     const baseAlpha = Math.max(0, Math.min(easedEnter, exitT));
     const slideOffset = (1 - easedEnter) * 10;
 
-    // Balanced readable standard caption size (~32px at 720x1280 for default fontScale = 1.0)
+    // Crisp single-line standard caption size (36px at 720x1280 for default fontScale = 1.0)
     const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
-    const scaled = Math.round(refEdge * 0.0445 * cap.fontScale);
+    const scaled = Math.round(refEdge * 0.05 * cap.fontScale);
     const baseFontSize =
-      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.04), scaled) : Math.max(18, scaled);
+      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.044), scaled) : Math.max(20, scaled);
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
     const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 84) / 100));
     const anchorX = normX * w;
@@ -1521,10 +1616,23 @@ function drawCaptions(
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
     const highlight = cap.highlightColor;
     const richTemplate = getTextTemplateById(cap.textTemplateId);
-    const animId: TextAnimationId = cap.animationId || richTemplate?.defaultAnimation || 'none';
+    const effectiveStyleForAnim = cap.templateId || cap.style;
+    const stylePresetMeta = CAPTION_STYLES.find((s) => s.id === effectiveStyleForAnim);
+    const animId: TextAnimationId =
+      cap.animationId || richTemplate?.defaultAnimation || stylePresetMeta?.defaultAnimation || 'none';
+    const wordCountForAnim = cap.text.trim().split(/\s+/).filter(Boolean).length || 3;
     const anim =
       animId !== 'none'
-        ? computeTextAnimation(animId, elapsed, remaining, cap.animationSpeed, w, h)
+        ? computeTextAnimation(
+            animId,
+            elapsed,
+            remaining,
+            cap.animationSpeed,
+            w,
+            h,
+            Math.max(0.3, cap.end - cap.start),
+            wordCountForAnim
+          )
         : null;
 
     ctx.save();
@@ -1536,20 +1644,36 @@ function drawCaptions(
     if (richTemplate) {
       const cx = anchorX + (anim ? anim.dx + anim.glitchOffset : 0);
       const cy = anchorY + (anim ? anim.dy : 0);
-      if (anim && anim.blurPx > 0.2 && typeof ctx.filter === 'string') {
-        ctx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
+      const filterParts: string[] = [];
+      if (anim && anim.blurPx > 0.2) filterParts.push(`blur(${anim.blurPx.toFixed(1)}px)`);
+      if (anim && anim.flashAlpha && anim.flashAlpha > 0.02) {
+        filterParts.push(`brightness(${(1 + anim.flashAlpha * 0.95).toFixed(2)})`);
+      }
+      if (filterParts.length && typeof ctx.filter === 'string') {
+        ctx.filter = filterParts.join(' ');
+      }
+      if (anim && anim.glowBoost && anim.glowBoost > 0.05) {
+        ctx.shadowColor = cap.highlightColor || richTemplate.highlightColor || '#E2C275';
+        ctx.shadowBlur = Math.round(12 + anim.glowBoost * 22);
       }
       ctx.translate(cx, cy);
       if (anim) {
         if (anim.rotRad) ctx.rotate(anim.rotRad);
         ctx.scale(anim.scaleX, anim.scaleY);
-        if (animId === 'typewriter' && anim.typewriterProgress < 0.999) {
-          const revealW = w * anim.typewriterProgress;
+        const clipProgress =
+          animId === 'typewriter'
+            ? anim.typewriterProgress
+            : animId === 'word-reveal' && anim.wordRevealProgress !== undefined
+              ? anim.wordRevealProgress
+              : 1;
+        if (clipProgress < 0.999) {
+          const approxW = Math.min(w * 0.96, Math.max(w * 0.42, cap.text.length * baseFontSize * 0.62 + 80));
+          const revealW = approxW * clipProgress;
           ctx.beginPath();
           if (isRtl) {
-            ctx.rect(w / 2 - revealW, -h * 0.25, revealW + 8, h * 0.5);
+            ctx.rect(approxW / 2 - revealW, -h * 0.25, revealW + 12, h * 0.5);
           } else {
-            ctx.rect(-w / 2 - 8, -h * 0.25, revealW + 8, h * 0.5);
+            ctx.rect(-approxW / 2 - 12, -h * 0.25, revealW + 12, h * 0.5);
           }
           ctx.clip();
         }
@@ -1560,8 +1684,17 @@ function drawCaptions(
     }
 
     const effectiveStyle = cap.templateId || cap.style;
-    if (anim && anim.blurPx > 0.2 && typeof ctx.filter === 'string') {
-      ctx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
+    const filterParts: string[] = [];
+    if (anim && anim.blurPx > 0.2) filterParts.push(`blur(${anim.blurPx.toFixed(1)}px)`);
+    if (anim && anim.flashAlpha && anim.flashAlpha > 0.02) {
+      filterParts.push(`brightness(${(1 + anim.flashAlpha * 0.95).toFixed(2)})`);
+    }
+    if (filterParts.length && typeof ctx.filter === 'string') {
+      ctx.filter = filterParts.join(' ');
+    }
+    if (anim && anim.glowBoost && anim.glowBoost > 0.05) {
+      ctx.shadowColor = cap.highlightColor || stylePresetMeta?.defaultHighlight || '#E2C275';
+      ctx.shadowBlur = Math.round(10 + anim.glowBoost * 24);
     }
     if (anim) {
       const cx = anchorX + anim.dx + anim.glitchOffset;
@@ -1570,13 +1703,23 @@ function drawCaptions(
       if (anim.rotRad) ctx.rotate(anim.rotRad);
       ctx.scale(anim.scaleX, anim.scaleY);
       ctx.translate(-anchorX, -anchorY);
-      if (animId === 'typewriter' && anim.typewriterProgress < 0.999) {
-        const revealW = w * anim.typewriterProgress;
+      const clipProgress =
+        animId === 'typewriter'
+          ? anim.typewriterProgress
+          : animId === 'word-reveal' && anim.wordRevealProgress !== undefined
+            ? anim.wordRevealProgress
+            : 1;
+      if (clipProgress < 0.999) {
+        ctx.font = `800 ${baseFontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        const measuredW = Math.min(w * 0.94, Math.max(baseFontSize * 4, ctx.measureText(cap.text).width + baseFontSize * 1.4));
+        const revealW = measuredW * clipProgress;
+        const leftEdge = anchorX - measuredW / 2;
+        const rightEdge = anchorX + measuredW / 2;
         ctx.beginPath();
         if (isRtl) {
-          ctx.rect(w - revealW, 0, revealW, h);
+          ctx.rect(rightEdge - revealW - 8, 0, revealW + 16, h);
         } else {
-          ctx.rect(0, 0, revealW, h);
+          ctx.rect(leftEdge - 8, 0, revealW + 16, h);
         }
         ctx.clip();
       }
@@ -1976,33 +2119,32 @@ function drawCaptions(
         ctx.fillText(line, x, ly, w * 0.88);
       });
     } else {
-      // Standard Balanced Caption: bold 32px white Arabic text, soft black stroke, semi-transparent backdrop
+      // Standard Crisp 36px Bold Caption: single wide centered line when <= 3 words, white #FFFFFF with soft black stroke & gentle shadow
       const fontSize = Math.round(baseFontSize * 1.0);
+      const wordCount = cap.text.trim().split(/\s+/).filter(Boolean).length;
       ctx.save();
       ctx.translate(x, y);
-      ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      const maxLineW = w * 0.86;
-      const lines = wrapCaptionLines(ctx, cap.text, maxLineW, 2);
+      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const maxLineW = w * 0.9;
+      const lines =
+        wordCount <= 3 ? [cap.text.trim()] : wrapCaptionLines(ctx, cap.text, maxLineW, 2);
       const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), fontSize * 2);
-      const lineStep = fontSize * 1.4;
-      const padX = Math.round(fontSize * 0.65);
-      const padY = Math.round(fontSize * 0.34);
-      const boxW = Math.min(w * 0.94, widest + padX * 2);
-      const boxH = Math.round(lines.length * lineStep + padY * 2);
+      const fitScale = widest > maxLineW ? maxLineW / widest : 1;
+      const lineStep = fontSize * 1.38;
 
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
-      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(16, boxH * 0.34));
-      ctx.fill();
-
+      ctx.scale(fitScale, fitScale);
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
-      ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.085));
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = Math.round(fontSize * 0.24);
+      ctx.shadowOffsetY = Math.max(2, Math.round(fontSize * 0.055));
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+      ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.08));
       ctx.fillStyle = cap.color || '#FFFFFF';
       lines.forEach((line, idx) => {
-        const ly = (idx - (lines.length - 1) / 2) * lineStep + 1;
-        ctx.strokeText(line, 0, ly, maxLineW);
-        ctx.fillText(line, 0, ly, maxLineW);
+        const ly = (idx - (lines.length - 1) / 2) * lineStep;
+        ctx.strokeText(line, 0, ly);
+        ctx.fillText(line, 0, ly);
       });
       ctx.restore();
     }

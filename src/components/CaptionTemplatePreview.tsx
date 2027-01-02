@@ -65,7 +65,7 @@ export function CaptionTemplatePreview({
             {isAr ? 'عام' : 'In'}
           </span>
           <span
-            className="font-black scale-[1.12] inline-block"
+            className="font-black scale-[1.18] inline-block"
             style={{
               color: '#38BDF8',
               textShadow: '0 0 8px rgba(56,189,248,0.65), 0 1px 4px rgba(0,0,0,0.95)',
@@ -74,10 +74,10 @@ export function CaptionTemplatePreview({
             2026
           </span>
           <span
-            className="font-black scale-[1.06] inline-block"
+            className="font-black scale-[1.1] inline-block"
             style={{
-              color: '#EF4444',
-              textShadow: '0 0 8px rgba(239,68,68,0.65), 0 1px 4px rgba(0,0,0,0.95)',
+              color: '#FF3B30',
+              textShadow: '0 0 8px rgba(255,59,48,0.58), 0 1px 4px rgba(0,0,0,0.95)',
             }}
           >
             {isAr ? 'تغيّر' : 'SHIFT'}

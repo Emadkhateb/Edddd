@@ -31,7 +31,7 @@ import {
   CAPTION_SFX_OPTIONS,
   CAPTION_STYLES,
 } from '../data/presets';
-import { AI_EDIT_PRESETS, AiEditPreset } from '../data/aiPresets';
+import { AI_EDIT_PRESETS, AiEditPreset, AiPresetCameraMotion } from '../data/aiPresets';
 import { AiPresetGallery } from './AiPresetGallery';
 import {
   AspectRatio,
@@ -42,6 +42,7 @@ import {
   ProjectState,
   SilenceRegion,
   SpeedRampId,
+  TextAnimationId,
   TransitionType,
 } from '../types/editor';
 import {
@@ -73,6 +74,10 @@ export interface AutoEditFeatures {
   addCtaCard: boolean;
   captionStyle?: CaptionStyleId | 'auto';
   captionHighlight?: string;
+  captionAnimation?: TextAnimationId;
+  cameraMotion?: AiPresetCameraMotion;
+  colorLut?: string;
+  musicVolume?: number;
   captionSfxEnabled?: boolean;
   captionSfxType?: CaptionSfxType;
   captionSfxVolume?: number;
@@ -250,7 +255,12 @@ export function AiAutoEditModal({
       addCtaCard: preset.config.addCtaCard,
       captionStyle: preset.config.captionStyle,
       captionHighlight: preset.config.captionHighlight,
-      wordPopAutoZoom: preset.config.captionStyle === 'word-pop',
+      captionAnimation: preset.config.captionAnimation,
+      cameraMotion: preset.config.cameraMotion,
+      colorLut: preset.config.colorLut,
+      musicVolume: preset.config.musicVolume,
+      wordPopAutoZoom:
+        preset.config.cameraMotion === 'punch-zoom' || preset.config.captionStyle === 'word-pop',
       editorialNewsMode: Boolean(preset.config.editorialNewsMode),
     }));
   };

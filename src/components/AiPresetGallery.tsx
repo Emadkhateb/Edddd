@@ -29,6 +29,7 @@ import {
   AiPresetCategoryId,
   AiPresetIconKey,
 } from '../data/aiPresets';
+import { TEXT_ANIMATIONS } from '../data/textTemplates';
 import { Locale } from '../types/editor';
 
 interface AiPresetGalleryProps {
@@ -95,9 +96,6 @@ export function AiPresetGallery({
 
   const visiblePresets = useMemo(() => {
     if (category === 'all') return AI_EDIT_PRESETS;
-    if (category === 'youtube') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '16:9');
-    if (category === 'reels') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '9:16');
-    if (category === 'square') return AI_EDIT_PRESETS.filter((p) => p.aspectRatio === '1:1');
     return AI_EDIT_PRESETS.filter((p) => p.category === category);
   }, [category]);
 
@@ -111,18 +109,22 @@ export function AiPresetGallery({
           } font-extrabold text-white flex items-center gap-1.5`}
         >
           <Sparkles className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#E2C275]`} />
-          <span>{isAr ? 'المشاريع والقوالب الجاهزة' : 'Ready Templates & Projects'}</span>
+          <span>{isAr ? 'مكتبة القوالب الاحترافية' : 'Pro Templates Library'}</span>
         </h3>
-        <span className="text-[11px] font-bold text-[#98A0B3] tabular-nums">
+        <span className="text-[11px] font-bold text-[#E2C275] tabular-nums bg-[#E2C275]/10 border border-[#E2C275]/30 px-2 py-0.5 rounded-lg">
           {visiblePresets.length}{' '}
           {isAr ? (visiblePresets.length === 1 ? 'قالب' : 'قوالب') : 'templates'}
         </span>
       </div>
 
-      {/* Category Filter Strip */}
+      {/* 6 Category Filter Strip */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {AI_PRESET_CATEGORIES.map((cat) => {
           const active = category === cat.id;
+          const catCount =
+            cat.id === 'all'
+              ? AI_EDIT_PRESETS.length
+              : AI_EDIT_PRESETS.filter((p) => p.category === cat.id).length;
           return (
             <button
               key={cat.id}
@@ -131,13 +133,20 @@ export function AiPresetGallery({
               onClick={() => setCategory(cat.id)}
               className={`shrink-0 ${
                 compact ? 'h-7 px-2.5 text-[11px]' : 'h-8 px-3 text-xs'
-              } rounded-xl border font-bold whitespace-nowrap transition-all ${
+              } rounded-xl border font-bold whitespace-nowrap transition-all inline-flex items-center gap-1.5 ${
                 active
                   ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F] shadow-sm shadow-[#E2C275]/25'
                   : 'bg-[#13151D] border-white/10 text-[#C5CBD9] hover:border-[#E2C275]/45 hover:text-white'
               }`}
             >
-              {isAr ? cat.labelAr : cat.labelEn}
+              <span>{isAr ? cat.labelAr : cat.labelEn}</span>
+              <span
+                className={`text-[9.5px] font-mono tabular-nums px-1 py-0 rounded ${
+                  active ? 'bg-black/15 text-[#090A0F]' : 'bg-white/8 text-[#98A0B3]'
+                }`}
+              >
+                {catCount}
+              </span>
             </button>
           );
         })}
@@ -147,12 +156,14 @@ export function AiPresetGallery({
       <div
         className={`grid gap-2.5 ${
           compact
-            ? 'grid-cols-1 sm:grid-cols-2 max-h-[290px] overflow-y-auto studio-scroll pe-0.5'
+            ? 'grid-cols-1 sm:grid-cols-2 max-h-[300px] overflow-y-auto studio-scroll pe-0.5'
             : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
         }`}
       >
         {visiblePresets.map((preset) => {
           const isSelected = preset.id === selectedPresetId;
+          const catMeta = AI_PRESET_CATEGORIES.find((c) => c.id === preset.category);
+          const animMeta = TEXT_ANIMATIONS.find((a) => a.id === preset.config.captionAnimation);
           return (
             <button
               key={preset.id}
@@ -182,7 +193,7 @@ export function AiPresetGallery({
                   {renderPresetIcon(preset.icon, compact ? 'w-4 h-4' : 'w-4.5 h-4.5')}
                 </span>
 
-                {/* Title + Meta + Description */}
+                {/* Title + Category + Meta + Description */}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-1.5">
                     <span
@@ -201,8 +212,13 @@ export function AiPresetGallery({
                     )}
                   </div>
 
-                  {/* Aspect Ratio + Suggested Duration Badges */}
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                  {/* Category + Aspect Ratio + Duration */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    {catMeta && (
+                      <span className="px-1.5 py-0.5 rounded-md border border-white/10 bg-[#090A0F] text-[#D4D9E6] truncate max-w-[130px]">
+                        {isAr ? catMeta.labelAr : catMeta.labelEn}
+                      </span>
+                    )}
                     <span
                       dir="ltr"
                       className="px-1.5 py-0.5 rounded-md border border-[#E2C275]/35 bg-[#E2C275]/10 text-[#E2C275]"
@@ -227,8 +243,12 @@ export function AiPresetGallery({
 
               {/* Action Footer */}
               <div className="w-full pt-1.5 border-t border-white/5 flex items-center justify-between gap-2">
-                <span className="text-[10px] text-[#8E95A8] truncate">
-                  {isAr ? preset.config.moodAr : preset.config.moodEn}
+                <span className="text-[10px] text-[#C5CBD9] truncate">
+                  {animMeta
+                    ? `${isAr ? animMeta.labelAr : animMeta.labelEn} · ${isAr ? preset.config.moodAr : preset.config.moodEn}`
+                    : isAr
+                      ? preset.config.moodAr
+                      : preset.config.moodEn}
                 </span>
                 <span
                   className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors shrink-0 ${
@@ -242,8 +262,8 @@ export function AiPresetGallery({
                       ? 'تم التحديد'
                       : 'Selected'
                     : isAr
-                      ? 'استخدام المشروع الآن'
-                      : 'Use Project Now'}
+                      ? 'تطبيق القالب'
+                      : 'Use Template'}
                 </span>
               </div>
             </button>

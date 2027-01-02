@@ -26,11 +26,9 @@ import {
 import { previewCaptionSfx } from '../utils/captionSfx';
 
 const POSITION_PRESETS = [
-  { id: 'top', labelAr: 'أعلى', labelEn: 'Top', y: 18 },
-  { id: 'upper-mid', labelAr: 'أعلى الوسط', labelEn: 'Upper', y: 34 },
-  { id: 'mid', labelAr: 'الوسط', labelEn: 'Center', y: 50 },
-  { id: 'lower-mid', labelAr: 'أسفل الوسط', labelEn: 'Lower', y: 68 },
-  { id: 'bottom', labelAr: 'أسفل', labelEn: 'Bottom', y: 82 },
+  { id: 'top', labelAr: '⬆️ أعلى الفيديو', labelEn: '⬆️ Top', y: 18 },
+  { id: 'mid', labelAr: '⏺️ منتصف الفيديو', labelEn: '⏺️ Middle', y: 50 },
+  { id: 'bottom', labelAr: '⬇️ أسفل الفيديو', labelEn: '⬇️ Bottom', y: 80 },
 ];
 
 export interface CustomCaptionPayload {
@@ -315,8 +313,8 @@ export function TextPanelSheet({
             <span
               className="text-[11px] font-black"
               style={{
-                color: '#EF4444',
-                textShadow: '0 0 8px rgba(239,68,68,0.65), 0 1px 3px rgba(0,0,0,0.95)',
+                color: '#FF3B30',
+                textShadow: '0 0 8px rgba(255,59,48,0.58), 0 1px 3px rgba(0,0,0,0.95)',
               }}
             >
               {isAr ? 'غيّر' : 'SHIFT'}
@@ -963,18 +961,37 @@ export function TextPanelSheet({
 
       {/* Persistent Compact Footer: Positions + Primary Add CTA + Auto CC + Motion Templates */}
       <div className="shrink-0 px-4 py-2.5 pb-safe bg-[#0E1016] border-t border-white/8 space-y-2">
-        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 text-[10.5px]">
+          <span className="text-[#98A0B3] font-bold whitespace-nowrap">
+            {isAr ? 'الارتفاع (Y)' : 'Y Position'}
+          </span>
+          <input
+            type="range"
+            min={10}
+            max={90}
+            step={1}
+            value={posY}
+            onChange={(e) => handleSelectPos(Number(e.target.value))}
+            className="studio-range flex-1"
+            aria-label={isAr ? 'الارتفاع العمودي للترجمة' : 'Caption vertical position'}
+          />
+          <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold w-9 text-end">
+            {posY}%
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
           {POSITION_PRESETS.map((pos) => {
-            const active = Math.abs(posY - pos.y) <= 7;
+            const active = Math.abs(posY - pos.y) <= 8;
             return (
               <button
                 key={pos.id}
                 type="button"
                 onClick={() => handleSelectPos(pos.y)}
-                className={`flex-1 min-w-fit h-7.5 px-2.5 rounded-lg text-[10.5px] font-bold whitespace-nowrap transition-colors ${
+                className={`h-8 px-2 rounded-lg text-[10.5px] font-bold whitespace-nowrap transition-colors border ${
                   active
-                    ? 'bg-white text-[#090A0F]'
-                    : 'bg-[#191C26] text-[#C5CBD9] hover:text-white border border-white/8'
+                    ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                    : 'bg-[#191C26] text-[#C5CBD9] hover:text-white border-white/8'
                 }`}
               >
                 {isAr ? pos.labelAr : pos.labelEn}

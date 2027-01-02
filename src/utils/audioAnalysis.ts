@@ -860,7 +860,7 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    return clamped;
+    return splitLongCaptionSegments(clamped, 3);
   }
 
   const firstSpeechStart = validRanges[0].start;
@@ -927,7 +927,9 @@ export function alignCaptionsToSpeechRanges(
     }
   }
 
-  return aligned;
+  // 4. Enforce strict max 3 words per slice strictly within each slice's own [start, end]
+  //    (zero shifting of neighboring timestamps)
+  return splitLongCaptionSegments(aligned, 3);
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
@@ -967,7 +969,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي. أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text.';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام مباشرة إلى شرائح قصيرة تتكون كل شريحة من كلمتين إلى 3 كلمات كحد أقصى، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً للحظة نطق كل 3 كلمات.';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -1006,7 +1008,7 @@ function buildTranscriptionSystemPrompt(
 ): string {
   const base = isAr
     ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
-    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and split sentences naturally into short phrases of 3 to 4 words aligned with natural speech pauses. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
+    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). STRICT MANDATORY RULE: split speech into short slices of strictly 2 to 3 words maximum (NEVER 4 or more words in one slice), aligned exactly with spoken onset/offset (decimal seconds start & end) with zero drift or delay. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
   const cleanCtx = (contextHint || '').trim();
   const ctxLine = cleanCtx
     ? isAr
@@ -1044,9 +1046,9 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}
 تعليمات التوقيت الإلزامية:
-- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.85, "text": "اليوم راح نتعلم سر"}].
-- قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي.
-- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو تداخل.
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
+- كل شريحة يجب أن تحتوي على كلمتين إلى 3 كلمات كحد أقصى فقط (ممنوع 4 كلمات أو أكثر أبداً).
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني أو تداخل.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
@@ -1054,9 +1056,9 @@ ${dialectLine}${ctxLine}
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
 ${dialectLine}${ctxLine}
 Timing requirements:
-- Return strictly JSON Array format: [{"start": 0.45, "end": 1.85, "text": "Welcome back everyone today"}].
-- Split sentences naturally into short phrases of 3 to 4 words aligned with natural speech pauses, verbatim with zero fabricated words.
-- Match start and end decimal timestamps accurately to exact moment of speech/singing directly from audio with zero delay.
+- Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
+- STRICT MAX 3 WORDS per slice (2 to 3 words ideal, NEVER 4+ words), verbatim with zero fabricated words.
+- Match start and end decimal timestamps accurately to exact moment of speech/singing directly from audio with zero drift or delay.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
 }
@@ -1157,7 +1159,7 @@ export async function transcribeMediaUrl(
       const aligned =
         Array.isArray(data.captions) && data.captions.length > 0
           ? alignCaptionsToSpeechRanges(data.captions, effRanges, effDur)
-          : buildCaptionSegmentsFromTranscript(data.text || '', effDur, effRanges, 4);
+          : buildCaptionSegmentsFromTranscript(data.text || '', effDur, effRanges, 3);
       return {
         text: data.text || aligned.map((c) => c.text).join(' ').trim(),
         captions: aligned,
@@ -1217,7 +1219,7 @@ export async function transcribeMediaUrl(
           const aligned =
             parsed.captions.length > 0
               ? alignCaptionsToSpeechRanges(parsed.captions, speechRanges, inferredDur)
-              : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 4);
+              : buildCaptionSegmentsFromTranscript(parsed.text, inferredDur, speechRanges, 3);
           return {
             text: parsed.text,
             captions: aligned,
@@ -1332,7 +1334,7 @@ export async function transcribeMediaUrl(
           if (primaryPlain.ok && primaryPlain.data) {
             const text = cleanTranscriptReply(extractInteractionText(primaryPlain.data));
             if (text) {
-              const fallbackCaps = buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 4);
+              const fallbackCaps = buildCaptionSegmentsFromTranscript(text, duration, speechRanges, 3);
               return {
                 text,
                 captions: fallbackCaps,
@@ -1631,7 +1633,7 @@ export function buildCaptionSegmentsFromTranscript(
   transcript: string,
   totalDuration: number,
   speechRanges?: { start: number; end: number }[],
-  maxWordsPerPhrase = 4
+  maxWordsPerPhrase = 3
 ): TimedCaptionSegment[] {
   const clean = transcript.replace(/\s+/g, ' ').trim();
   if (!clean || totalDuration <= 0.5) return [];

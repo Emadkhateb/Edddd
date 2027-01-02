@@ -24,6 +24,7 @@ import {
   DEFAULT_CHROMA,
   DEFAULT_GRADE,
   DEFAULT_MOTION,
+  LUT_PRESETS,
   SAFE_ZONES,
   SAMPLE_MEDIA_ASSETS,
   UI_COPY,
@@ -280,6 +281,7 @@ export default function App() {
   const inFlightPlayBySrcRef = useRef<Set<string>>(new Set());
   const pendingSeekRef = useRef<boolean>(false);
   const playbackRafRef = useRef<number | null>(null);
+  const rafGenerationRef = useRef<number>(0);
   const activeTabRef = useRef<WorkspaceTab>(activeTab);
   const historyPushedRef = useRef<boolean>(false);
   const drawFrameRef = useRef<(time: number, playingOverride?: boolean) => void>(() => undefined);
@@ -495,6 +497,7 @@ export default function App() {
     isPlayingRef.current = false;
     setIsPlaying(false);
     pendingSeekRef.current = false;
+    rafGenerationRef.current += 1;
     if (playbackRafRef.current !== null) {
       cancelAnimationFrame(playbackRafRef.current);
       playbackRafRef.current = null;
@@ -737,6 +740,244 @@ export default function App() {
       return cleanProject;
     },
     [project, locale, releaseEditorResources]
+  );
+
+  // Wipe ALL previous template layers (texts, transitions, extra cuts, music/SFX, grades, zooms)
+  // while keeping the ORIGINAL master video file, URL, and single <video> element loaded in memory!
+  const resetTemplateLayersOnly = useCallback(
+    (opts?: {
+      commitState?: boolean;
+      preservePrimaryAudioIfExternal?: boolean;
+    }): {
+      fullClip: VideoClip | null;
+      masterVideoEntry: ReturnType<typeof getLatestMasterVideo> | null;
+      preservedMasterUrl: string;
+      preservedMasterId: string;
+      preservedMasterDuration: number;
+      hasExternalAudio: boolean;
+      audioMatchesPrimaryVideo: boolean;
+      cleanAudioTrack: AudioTrackState;
+    } => {
+      // 1) Immediately stop all playback, rAF loops & template-added audio elements
+      rafGenerationRef.current += 1;
+      if (playbackRafRef.current !== null) {
+        cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      pendingSeekRef.current = true;
+      try {
+        synthRef.current.stop();
+      } catch {
+        // ignore synth stop errors
+      }
+      closeSfxPreviewCtx();
+      closeCaptionSfxCtx();
+      // Pause & detach any template-added secondary audio (music bed / AI voiceover)
+      if (audio2ElRef.current) {
+        try {
+          audio2ElRef.current.pause();
+          audio2ElRef.current.muted = true;
+          detachMediaElement(audio2ElRef.current);
+        } catch {
+          // ignore
+        }
+        audio2ElRef.current = null;
+      }
+
+      // 2) Locate the ORIGINAL master video file/URL WITHOUT reloading or detaching its <video> element
+      const rawTrack1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
+      const firstExistingVideo =
+        rawTrack1Clips.find((c) => c.kind === 'video') ||
+        project.clips.find((c) => c.kind === 'video') ||
+        null;
+      const masterVideoEntry =
+        resolveClipMediaEntry(firstExistingVideo) || getLatestMasterVideo() || null;
+      const preservedMasterUrl =
+        masterVideoEntry?.blobUrl ||
+        (firstExistingVideo ? resolveClipSourceUrl(firstExistingVideo) : '') ||
+        '';
+      const preservedMasterId =
+        masterVideoEntry?.mediaId ||
+        firstExistingVideo?.mediaId ||
+        firstExistingVideo?.assetId ||
+        '';
+      const videoElFromMap = preservedMasterUrl ? mediaMapRef.current.get(preservedMasterUrl) : null;
+      const decoderDuration =
+        videoElFromMap instanceof HTMLVideoElement && Number.isFinite(videoElFromMap.duration)
+          ? videoElFromMap.duration
+          : 0;
+      const totalExistingTrack1Span = rawTrack1Clips.reduce((sum, c) => sum + (c.duration || 0), 0);
+      const preservedMasterDuration = Math.max(
+        masterVideoEntry?.duration || 0,
+        decoderDuration,
+        firstExistingVideo?.sourceDuration || 0,
+        totalExistingTrack1Span,
+        firstExistingVideo?.duration || 0
+      );
+
+      // Pause the existing <video> element in place (do NOT clear src or remove from mediaMapRef!)
+      mediaMapRef.current.forEach((media) => {
+        if (media instanceof HTMLVideoElement) {
+          try {
+            media.pause();
+            media.muted = true;
+          } catch {
+            // ignore
+          }
+        }
+      });
+
+      const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
+      const audioMatchesPrimaryVideo = Boolean(
+        hasExistingRealAudio && preservedMasterUrl && project.audio.src === preservedMasterUrl
+      );
+      const hasExternalAudio = Boolean(
+        opts?.preservePrimaryAudioIfExternal && hasExistingRealAudio && !audioMatchesPrimaryVideo
+      );
+
+      // Pause & detach primary audio element if it was added by a previous template (music/voiceover/synth)
+      if (!hasExternalAudio && !audioMatchesPrimaryVideo && audioElRef.current) {
+        try {
+          audioElRef.current.pause();
+          audioElRef.current.muted = true;
+          if (!(audioElRef.current instanceof HTMLVideoElement)) {
+            detachMediaElement(audioElRef.current);
+          }
+        } catch {
+          // ignore
+        }
+        audioElRef.current = null;
+      } else if (audioElRef.current) {
+        try {
+          audioElRef.current.pause();
+          audioElRef.current.muted = true;
+        } catch {
+          // ignore
+        }
+      }
+
+      // 3) Clear all transient playback/SFX/overlay tracking refs
+      captionsRef.current = [];
+      captionSfxRef.current = undefined;
+      sfxEventsRef.current = [];
+      motionGraphicsRef.current = [];
+      firedSfxIdsRef.current.clear();
+      firedMotionIdsRef.current.clear();
+      lastSfxCueRef.current = null;
+      lastActiveClipIdBySrcRef.current.clear();
+      lastSeekTimeBySrcRef.current.clear();
+      inFlightPlayBySrcRef.current.clear();
+
+      // 4) Rebuild ONE single contiguous fullOriginalVideoClip with default grade, motion, and zero transitions
+      const cleanDuration = Math.max(0.5, Number(preservedMasterDuration.toFixed(2)));
+      const fullClip: VideoClip | null = preservedMasterUrl
+        ? {
+            id: firstExistingVideo?.id || `clip-master-${Date.now()}`,
+            assetId: preservedMasterId || firstExistingVideo?.assetId || `asset-master-${Date.now()}`,
+            mediaId: preservedMasterId || firstExistingVideo?.mediaId,
+            sourceUrl: preservedMasterUrl,
+            name: masterVideoEntry?.name || firstExistingVideo?.name || project.title,
+            kind: 'video',
+            src: preservedMasterUrl,
+            start: 0,
+            duration: cleanDuration,
+            sourceIn: 0,
+            sourceDuration: cleanDuration,
+            opacity: 1,
+            blendMode: 'source-over',
+            transitionIn: 'none',
+            transitionDuration: 0.45,
+            grade: { ...DEFAULT_GRADE },
+            chromaKey: { ...DEFAULT_CHROMA },
+            motion: { ...DEFAULT_MOTION },
+            volume: 1,
+            muted: false,
+            track: 1,
+          }
+        : null;
+
+      // Reset primary audio back to original embedded video audio (or clean silent track)
+      const cleanAudioTrack: AudioTrackState = hasExternalAudio
+        ? { ...project.audio, start: 0, volume: 1, muted: false }
+        : audioMatchesPrimaryVideo && preservedMasterUrl
+          ? {
+              ...project.audio,
+              src: preservedMasterUrl,
+              isAmbientSynth: false,
+              start: 0,
+              duration: cleanDuration,
+              volume: 1,
+              muted: false,
+              fadeIn: 0,
+              fadeOut: 0,
+            }
+          : {
+              id: `audio-clean-${Date.now()}`,
+              name: locale === 'ar' ? 'بدون صوت' : 'No audio track',
+              src: null,
+              isAmbientSynth: false,
+              start: 0,
+              duration: 0,
+              volume: 1,
+              muted: true,
+              fadeIn: 0,
+              fadeOut: 0,
+              peaks: Array(72).fill(0.06),
+            };
+
+      timeRef.current = 0;
+      setCurrentTime(0);
+      setInPoint(null);
+      setOutPoint(null);
+      setSoloAudioSlot(null);
+      setCompareSplit(null);
+
+      if (opts?.commitState !== false) {
+        const preservedImageClips = !fullClip
+          ? rawTrack1Clips.map((c) => ({
+              ...c,
+              transitionIn: 'none' as TransitionType,
+              grade: { ...DEFAULT_GRADE },
+              motion: { ...DEFAULT_MOTION },
+              chromaKey: { ...DEFAULT_CHROMA },
+            }))
+          : [];
+        setProject((prev) => ({
+          ...prev,
+          clips: fullClip ? [fullClip] : preservedImageClips,
+          captions: [],
+          motionGraphics: [],
+          floatingCards: [],
+          speakerBadge: undefined,
+          sfxEvents: [],
+          captionSfx: undefined,
+          markers: [],
+          audio: cleanAudioTrack,
+          audio2: null,
+          primaryAudioVisible: true,
+          secondaryVideoEnabled: false,
+          wordPopAutoZoom: false,
+          editorialSlowZoom: false,
+          editorialDucking: false,
+        }));
+        setSelectedClipId(fullClip?.id ?? preservedImageClips[0]?.id ?? null);
+        setSelectedCaptionId(null);
+      }
+
+      return {
+        fullClip,
+        masterVideoEntry,
+        preservedMasterUrl,
+        preservedMasterId,
+        preservedMasterDuration: cleanDuration,
+        hasExternalAudio,
+        audioMatchesPrimaryVideo,
+        cleanAudioTrack,
+      };
+    },
+    [project, locale]
   );
 
   const handleBackHome = useCallback(() => {
@@ -1388,11 +1629,16 @@ export default function App() {
 
   // Playback Loop (syncs Video, Audio Track 1, Audio Track 2, Caption SFX, Timeline SFX, playbackSpeed, Solo & In/Out range)
   useEffect(() => {
+    // Always invalidate any previous rAF loop before deciding whether to start a fresh one
+    rafGenerationRef.current += 1;
+    const loopGen = rafGenerationRef.current;
+    let cancelled = false;
+    if (playbackRafRef.current !== null) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
+
     if (!isPlaying || activeTab !== 'editor') {
-      if (playbackRafRef.current !== null) {
-        cancelAnimationFrame(playbackRafRef.current);
-        playbackRafRef.current = null;
-      }
       lastSfxCueRef.current = null;
       firedSfxIdsRef.current.clear();
       firedMotionIdsRef.current.clear();
@@ -1519,7 +1765,12 @@ export default function App() {
     drawFrameRef.current(timeRef.current, true);
 
     const loop = (now: number) => {
-      if (!isPlayingRef.current || activeTabRef.current !== 'editor') {
+      if (
+        cancelled ||
+        loopGen !== rafGenerationRef.current ||
+        !isPlayingRef.current ||
+        activeTabRef.current !== 'editor'
+      ) {
         playbackRafRef.current = null;
         return;
       }
@@ -1725,11 +1976,17 @@ export default function App() {
         lastUiSyncTs = now;
         setCurrentTime(next);
       }
-      playbackRafRef.current = requestAnimationFrame(loop);
+      if (!cancelled && loopGen === rafGenerationRef.current) {
+        playbackRafRef.current = requestAnimationFrame(loop);
+      }
     };
 
     playbackRafRef.current = requestAnimationFrame(loop);
     return () => {
+      cancelled = true;
+      if (rafGenerationRef.current === loopGen) {
+        rafGenerationRef.current += 1;
+      }
       if (playbackRafRef.current !== null) {
         cancelAnimationFrame(playbackRafRef.current);
         playbackRafRef.current = null;
@@ -2334,6 +2591,7 @@ export default function App() {
             : ['ease-out', 'hero-slow', 'normal'];
       const validStyles: CaptionStyleId[] = [
         'word-pop',
+        'editorial-news',
         'bold-pop',
         'neon-green',
         'modern-pill',
@@ -2354,62 +2612,38 @@ export default function App() {
         return Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
       };
 
-      // Preserve the original master video from projectMediaStore across AI re-edits
+      // 1) IMMEDIATELY wipe all previous template layers (captions, transitions, extra cuts, music/SFX, grades, zooms)
+      // while KEEPING the original master video file, URL, and single <video> element loaded in memory!
+      const resetInfo = resetTemplateLayersOnly({
+        commitState: false,
+        preservePrimaryAudioIfExternal: true,
+      });
+      const {
+        fullClip,
+        masterVideoEntry,
+        preservedMasterUrl,
+        preservedMasterId,
+        hasExternalAudio: resetHasExternalAudio,
+        audioMatchesPrimaryVideo: resetAudioMatchesVideo,
+        cleanAudioTrack,
+      } = resetInfo;
+
+      // Always rebuild Track 1 from the ONE single contiguous original video clip when a video exists,
+      // so repeated template switches or AI re-edits NEVER pile slices/transitions/grades on top of old ones!
       const rawTrack1Clips = project.clips.filter((c) => (c.track ?? 1) === 1);
-      const rawOverlayClips = project.clips.filter((c) => c.track === 2);
-      const firstExistingVideo =
-        rawTrack1Clips.find((c) => c.kind === 'video') ||
-        project.clips.find((c) => c.kind === 'video') ||
-        null;
-      const masterVideoEntry =
-        resolveClipMediaEntry(firstExistingVideo) || getLatestMasterVideo() || null;
-      const preservedMasterUrl =
-        masterVideoEntry?.blobUrl ||
-        (firstExistingVideo ? resolveClipSourceUrl(firstExistingVideo) : '') ||
-        '';
-      const preservedMasterId =
-        masterVideoEntry?.mediaId ||
-        firstExistingVideo?.mediaId ||
-        firstExistingVideo?.assetId ||
-        '';
-      const preservedMasterDuration = Math.max(
-        masterVideoEntry?.duration || 0,
-        firstExistingVideo?.sourceDuration || 0,
-        firstExistingVideo?.duration || 0
-      );
+      const overlayClips: VideoClip[] = [];
+      let track1Clips: VideoClip[] = fullClip
+        ? [fullClip]
+        : rawTrack1Clips.map((c) => ({
+            ...c,
+            transitionIn: 'none' as TransitionType,
+            grade: { ...DEFAULT_GRADE },
+            motion: { ...DEFAULT_MOTION },
+            chromaKey: { ...DEFAULT_CHROMA },
+          }));
 
-      // Keep Track 2 overlay clips untouched while guaranteeing their mediaId & sourceUrl stay valid
-      const overlayClips: VideoClip[] = rawOverlayClips.map((c) => {
-        const entry = resolveClipMediaEntry(c);
-        const resolvedUrl =
-          entry?.blobUrl || resolveClipSourceUrl(c) || (c.kind === 'video' ? preservedMasterUrl : c.src);
-        return {
-          ...c,
-          mediaId: c.mediaId || entry?.mediaId || c.assetId,
-          sourceUrl: resolvedUrl || c.sourceUrl || c.src,
-          src: resolvedUrl || c.src,
-        };
-      });
-
-      // Normalize Track 1 clips so every video clip retains valid mediaId & sourceUrl on re-edit
-      let track1Clips: VideoClip[] = rawTrack1Clips.map((c) => {
-        if (c.kind !== 'video') return c;
-        const entry = resolveClipMediaEntry(c) || masterVideoEntry;
-        const resolvedUrl = entry?.blobUrl || resolveClipSourceUrl(c) || preservedMasterUrl;
-        const resolvedId = entry?.mediaId || c.mediaId || preservedMasterId || c.assetId;
-        return {
-          ...c,
-          assetId: c.assetId || resolvedId,
-          mediaId: resolvedId,
-          sourceUrl: resolvedUrl || c.sourceUrl || c.src,
-          src: resolvedUrl || c.src,
-          sourceDuration: Math.max(c.sourceDuration || 0, entry?.duration || 0, c.duration || 0),
-        };
-      });
-
-      // If Track 1 lost its video clip during a previous edit, restore it automatically from projectMediaStore
       if (track1Clips.length === 0 && masterVideoEntry && preservedMasterUrl) {
-        const restoredDur = Math.max(2, preservedMasterDuration || 5);
+        const restoredDur = Math.max(2, resetInfo.preservedMasterDuration || 5);
         track1Clips = [
           {
             id: `clip-restored-${Date.now()}`,
@@ -2461,12 +2695,9 @@ export default function App() {
         features.autoCutSilence;
 
       // Check if Track 1 audio is an EXTERNAL file vs embedded audio from the primary video clip
-      const hasExistingRealAudio = Boolean(project.audio.src && !project.audio.isAmbientSynth);
-      const firstTrack1VideoSrc = track1Clips.find((c) => c.kind === 'video')?.src || null;
-      const audioMatchesPrimaryVideo = Boolean(
-        hasExistingRealAudio && firstTrack1VideoSrc && project.audio.src === firstTrack1VideoSrc
-      );
-      const hasExternalAudio = hasExistingRealAudio && !audioMatchesPrimaryVideo;
+      const hasExistingRealAudio = resetHasExternalAudio || resetAudioMatchesVideo;
+      const audioMatchesPrimaryVideo = resetAudioMatchesVideo;
+      const hasExternalAudio = resetHasExternalAudio;
       // Allow real silence cutting on imported videos whose audio plays natively through the shared <video> decoder!
       const allowTimelineSilenceCut = features.autoCutSilence && !hasExternalAudio;
 
@@ -2662,17 +2893,29 @@ export default function App() {
               panYEnd: 0,
             };
 
+        const presetLutMeta =
+          features.colorLut && features.colorLut !== 'none'
+            ? LUT_PRESETS.find((l) => l.id === features.colorLut)
+            : undefined;
+
         const grade = features.autoColor
-          ? {
-              ...clip.grade,
-              exposure: Math.round(clamp(edit?.exposure, -20, 20, 5)),
-              contrast: Math.round(clamp(edit?.contrast, 18, 36, 24)),
-              saturation: Math.round(clamp(edit?.saturation, 12, 36, 20)),
-              temperature: Math.round(clamp(edit?.temperature, -24, 24, 9)),
-              fade: Math.round(clamp(edit?.fade, 0, 14, 4)),
-              vignette: Math.round(clamp(edit?.vignette, 16, 36, 24)),
-              lutId: 'custom',
-            }
+          ? presetLutMeta
+            ? {
+                ...clip.grade,
+                ...DEFAULT_GRADE,
+                ...presetLutMeta.values,
+                lutId: presetLutMeta.id,
+              }
+            : {
+                ...clip.grade,
+                exposure: Math.round(clamp(edit?.exposure, -20, 20, 5)),
+                contrast: Math.round(clamp(edit?.contrast, 18, 36, 24)),
+                saturation: Math.round(clamp(edit?.saturation, 12, 36, 20)),
+                temperature: Math.round(clamp(edit?.temperature, -24, 24, 9)),
+                fade: Math.round(clamp(edit?.fade, 0, 14, 4)),
+                vignette: Math.round(clamp(edit?.vignette, 16, 36, 24)),
+                lutId: 'custom',
+              }
           : clip.grade;
 
         const resolvedEntry = clip.kind === 'video' ? resolveClipMediaEntry(clip) || masterVideoEntry : undefined;
@@ -2742,7 +2985,7 @@ export default function App() {
       };
 
       const maxCaptionEnd = totalLen;
-      const baseCaptions: CaptionItem[] =
+      const rawBaseCaptions: CaptionItem[] =
         rawCaptions.length > 0
           ? rawCaptions
               .map((c, i): CaptionItem | null => {
@@ -2777,7 +3020,7 @@ export default function App() {
                 ) as CaptionStyleId;
                 const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
                 const resolvedHighlight = isEditorialNews
-                  ? '#EF4444'
+                  ? '#FF3B30'
                   : c.highlightColor ||
                     (features.captionStyle && features.captionStyle !== 'auto'
                       ? features.captionHighlight
@@ -2793,17 +3036,60 @@ export default function App() {
                   fontScale: 1,
                   color: '#FFFFFF',
                   highlightColor: resolvedHighlight,
+                  ...(features.captionAnimation
+                    ? { animationId: features.captionAnimation }
+                    : styleMeta?.defaultAnimation
+                      ? { animationId: styleMeta.defaultAnimation }
+                      : {}),
                 };
               })
               .filter((c): c is CaptionItem => Boolean(c && c.end > c.start + 0.05))
           : [];
+
+      // Strict max 3 words guard per spoken caption slice (never modifies neighboring timestamps)
+      const baseCaptions: CaptionItem[] = [];
+      for (const item of rawBaseCaptions) {
+        const words = item.text.trim().split(/\s+/).filter(Boolean);
+        if (words.length <= 3) {
+          baseCaptions.push({ ...item, text: words.join(' ') });
+        } else {
+          const chunkCount = Math.ceil(words.length / 3);
+          const baseSz = Math.floor(words.length / chunkCount);
+          const rem = words.length % chunkCount;
+          const chunks: string[][] = [];
+          let wc = 0;
+          for (let ci = 0; ci < chunkCount; ci++) {
+            const sz = baseSz + (ci < rem ? 1 : 0);
+            chunks.push(words.slice(wc, wc + sz));
+            wc += sz;
+          }
+          const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+          const totalW = weights.reduce((s, v) => s + v, 0);
+          const span = Math.max(0.25, item.end - item.start);
+          let tc = item.start;
+          chunks.forEach((ch, ci) => {
+            const isLast = ci === chunks.length - 1;
+            const d = isLast ? Math.max(0.16, item.end - tc) : Math.max(0.16, (weights[ci] / totalW) * span);
+            const cStart = Number(tc.toFixed(3));
+            const cEnd = Number(Math.min(item.end, isLast ? item.end : Math.max(cStart + 0.16, tc + d - 0.01)).toFixed(3));
+            baseCaptions.push({
+              ...item,
+              id: ci === 0 ? item.id : `${item.id}-s${ci}`,
+              text: ch.join(' '),
+              start: cStart,
+              end: Math.max(cStart + 0.14, cEnd),
+            });
+            tc = Math.min(item.end, tc + d);
+          });
+        }
+      }
 
       // Keep captions strictly non-overlapping after mapping
       for (let i = 1; i < baseCaptions.length; i++) {
         const prev = baseCaptions[i - 1];
         const cur = baseCaptions[i];
         if (prev.end > cur.start - 0.02) {
-          prev.end = Number(Math.max(prev.start + 0.18, cur.start - 0.02).toFixed(3));
+          prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
         }
       }
 
@@ -2872,18 +3158,18 @@ export default function App() {
             : project.markers
         : project.markers;
 
-      // Non-destructive audio handling: preserve real speaker audio & ALWAYS attach clean music bed on audio2!
-      let nextAudio: AudioTrackState = project.audio;
-      let nextAudio2: AudioTrackState | null = project.audio2 ?? null;
-      let nextPrimaryAudioVisible = project.primaryAudioVisible !== false;
+      // Always start audio tracks clean from resetTemplateLayersOnly (no leftover audio2 music beds from previous templates!)
+      let nextAudio: AudioTrackState = cleanAudioTrack;
+      let nextAudio2: AudioTrackState | null = null;
+      let nextPrimaryAudioVisible = true;
       let addedVoiceover = false;
       let addedMusic = false;
 
       if (hasExistingRealAudio) {
         nextAudio = {
-          ...project.audio,
-          duration: Math.min(project.audio.duration || totalLen, totalLen),
-          volume: isEditorialNews || plan.speechDetected ? 1 : project.audio.volume,
+          ...cleanAudioTrack,
+          duration: Math.min(cleanAudioTrack.duration || totalLen, totalLen),
+          volume: isEditorialNews || plan.speechDetected ? 1 : cleanAudioTrack.volume,
         };
       }
 
@@ -2967,9 +3253,11 @@ export default function App() {
             duration: music.duration,
             volume: isEditorialNews
               ? 0.12
-              : plan.speechDetected || addedVoiceover || hasExistingRealAudio
-                ? 0.15
-                : 0.45,
+              : typeof features.musicVolume === 'number'
+                ? Math.max(0.06, Math.min(0.48, features.musicVolume))
+                : plan.speechDetected || addedVoiceover || hasExistingRealAudio
+                  ? 0.15
+                  : 0.45,
             fadeIn: isEditorialNews ? 0.5 : 0.3,
             fadeOut: isEditorialNews ? 0.85 : 0.65,
             muted: false,
@@ -3039,40 +3327,48 @@ export default function App() {
       const nextSpeakerBadge: SpeakerLowerThird | undefined = isEditorialNews
         ? createDefaultSpeakerBadge(
             features.editorialSpeakerName?.trim() ||
-              project.speakerBadge?.name ||
               (locale === 'ar' ? 'المتحدث الرئيسي' : 'Lead Speaker'),
-            project.speakerBadge?.role || (locale === 'ar' ? 'تحليل وتقرير خاص' : 'Special Report'),
+            locale === 'ar' ? 'تحليل وتقرير خاص' : 'Special Report',
             totalLen
           )
-        : project.speakerBadge;
+        : undefined;
 
       resumeSfxPreviewCtx();
       resumeCaptionSfxCtx();
       lastActiveClipIdBySrcRef.current.clear();
       lastSeekTimeBySrcRef.current.clear();
       inFlightPlayBySrcRef.current.clear();
+      firedSfxIdsRef.current.clear();
+      firedMotionIdsRef.current.clear();
+      lastSfxCueRef.current = null;
+      captionsRef.current = nextCaptions;
+      captionSfxRef.current = nextCaptionSfx;
+      motionGraphicsRef.current = [];
       setInPoint(null);
       setOutPoint(null);
       commitProject((prev) => {
         const mergedSfx = nextSfxEvents
-          ? [...existingNonTransitionSfx(prev.sfxEvents || []), ...nextSfxEvents].sort(
-              (a, b) => a.start - b.start
-            )
-          : prev.sfxEvents;
-        sfxEventsRef.current = mergedSfx || [];
+          ? [...nextSfxEvents].sort((a, b) => a.start - b.start)
+          : [];
+        sfxEventsRef.current = mergedSfx;
         return {
           ...prev,
           title: plan.projectTitle?.trim() || prev.title,
           clips: [...updatedTrack1, ...overlayClips],
           captions: nextCaptions,
           captionSfx: nextCaptionSfx,
+          motionGraphics: [],
+          floatingCards: [],
           wordPopAutoZoom: isEditorialNews
             ? false
-            : typeof features.wordPopAutoZoom === 'boolean'
-              ? features.wordPopAutoZoom
-              : prev.wordPopAutoZoom,
-          editorialSlowZoom: isEditorialNews ? true : prev.editorialSlowZoom,
-          editorialDucking: isEditorialNews ? true : prev.editorialDucking,
+            : features.cameraMotion === 'punch-zoom'
+              ? true
+              : Boolean(features.wordPopAutoZoom),
+          editorialSlowZoom:
+            isEditorialNews || features.cameraMotion === 'slow-zoom'
+              ? true
+              : false,
+          editorialDucking: isEditorialNews,
           speakerBadge: nextSpeakerBadge,
           markers: nextMarkers,
           audio: nextAudio,
@@ -3111,7 +3407,7 @@ export default function App() {
             }${captionMsg}`
       );
     },
-    [project, commitProject, locale, showToast]
+    [project, commitProject, resetTemplateLayersOnly, locale, showToast]
   );
 
   // Media Import
@@ -3745,7 +4041,7 @@ export default function App() {
           templateId: undefined,
           positionY: 80,
           color: '#FFFFFF',
-          highlightColor: '#EF4444',
+          highlightColor: '#FF3B30',
         }));
 
         const track1ClipsOnly = nextClips
@@ -5030,6 +5326,13 @@ export default function App() {
           }}
           onOpenPhotoToVideo={() => setPhotoToVideoOpen(true)}
           onSelectAiPreset={(preset) => {
+            // Wipe previous template layers immediately while keeping the original video file/element intact
+            if (project.clips.length > 0) {
+              resetTemplateLayersOnly({
+                commitState: true,
+                preservePrimaryAudioIfExternal: true,
+              });
+            }
             setAiInitialPresetId(preset.id);
             setAiInitialPrompt(locale === 'ar' ? preset.promptAr : preset.promptEn);
             setAutoEditOpen(true);
@@ -5336,6 +5639,12 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
+          onUpdateAllCaptions={(patch) => {
+            commitProject((prev) => ({
+              ...prev,
+              captions: prev.captions.map((c) => ({ ...c, ...patch })),
+            }));
+          }}
           wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
           onToggleWordPopAutoZoom={(enabled) => {
             commitProject((prev) => ({

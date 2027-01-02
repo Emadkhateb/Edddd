@@ -72,7 +72,7 @@ function stripPunctuation(raw: string): string {
 /**
  * Classifies an individual word for the Editorial News Style template:
  * - 'number': Digits (0-9, ٠-٩), dates, years, currencies, months, ordinals -> Sky Blue (#38BDF8, 1.18x)
- * - 'impact': Names, strong verbs, key nouns/impact words -> Warm Glowing Red (#EF4444, 1.08x)
+ * - 'impact': Names, strong verbs, key nouns/impact words -> Bright Red (#FF3B30, 1.1x)
  * - 'normal': Regular words -> Pure White (#FFFFFF, 1.0x)
  */
 export function classifyEditorialWord(rawWord: string): EditorialWordKind {
@@ -154,12 +154,13 @@ export function classifyEditorialPhraseWords(
     }
   }
 
-  // Cap red impact words to max 2 per short 3-4 word phrase so typography stays sharp & balanced
+  // Strictly cap red impact words to at most 1 per short 2-3 word slice
+  // so only ONE key word pops in red (#FF3B30, 1.1x) next to white words (or sky-blue numbers).
   let impactCount = 0;
   for (const item of result) {
     if (item.kind === 'impact') {
       impactCount++;
-      if (impactCount > 2) item.kind = 'normal';
+      if (impactCount > 1) item.kind = 'normal';
     }
   }
 

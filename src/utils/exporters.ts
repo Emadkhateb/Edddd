@@ -225,18 +225,53 @@ export function importSRTText(raw: string): CaptionItem[] {
     const [startStr, endStr] = lines[timeLineIdx].split('-->');
     const text = lines.slice(timeLineIdx + 1).join(' ').trim();
     if (!text) continue;
-    const start = Number(parseTs(startStr).toFixed(2));
-    const end = Math.max(start + 0.5, Number(parseTs(endStr).toFixed(2)));
-    items.push({
-      id: `cap-imp-${Date.now()}-${i}`,
-      text,
-      start,
-      end,
-      style: 'cinema',
-      positionY: 84,
-      fontScale: 1,
-      color: '#FFFFFF',
-    });
+    const start = Number(parseTs(startStr).toFixed(3));
+    const end = Math.max(start + 0.35, Number(parseTs(endStr).toFixed(3)));
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length <= 3) {
+      items.push({
+        id: `cap-imp-${Date.now()}-${i}`,
+        text: words.join(' '),
+        start,
+        end,
+        style: 'cinema',
+        positionY: 80,
+        fontScale: 1,
+        color: '#FFFFFF',
+      });
+    } else {
+      const chunkCount = Math.ceil(words.length / 3);
+      const baseSz = Math.floor(words.length / chunkCount);
+      const rem = words.length % chunkCount;
+      const chunks: string[][] = [];
+      let wc = 0;
+      for (let c = 0; c < chunkCount; c++) {
+        const sz = baseSz + (c < rem ? 1 : 0);
+        chunks.push(words.slice(wc, wc + sz));
+        wc += sz;
+      }
+      const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+      const totalW = weights.reduce((s, v) => s + v, 0);
+      const span = end - start;
+      let tc = start;
+      chunks.forEach((ch, idx) => {
+        const isLast = idx === chunks.length - 1;
+        const d = isLast ? Math.max(0.18, end - tc) : Math.max(0.18, (weights[idx] / totalW) * span);
+        const cStart = Number(tc.toFixed(3));
+        const cEnd = Number(Math.min(end, isLast ? end : Math.max(cStart + 0.18, tc + d - 0.01)).toFixed(3));
+        items.push({
+          id: `cap-imp-${Date.now()}-${i}-${idx}`,
+          text: ch.join(' '),
+          start: cStart,
+          end: Math.max(cStart + 0.15, cEnd),
+          style: 'cinema',
+          positionY: 80,
+          fontScale: 1,
+          color: '#FFFFFF',
+        });
+        tc = Math.min(end, tc + d);
+      });
+    }
   }
   return items;
 }

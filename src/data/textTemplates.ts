@@ -87,7 +87,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 74,
     fontScale: 1.0,
-    defaultAnimation: 'none',
+    defaultAnimation: 'word-reveal',
     sfxId: 'soft-pop',
   },
   {
@@ -99,13 +99,13 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     styleId: 'editorial-news',
     renderKind: 'editorial-news-smart',
     color: '#FFFFFF',
-    highlightColor: '#EF4444',
+    highlightColor: '#FF3B30',
     secondaryColor: '#38BDF8',
     fontFamily: 'Cairo',
     fontWeight: 800,
     positionY: 80,
     fontScale: 1.0,
-    defaultAnimation: 'none',
+    defaultAnimation: 'news-ticker',
     sfxId: 'whoosh',
   },
   {
@@ -123,7 +123,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 78,
     fontScale: 1.12,
-    defaultAnimation: 'pop',
+    defaultAnimation: 'elastic-pop',
     sfxId: 'soft-pop',
   },
   {
@@ -141,7 +141,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 78,
     fontScale: 1.12,
-    defaultAnimation: 'bounce',
+    defaultAnimation: 'impact-shake',
     sfxId: 'soft-pop',
   },
   {
@@ -159,7 +159,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 78,
     fontScale: 1.12,
-    defaultAnimation: 'pop',
+    defaultAnimation: 'impact-shake',
     sfxId: 'sub-thump',
   },
   {
@@ -196,7 +196,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 800,
     positionY: 80,
     fontScale: 1.0,
-    defaultAnimation: 'fade',
+    defaultAnimation: 'smooth-slide-up',
     sfxId: 'soft-pop',
   },
   {
@@ -215,7 +215,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 700,
     positionY: 80,
     fontScale: 1.0,
-    defaultAnimation: 'blur-in',
+    defaultAnimation: 'blur-flash',
     sfxId: 'swoosh',
   },
   {
@@ -232,7 +232,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 78,
     fontScale: 1.12,
-    defaultAnimation: 'zoom-in',
+    defaultAnimation: 'impact-shake',
     sfxId: 'click',
   },
   {
@@ -251,7 +251,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 78,
     fontScale: 1.02,
-    defaultAnimation: 'pop',
+    defaultAnimation: 'elastic-pop',
     sfxId: 'bubble-pop',
   },
 
@@ -494,7 +494,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 50,
     fontScale: 1.18,
-    defaultAnimation: 'pop',
+    defaultAnimation: 'neon-pulse',
     sfxId: 'whoosh',
   },
   {
@@ -528,7 +528,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 50,
     fontScale: 1.18,
-    defaultAnimation: 'blur-in',
+    defaultAnimation: 'neon-pulse',
     sfxId: 'whoosh',
   },
   {
@@ -545,7 +545,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontWeight: 900,
     positionY: 50,
     fontScale: 1.16,
-    defaultAnimation: 'wave',
+    defaultAnimation: 'neon-pulse',
     sfxId: 'bubble-pop',
   },
   {
@@ -700,6 +700,14 @@ export interface TextAnimationOption {
 }
 
 export const TEXT_ANIMATIONS: TextAnimationOption[] = [
+  { id: 'elastic-pop', labelAr: 'قفزة مطاطية', labelEn: 'Elastic Pop', descAr: 'تكبير سريع مع ارتداد ناعم عند الدخول وتصغير عند الخروج', previewClass: 'anim-tp-elastic-pop' },
+  { id: 'smooth-slide-up', labelAr: 'انزلاق سينمائي من الأسفل', labelEn: 'Smooth Slide Up', descAr: 'صعود ناعم من الأسفل مع تلاشي سينمائي', previewClass: 'anim-tp-smooth-slide-up' },
+  { id: 'word-reveal', labelAr: 'ظهور كلمة بكلمة', labelEn: 'Word-by-Word Reveal', descAr: 'ظهور الكلمات الثلاث بالتتابع السريع حسب النطق', previewClass: 'anim-tp-word-reveal' },
+  { id: 'blur-flash', labelAr: 'وميض وضبابية حركة', labelEn: 'Blur & Flash Pop', descAr: 'دخول بضبابية حركة ووميض يستقر بوضوح حاد', previewClass: 'anim-tp-blur-flash' },
+  { id: 'dynamic-expand', labelAr: 'تباعد حروف ديناميكي', labelEn: 'Dynamic Expand', descAr: 'تمدد أفقي ناعم عند الدخول وتلاشي متزن', previewClass: 'anim-tp-dynamic-expand' },
+  { id: 'news-ticker', labelAr: 'نبضة إخبارية', labelEn: 'News Ticker Slide', descAr: 'انزلاق أفقي سريع من اليمين إلى اليسار', previewClass: 'anim-tp-news-ticker' },
+  { id: 'neon-pulse', labelAr: 'توهج نيون نابض', labelEn: 'Neon Glow Pulse', descAr: 'هالة إضاءة نابضة تحيط بالكلمات', previewClass: 'anim-tp-neon-pulse' },
+  { id: 'impact-shake', labelAr: 'اهتزاز إيقاعي خفيف', labelEn: 'Impact Shake', descAr: 'اهتزاز قصير وممتص لإبراز الكلمات القوية', previewClass: 'anim-tp-impact-shake' },
   { id: 'none', labelAr: 'بدون حركة', labelEn: 'None', descAr: 'ظهور ثابت ومباشر', previewClass: '' },
   { id: 'typewriter', labelAr: 'كتابة آلية', labelEn: 'Typewriter', descAr: 'كشف تدريجي متصل للحروف', previewClass: 'anim-tp-typewriter' },
   { id: 'bounce', labelAr: 'قفزة مرنة', labelEn: 'Bounce', descAr: 'ارتداد حيوي عند الدخول', previewClass: 'anim-tp-bounce' },

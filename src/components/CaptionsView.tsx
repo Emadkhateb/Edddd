@@ -22,12 +22,14 @@ import {
   UI_COPY,
   formatShortTime,
 } from '../data/presets';
+import { TEXT_ANIMATIONS } from '../data/textTemplates';
 import {
   CaptionItem,
   CaptionSfxSettings,
   CaptionSfxType,
   CaptionStyleId,
   Locale,
+  TextAnimationId,
 } from '../types/editor';
 import { previewCaptionSfx } from '../utils/captionSfx';
 import {
@@ -46,6 +48,7 @@ interface CaptionsViewProps {
   onSelectCaption: (id: string) => void;
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
+  onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
   onApplyTemplateAll?: (style: CaptionStyleId, highlightColor?: string, color?: string) => void;
   onUpdateCaptionSfx?: (
     patch: Partial<CaptionSfxSettings>,
@@ -79,6 +82,7 @@ export function CaptionsView({
   onSelectCaption,
   onAddCaption,
   onUpdateCaption,
+  onUpdateAllCaptions,
   onApplyTemplateAll,
   onUpdateCaptionSfx,
   onShiftAllCaptions,
@@ -107,6 +111,7 @@ export function CaptionsView({
     text: string;
   } | null>(null);
   const [offsetSec, setOffsetSec] = useState(0);
+  const [posScope, setPosScope] = useState<'single' | 'all'>('all');
   const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
   const baseTimingsRef = useRef<Map<string, { start: number; end: number }>>(new Map());
   const sorted = [...captions].sort((a, b) => a.start - b.start);
@@ -564,6 +569,103 @@ export function CaptionsView({
           )}
         </div>
 
+        {/* Full Caption Vertical Position Control Card */}
+        {sorted.length > 0 && (() => {
+          const activePosY = Math.max(10, Math.min(90, Math.round(primaryCaption?.positionY ?? 80)));
+          const applyPosY = (nextY: number) => {
+            const clamped = Math.max(10, Math.min(90, Math.round(nextY)));
+            if (posScope === 'single' && primaryCaption) {
+              onUpdateCaption(primaryCaption.id, { positionY: clamped });
+            } else if (onUpdateAllCaptions) {
+              onUpdateAllCaptions({ positionY: clamped });
+            } else {
+              captions.forEach((c) => onUpdateCaption(c.id, { positionY: clamped }));
+            }
+          };
+          return (
+            <div className="p-4 sm:p-5 rounded-xl bg-[#13151D] border border-[#E2C275]/25 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#E6EDF3]">
+                    {isAr ? 'مكان الترجمة على الشاشة (Y Position)' : 'Caption Vertical Position (Y)'}
+                  </h2>
+                  <p className="text-[11px] text-[#8B949E]">
+                    {isAr
+                      ? 'انقل الترجمة لتجنب تغطية الفيديو، أو اسحبها مباشرة بإصبعك داخل شاشة المعاينة.'
+                      : 'Move captions to avoid overlapping video, or drag directly on the preview canvas.'}
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-[#090A0F] border border-white/10 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPosScope('single')}
+                    className={`px-3 py-1 rounded-md font-bold transition-colors ${
+                      posScope === 'single'
+                        ? 'bg-white/15 text-white'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'هذه الجملة' : 'This line'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosScope('all')}
+                    className={`px-3 py-1 rounded-md font-bold transition-colors ${
+                      posScope === 'all'
+                        ? 'bg-[#E2C275]/25 text-[#E2C275]'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'تطبيق على الكل' : 'Apply to All'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'top', labelAr: '⬆️ أعلى الفيديو', labelEn: '⬆️ Top', y: 18 },
+                  { id: 'mid', labelAr: '⏺️ منتصف الفيديو', labelEn: '⏺️ Middle', y: 50 },
+                  { id: 'bottom', labelAr: '⬇️ أسفل الفيديو', labelEn: '⬇️ Bottom', y: 80 },
+                ].map((pos) => {
+                  const isNear = Math.abs(activePosY - pos.y) <= 8;
+                  return (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() => applyPosY(pos.y)}
+                      className={`h-9 px-3 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors ${
+                        isNear
+                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                          : 'bg-[#090A0F] border-white/10 text-[#C5CDD9] hover:border-[#E2C275]/45'
+                      }`}
+                    >
+                      {isAr ? pos.labelAr : pos.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className="flex items-center gap-3 text-xs">
+                <span className="text-[#8B949E] font-medium whitespace-nowrap">
+                  {isAr ? 'الارتفاع العمودي الدقيق (Y):' : 'Fine Vertical Y:'}
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  step={1}
+                  value={activePosY}
+                  onChange={(e) => applyPosY(Number(e.target.value))}
+                  className="studio-range flex-1"
+                />
+                <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold w-11 text-end">
+                  {activePosY}%
+                </span>
+              </label>
+            </div>
+          );
+        })()}
+
         {/* Caption Motion SFX Card */}
         <div className="p-4 sm:p-5 rounded-xl bg-[#13151D] border border-[rgba(148,163,184,0.14)] space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -931,6 +1033,29 @@ export function CaptionsView({
                         ))}
                       </select>
 
+                      <select
+                        value={
+                          cap.animationId ||
+                          CAPTION_STYLES.find((s) => s.id === (cap.templateId || cap.style))
+                            ?.defaultAnimation ||
+                          'none'
+                        }
+                        onChange={(e) =>
+                          onUpdateCaption(cap.id, {
+                            animationId: e.target.value as TextAnimationId,
+                          })
+                        }
+                        title={isAr ? 'حركة دخول وخروج النص' : 'Kinetic Text Animation'}
+                        aria-label={isAr ? 'حركة النص' : 'Text Animation'}
+                        className="bg-[#090A0F] text-[#E2C275] text-xs px-2 py-1 rounded border border-[#E2C275]/30"
+                      >
+                        {TEXT_ANIMATIONS.map((anim) => (
+                          <option key={anim.id} value={anim.id}>
+                            {isAr ? anim.labelAr : anim.labelEn}
+                          </option>
+                        ))}
+                      </select>
+
                       <input
                         type="color"
                         title={isAr ? 'لون النص' : 'Text Color'}
@@ -1067,9 +1192,12 @@ export function CaptionsView({
         onClose={() => setQuickEditCaptionId(null)}
         onSeek={onJumpTo}
         onApplySingle={onUpdateCaption}
-        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit') => {
+        onApplyAll={(style, highlightColor, color, sfxType: CaptionSfxType | 'inherit', extra) => {
           if (onApplyTemplateAll) {
             onApplyTemplateAll(style, highlightColor, color);
+            if (extra && onUpdateAllCaptions) {
+              onUpdateAllCaptions(extra);
+            }
           } else {
             captions.forEach((c) =>
               onUpdateCaption(c.id, {
@@ -1077,6 +1205,7 @@ export function CaptionsView({
                 templateId: undefined,
                 ...(highlightColor ? { highlightColor } : {}),
                 ...(color ? { color } : {}),
+                ...(extra || {}),
               })
             );
           }
