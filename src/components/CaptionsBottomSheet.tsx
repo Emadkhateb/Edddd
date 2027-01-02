@@ -58,6 +58,7 @@ interface CaptionsBottomSheetProps {
   onOpenQuickEdit?: (id: string) => void;
   onProofreadCaptions?: () => Promise<{ changedCount: number; error: string | null }>;
   onMergeCaptionsIntoThreeWords?: () => void;
+  onExtendCaptionsForSinging?: () => void;
   onDeleteCaption: (id: string) => void;
   wordPopAutoZoom?: boolean;
   onToggleWordPopAutoZoom?: (enabled: boolean) => void;
@@ -92,6 +93,7 @@ export function CaptionsBottomSheet({
   onOpenQuickEdit,
   onProofreadCaptions,
   onMergeCaptionsIntoThreeWords,
+  onExtendCaptionsForSinging,
   onDeleteCaption,
   wordPopAutoZoom = false,
   onToggleWordPopAutoZoom,
@@ -697,7 +699,7 @@ export function CaptionsBottomSheet({
                 ? `3. تعديل جمل الترجمة يدوياً (${sorted.length})`
                 : `3. Edit Captions Manually (${sorted.length})`}
             </h3>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {sorted.length > 1 && onMergeCaptionsIntoThreeWords && (
                 <button
                   type="button"
@@ -705,6 +707,20 @@ export function CaptionsBottomSheet({
                   className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
                 >
                   {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+                </button>
+              )}
+              {sorted.length > 0 && onExtendCaptionsForSinging && (
+                <button
+                  type="button"
+                  onClick={onExtendCaptionsForSinging}
+                  title={
+                    isAr
+                      ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                      : '↔️ Extend & Match Singing Duration'
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/50 text-emerald-200 hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                >
+                  {isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}
                 </button>
               )}
               <button

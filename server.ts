@@ -723,14 +723,18 @@ app.post(
       }
 
       const wavBase64 = wavBuf.toString('base64');
+      const slowSingingRuleAr =
+        'هذا المقطع قد يحتوي على غناء أو إلقاء بطيء مع مدّ في الحروف وفواصل موسيقية. لا تكدّس التوقيتات في أول الفيديو؛ التزم بالوقت الفعلي الدقيق بالثواني من بداية الملف الصوتي (0:00) حتى نهايته، واجعل نهاية كل شريحة (end) تمتد حتى ينتهي نطق ومدّ الكلمة الثالثة فعلياً.';
+      const slowSingingRuleEn =
+        'This clip may contain slow singing or deliberate delivery with sustained vowels and musical pauses. NEVER crowd timestamps at the start; follow exact real-world seconds from 0:00 to audio end and extend end until pronunciation & sustain of word 3 finish.';
       const precisionSystemPrompt = isAr
-        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفردة في كل شريحة)، إلا عند وجود صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة لبداية الكلمة الأولى ونهاية الكلمة الثالثة.'
-        : 'You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. Group consecutive words into 3-word phrases per slice (NOT single words one by one, splitting on pauses > 1.5s), and return strictly a JSON Array containing start (word 1 onset), end (word 3 offset), and text.';
+        ? `أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${slowSingingRuleAr} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفردة في كل شريحة)، إلا عند وجود صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة لبداية الكلمة الأولى ونهاية مدّ الكلمة الثالثة.`
+        : `You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. ${slowSingingRuleEn} Group consecutive words into 3-word phrases per slice (NOT single words one by one, splitting on pauses > 1.5s), and return strictly a JSON Array containing start (word 1 onset), end (word 3 offset & sustain), and text.`;
       const isLyrics = dialect === 'lyrics';
       const dialectHint = isLyrics
         ? isAr
-          ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.'
-          : 'Smart Lyrics Mode Sync: Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Group every 3 consecutive sung words per line (unless gap > 1.5s), locking start to vocal onset and extending end through sustained sung notes.'
+          ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${slowSingingRuleAr} استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.`
+          : `Smart Lyrics Mode Sync: ${slowSingingRuleEn} Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Group every 3 consecutive sung words per line (unless gap > 1.5s), locking start to vocal onset and extending end through sustained sung notes.`
         : dialect === 'msa'
           ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
           : dialect === 'levantine'
@@ -739,7 +743,7 @@ app.post(
               ? 'اللهجة المستهدفة: مصرية كما تُنطق.'
               : dialect === 'gulf'
                 ? 'اللهجة المستهدفة: خليجية كما تُنطق.'
-                : 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، شامية، مصرية، خليجية، أو كلمات أغنية — وإذا كانت أغنية فتجاهل الفواصل الموسيقية وأطِل مدة الشريحة لتغطي مدّ الصوت المغنّى).';
+                : `اكتشف اللغة أو اللهجة تلقائياً (فصحى، شامية، مصرية، خليجية، أو كلمات أغنية — ${slowSingingRuleAr}).`;
       const ctxLine = contextHint
         ? isAr
           ? `\nموضوع الفيديو / كلمات مفتاحية (لزيادة دقة الأسماء والمصطلحات): ${contextHint}`
@@ -767,13 +771,15 @@ app.post(
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
 ${dialectHint}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
+- ${slowSingingRuleAr}
 - اجمع كل 3 كلمات متتالية في شريحة واحدة واضحة (ممنوع كلمة واحدة منفصلة لكل شريحة إلا قبل صمت > 1.5 ثانية).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية بحيث start = بداية الكلمة الأولى و end = نهاية الكلمة الثالثة.
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية عبر كامل المدة بحيث start = بداية الكلمة الأولى و end = نهاية مدّ ونطق الكلمة الثالثة.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
-- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
+- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 2.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
         : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).
 ${dialectHint}${ctxLine}${lyricsRulesEn}
-Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. Group every 3 consecutive words per slice (NEVER 1 word per slice unless separated by pause > 1.5s; NEVER 4+ words) with exact decimal start/end timestamps matching word 1 onset and word 3 offset.${rangesHint}`;
+${slowSingingRuleEn}
+Return strictly a JSON Array like [{"start": 0.45, "end": 2.35, "text": "Welcome back everyone"}]. Group every 3 consecutive words per slice (NEVER 1 word per slice unless separated by pause > 1.5s; NEVER 4+ words) with exact decimal start/end timestamps matching word 1 onset and word 3 sustain/offset across 0:00 to audio end.${rangesHint}`;
 
       const schema = {
         type: 'array',
@@ -880,6 +886,25 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
                 Math.max(cleanCaps[i - 1].start + 0.05, cleanCaps[i].start).toFixed(3)
               );
             }
+          }
+
+          // Smart Duration Extension: bridge short gaps (< 2.5s) up to next.start - 0.05s & enforce >= 1.8s readability
+          for (let i = 0; i < cleanCaps.length; i++) {
+            const cur = cleanCaps[i];
+            const next = i < cleanCaps.length - 1 ? cleanCaps[i + 1] : null;
+            const hardCap = next
+              ? Number(Math.max(cur.start + 0.08, next.start - 0.05).toFixed(3))
+              : Number(Math.min(pcm.duration, Math.max(cur.end, cur.start + 1.8)).toFixed(3));
+            if (next) {
+              const gap = next.start - cur.end;
+              if (gap > 0 && gap < 2.5) {
+                cur.end = Math.max(cur.end, hardCap);
+              }
+            }
+            if (cur.end - cur.start < 1.8) {
+              cur.end = Math.min(hardCap, Math.max(cur.end, Number((cur.start + 1.8).toFixed(3))));
+            }
+            cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
           }
 
           const text =

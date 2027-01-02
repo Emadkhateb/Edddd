@@ -921,6 +921,132 @@ export function mergeCaptionItemsIntoThreeWords<
 }
 
 /**
+ * Bridges short gaps (< 2.5s) between consecutive timed segments so each slice
+ * remains visible until 0.05s before the next slice starts, and guarantees a
+ * comfortable minimum duration of at least 1.8s whenever space allows without overlapping.
+ */
+export function extendCaptionSegmentsSmartDuration(
+  segments: TimedCaptionSegment[],
+  totalDuration?: number,
+  options?: { minDurationSec?: number; bridgeGapMaxSec?: number; tailPadSec?: number }
+): TimedCaptionSegment[] {
+  const minDur = options?.minDurationSec ?? 1.8;
+  const bridgeGapMax = options?.bridgeGapMaxSec ?? 2.5;
+  const tailPad = options?.tailPadSec ?? 0.05;
+
+  const sorted = [...segments]
+    .filter(
+      (s) =>
+        s &&
+        typeof s.text === 'string' &&
+        s.text.trim().length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end)
+    )
+    .map((s) => ({
+      text: s.text.trim(),
+      start: Number(Math.max(0, s.start).toFixed(3)),
+      end: Number(Math.max(s.start + 0.08, s.end).toFixed(3)),
+    }))
+    .sort((a, b) => a.start - b.start);
+
+  if (!sorted.length) return [];
+
+  const maxEndOverall =
+    typeof totalDuration === 'number' && Number.isFinite(totalDuration) && totalDuration > 0.3
+      ? totalDuration
+      : Math.max(...sorted.map((s) => Math.max(s.end, s.start + minDur)));
+
+  const out = sorted.map((s) => ({ ...s }));
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
+    const next = i < out.length - 1 ? out[i + 1] : null;
+    const hardCap = next
+      ? Number(Math.max(cur.start + 0.08, next.start - tailPad).toFixed(3))
+      : Number(Math.max(cur.end, maxEndOverall).toFixed(3));
+
+    if (next) {
+      const gap = next.start - cur.end;
+      if (gap > 0 && gap < bridgeGapMax) {
+        cur.end = Math.max(cur.end, hardCap);
+      }
+    }
+
+    if (cur.end - cur.start < minDur) {
+      const desired = Number((cur.start + minDur).toFixed(3));
+      cur.end = Math.min(hardCap, Math.max(cur.end, desired));
+    }
+
+    cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, cur.end)).toFixed(3));
+  }
+  return out;
+}
+
+/**
+ * Extends timeline CaptionItem durations for singing & slow pacing:
+ * bridges gaps < 2.5s cleanly up to (next.start - 0.05s) within the same vertical zone
+ * and applies a minimum readable display duration of 1.8s without touching hook/CTA cards.
+ */
+export function extendCaptionItemsForSinging<
+  T extends { id: string; text: string; start: number; end: number; positionY?: number },
+>(
+  items: T[],
+  totalDuration?: number,
+  options?: { minDurationSec?: number; bridgeGapMaxSec?: number; tailPadSec?: number }
+): T[] {
+  if (!items.length) return [];
+  const minDur = options?.minDurationSec ?? 1.8;
+  const bridgeGapMax = options?.bridgeGapMaxSec ?? 2.5;
+  const tailPad = options?.tailPadSec ?? 0.05;
+
+  const sorted = [...items].sort((a, b) => a.start - b.start);
+  const maxEndOverall =
+    typeof totalDuration === 'number' && Number.isFinite(totalDuration) && totalDuration > 0.3
+      ? totalDuration
+      : Math.max(...sorted.map((s) => Math.max(s.end, s.start + minDur)));
+
+  const out = sorted.map((item) => ({ ...item }));
+
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
+    if (cur.id.startsWith('ai-hook-') || cur.id.startsWith('ai-cta-')) {
+      continue;
+    }
+    const curY = cur.positionY ?? 82;
+    let nextSameZone: (typeof out)[number] | null = null;
+    for (let j = i + 1; j < out.length; j++) {
+      const cand = out[j];
+      if (cand.id.startsWith('ai-hook-') || cand.id.startsWith('ai-cta-')) continue;
+      const candY = cand.positionY ?? 82;
+      if (Math.abs(curY - candY) <= 18) {
+        nextSameZone = cand;
+        break;
+      }
+    }
+
+    const hardCap = nextSameZone
+      ? Number(Math.max(cur.start + 0.08, nextSameZone.start - tailPad).toFixed(3))
+      : Number(Math.max(cur.end, maxEndOverall).toFixed(3));
+
+    let nextEnd = cur.end;
+    if (nextSameZone) {
+      const gap = nextSameZone.start - cur.end;
+      if (gap > 0 && gap < bridgeGapMax) {
+        nextEnd = Math.max(nextEnd, hardCap);
+      }
+    }
+    if (nextEnd - cur.start < minDur) {
+      const desired = Number((cur.start + minDur).toFixed(3));
+      nextEnd = Math.min(hardCap, Math.max(nextEnd, desired));
+    }
+
+    cur.end = Number(Math.min(hardCap, Math.max(cur.start + 0.08, nextEnd)).toFixed(3));
+  }
+
+  return out;
+}
+
+/**
  * Splits caption items strictly into 1-3 word chunks (never 4+ words)
  * with proportionally weighted non-overlapping start/end timestamps derived
  * directly from each segment's actual (end - start) span.
@@ -1063,7 +1189,10 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    return groupCaptionsIntoThreeWordSlices(clamped, 1.5, 3);
+    return extendCaptionSegmentsSmartDuration(
+      groupCaptionsIntoThreeWordSlices(clamped, 1.5, 3),
+      maxDur
+    );
   }
 
   const firstSpeechStart = validRanges[0].start;
@@ -1121,8 +1250,11 @@ export function alignCaptionsToSpeechRanges(
     }
   }
 
-  // 5. Group consecutive words strictly into balanced 3-word slices (breaking on > 1.5s pauses)
-  return groupCaptionsIntoThreeWordSlices(aligned, 1.5, 3);
+  // 5. Group consecutive words into 3-word slices and bridge < 2.5s gaps cleanly with 1.8s min readability
+  return extendCaptionSegmentsSmartDuration(
+    groupCaptionsIntoThreeWordSlices(aligned, 1.5, 3),
+    maxDur
+  );
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
@@ -1161,8 +1293,14 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
   { id: 'lyrics', labelAr: 'كلمات أغنية (Lyrics)', labelEn: 'Song Lyrics' },
 ];
 
+const ARABIC_SLOW_SINGING_PACING_RULE =
+  'هذا المقطع قد يحتوي على غناء أو إلقاء بطيء مع مدّ في الحروف وفواصل موسيقية. لا تكدّس التوقيتات في أول الفيديو؛ التزم بالوقت الفعلي الدقيق بالثواني من بداية الملف الصوتي (0:00) حتى نهايته، واجعل نهاية كل شريحة (end) تمتد حتى ينتهي نطق ومدّ الكلمة الثالثة فعلياً.';
+
+const EN_SLOW_SINGING_PACING_RULE =
+  'This clip may contain slow singing or deliberate delivery with sustained vowels and musical pauses. NEVER crowd timestamps at the start of the video; follow exact real-world seconds from 0:00 to the end of the audio, and extend each slice end until pronunciation and vocal sustain of the 3rd word actually finish.';
+
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفصلة في كل شريحة)، إلا إذا وُجد فاصل صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل. أرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً لبداية الكلمة الأولى ونهاية الكلمة الثالثة.';
+  `أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. ${ARABIC_SLOW_SINGING_PACING_RULE} قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفصلة في كل شريحة)، إلا إذا وُجد فاصل صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل. أرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً لبداية الكلمة الأولى ونهاية مدّ الكلمة الثالثة.`;
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -1184,13 +1322,13 @@ function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
         : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
     case 'lyrics':
       return isAr
-        ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل موسيقي > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.'
-        : 'Smart Lyrics Mode Sync: Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Group every 3 consecutive sung words into one line (unless separated by a >1.5s instrumental pause), locking start to the first word onset and extending end across sustained singing notes until the 3rd word finishes.';
+        ? `وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): ${ARABIC_SLOW_SINGING_PACING_RULE} استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل موسيقي > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.`
+        : `Smart Lyrics Mode Sync: ${EN_SLOW_SINGING_PACING_RULE} Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Group every 3 consecutive sung words into one line (unless separated by a >1.5s instrumental pause), locking start to the first word onset and extending end across sustained singing notes until the 3rd word finishes.`;
     case 'auto':
     default:
       return isAr
-        ? 'اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية). إذا كان الصوت أغنية، تجاهل فترات الموسيقى الخالية من الغناء (Instrumental Pauses) واطل مدة الشريحة لتغطي مدّ الصوت الغنائي بدقة.'
-        : 'Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics). If audio is a song, skip pure instrumental pauses and extend end smoothly across sustained sung notes.';
+        ? `اكتشف اللغة أو اللهجة تلقائياً (فصحى، مصرية، شامية/لبنانية، خليجية، إنجليزية، أو أغنية). ${ARABIC_SLOW_SINGING_PACING_RULE} إذا كان الصوت أغنية، تجاهل فترات الموسيقى الخالية من الغناء (Instrumental Pauses).`
+        : `Auto-detect the language or Arabic dialect (MSA, Egyptian, Levantine, Gulf, English, or song lyrics). ${EN_SLOW_SINGING_PACING_RULE} If audio is a song, skip pure instrumental pauses.`;
   }
 }
 
@@ -1254,9 +1392,10 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
-- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
+- ${ARABIC_SLOW_SINGING_PACING_RULE}
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 2.35, "text": "اليوم راح نتعلم"}].
 - اجمع كل 3 كلمات متتالية معاً في شريحة واحدة (لا تُخرج كلمة واحدة منفردة لكل شريحة إلا قبل فاصل صمت > 1.5 ثانية أو في نهاية المقطع).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية بحيث start = بداية الكلمة الأولى و end = نهاية الكلمة الثالثة.
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية عبر كامل مدة الصوت من 0:00 حتى نهايته بحيث start = بداية الكلمة الأولى و end = نهاية مدّ ونطق الكلمة الثالثة.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
@@ -1264,9 +1403,10 @@ ${dialectLine}${ctxLine}${lyricsRulesAr}
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
 ${dialectLine}${ctxLine}${lyricsRulesEn}
 Timing requirements:
-- Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
+- ${EN_SLOW_SINGING_PACING_RULE}
+- Return strictly JSON Array format: [{"start": 0.45, "end": 2.35, "text": "Welcome back everyone"}].
 - Group every 3 consecutive words into ONE slice (never 1 word per slice unless separated by a silence/instrumental pause > 1.5s; never 4+ words), verbatim with zero fabricated words.
-- Match start to word 1 onset and end to word 3 offset directly from audio with zero drift or delay.
+- Match start to word 1 onset and end to the full completion/sustain of word 3 across the entire audio duration (0:00 to end), never bunching timestamps early.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
 }

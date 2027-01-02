@@ -97,6 +97,7 @@ interface TimelineProps {
   onUpdateAudio2?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onMergeCaptionsIntoThreeWords?: () => void;
+  onExtendCaptionsForSinging?: () => void;
   onUpdateCaption?: (id: string, patch: Partial<CaptionItem>) => void;
 }
 
@@ -170,6 +171,7 @@ export function Timeline({
   onUpdateAudio2,
   onShiftAllCaptions,
   onMergeCaptionsIntoThreeWords,
+  onExtendCaptionsForSinging,
   onUpdateCaption,
   onOpenCaptionQuickEdit,
 }: TimelineProps) {
@@ -743,6 +745,21 @@ export function Timeline({
               <span>{isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}</span>
             </button>
           )}
+
+          {captions.length > 0 && onExtendCaptionsForSinging && (
+            <button
+              type="button"
+              onClick={onExtendCaptionsForSinging}
+              title={
+                isAr
+                  ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                  : '↔️ Extend & Match Singing Duration'
+              }
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-sm border border-emerald-400/50 bg-emerald-500/15 hover:bg-emerald-400 text-emerald-200 hover:text-[#090A0F] whitespace-nowrap transition-colors"
+            >
+              <span>{isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -879,6 +896,20 @@ export function Timeline({
                     {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
                   </button>
                 )}
+                {onExtendCaptionsForSinging && captions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onExtendCaptionsForSinging}
+                    title={
+                      isAr
+                        ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                        : '↔️ Extend & Match Singing Duration'
+                    }
+                    className="h-6 px-2 rounded bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/50 text-emerald-200 hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={syncTotal === 0}
@@ -944,9 +975,12 @@ export function Timeline({
           {/* Track 1: Titles/Captions (Green Overlay Lane) */}
           <div
             className={`${
-              captions.length > 1 && onMergeCaptionsIntoThreeWords
-                ? 'h-[54px] lg:h-[58px] py-1'
-                : 'h-[34px] lg:h-[46px]'
+              captions.length > 1 && onMergeCaptionsIntoThreeWords && onExtendCaptionsForSinging
+                ? 'h-[78px] lg:h-[82px] py-1'
+                : (captions.length > 1 && onMergeCaptionsIntoThreeWords) ||
+                    (captions.length > 0 && onExtendCaptionsForSinging)
+                  ? 'h-[54px] lg:h-[58px] py-1'
+                  : 'h-[34px] lg:h-[46px]'
             } px-2 border-b border-[#181C22] flex flex-col justify-center gap-1`}
           >
             <div className="flex items-center justify-between gap-1">
@@ -984,6 +1018,20 @@ export function Timeline({
                 className="h-[20px] w-full px-1 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
               >
                 {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+              </button>
+            )}
+            {captions.length > 0 && onExtendCaptionsForSinging && (
+              <button
+                type="button"
+                onClick={onExtendCaptionsForSinging}
+                title={
+                  isAr
+                    ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                    : '↔️ Extend & Match Singing Duration'
+                }
+                className="h-[20px] w-full px-1 rounded bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/45 text-emerald-200 hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
+              >
+                {isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}
               </button>
             )}
           </div>
@@ -1345,9 +1393,12 @@ export function Timeline({
               }}
               onPointerUp={() => setScrubbing(false)}
               className={`${
-                captions.length > 1 && onMergeCaptionsIntoThreeWords
-                  ? 'h-[54px] lg:h-[58px]'
-                  : 'h-[34px] lg:h-[46px]'
+                captions.length > 1 && onMergeCaptionsIntoThreeWords && onExtendCaptionsForSinging
+                  ? 'h-[78px] lg:h-[82px]'
+                  : (captions.length > 1 && onMergeCaptionsIntoThreeWords) ||
+                      (captions.length > 0 && onExtendCaptionsForSinging)
+                    ? 'h-[54px] lg:h-[58px]'
+                    : 'h-[34px] lg:h-[46px]'
               } border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer`}
             >
               {captionVisible &&

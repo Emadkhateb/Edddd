@@ -122,6 +122,7 @@ interface EditorWorkspaceProps {
   onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onMergeCaptionsIntoThreeWords?: () => void;
+  onExtendCaptionsForSinging?: () => void;
   onApplyCaptionTemplateAll?: (
     style: CaptionStyleId,
     highlightColor?: string,
@@ -304,6 +305,7 @@ export function EditorWorkspace({
   onUpdateAllCaptions,
   onShiftAllCaptions,
   onMergeCaptionsIntoThreeWords,
+  onExtendCaptionsForSinging,
   onApplyCaptionTemplateAll,
   onToggleWordPopAutoZoom,
   onApplyEditorialNewsSuite,
@@ -1792,6 +1794,20 @@ export function EditorWorkspace({
                     {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
                   </button>
                 )}
+                {onExtendCaptionsForSinging && project.captions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onExtendCaptionsForSinging}
+                    title={
+                      isAr
+                        ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة (1.8 ثانية كحد أدنى)'
+                        : '↔️ Extend & Match Singing Duration (min 1.8s, bridges short gaps)'
+                    }
+                    className="h-7 px-2.5 rounded-md bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/50 text-emerald-200 hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={resetCaptionSync}
@@ -1932,10 +1948,15 @@ export function EditorWorkspace({
                 </button>
               </div>
 
-              {/* Text & Captions Track Header + Quick "+ نص" & "🔗 دمج (3 كلمات)" */}
+              {/* Text & Captions Track Header + Quick "+ نص", "🔗 دمج (3 كلمات)", & "⏱️ تمديد للغناء" */}
               <div
                 className={`${
-                  project.captions.length > 1 && onMergeCaptionsIntoThreeWords ? 'h-[60px] py-1' : 'h-10'
+                  project.captions.length > 1 && onMergeCaptionsIntoThreeWords && onExtendCaptionsForSinging
+                    ? 'h-[82px] py-1'
+                    : (project.captions.length > 1 && onMergeCaptionsIntoThreeWords) ||
+                        (project.captions.length > 0 && onExtendCaptionsForSinging)
+                      ? 'h-[60px] py-1'
+                      : 'h-10'
                 } px-2 border-b border-white/[0.06] flex flex-col justify-center gap-1 shrink-0 bg-[#121524] overflow-hidden`}
               >
                 <div className="flex items-center justify-between gap-1 min-w-0">
@@ -1985,9 +2006,23 @@ export function EditorWorkspace({
                         ? 'دمج الشرائح المتفرقة إلى كل 3 كلمات متتالية مع الحفاظ على التوقيت'
                         : 'Merge slices into 3-word groups'
                     }
-                    className="h-[21px] w-full px-1.5 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
+                    className="h-[20px] w-full px-1.5 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
                   >
                     {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+                  </button>
+                )}
+                {project.captions.length > 0 && onExtendCaptionsForSinging && (
+                  <button
+                    type="button"
+                    onClick={onExtendCaptionsForSinging}
+                    title={
+                      isAr
+                        ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                        : '↔️ Extend & Match Singing Duration'
+                    }
+                    className="h-[20px] w-full px-1.5 rounded bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/45 text-emerald-200 hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}
                   </button>
                 )}
               </div>
@@ -2292,7 +2327,12 @@ export function EditorWorkspace({
                 {/* LANE 2: Real Text & Captions Track (Dark Blue/Purple Draggable & Gold Trim Bars) */}
                 <div
                   className={`${
-                    project.captions.length > 1 && onMergeCaptionsIntoThreeWords ? 'h-[60px]' : 'h-10'
+                    project.captions.length > 1 && onMergeCaptionsIntoThreeWords && onExtendCaptionsForSinging
+                      ? 'h-[82px]'
+                      : (project.captions.length > 1 && onMergeCaptionsIntoThreeWords) ||
+                          (project.captions.length > 0 && onExtendCaptionsForSinging)
+                        ? 'h-[60px]'
+                        : 'h-10'
                   } border-b border-white/[0.06] bg-[#101322] relative`}
                 >
                   {project.captions.length === 0 ? (
@@ -3071,6 +3111,7 @@ export function EditorWorkspace({
               }}
               onShiftAllCaptions={onShiftAllCaptions}
               onMergeCaptionsIntoThreeWords={onMergeCaptionsIntoThreeWords}
+              onExtendCaptionsForSinging={onExtendCaptionsForSinging}
               onUpdateCaption={onUpdateCaption}
               onSplit={onSplit}
               onDuplicate={onDuplicate}
@@ -3157,6 +3198,7 @@ export function EditorWorkspace({
         onOpenQuickEdit={(id) => openQuickEditCaption(id)}
         onProofreadCaptions={onProofreadCaptions}
         onMergeCaptionsIntoThreeWords={onMergeCaptionsIntoThreeWords}
+        onExtendCaptionsForSinging={onExtendCaptionsForSinging}
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
         wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
         onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}

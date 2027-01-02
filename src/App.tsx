@@ -66,6 +66,7 @@ import {
   CaptionDialectMode,
   analyzeAudioBuffer,
   detectBeatMarkersFromPeaks,
+  extendCaptionItemsForSinging,
   getStoredCaptionOffset,
   getStoredGeminiApiKey,
   mergeCaptionItemsIntoThreeWords,
@@ -3212,7 +3213,12 @@ export default function App() {
         }
       }
 
-      const nextCaptions: CaptionItem[] = [...mergeCaptionItemsIntoThreeWords(baseCaptions, 1.5, 3)];
+      const nextCaptions: CaptionItem[] = [
+        ...extendCaptionItemsForSinging(
+          mergeCaptionItemsIntoThreeWords(baseCaptions, 1.5, 3),
+          totalLen
+        ),
+      ];
 
       // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
       if (features.autoCaptions) {
@@ -4693,6 +4699,45 @@ export default function App() {
     );
   }, [commitProject, locale, project.captions, showToast]);
 
+  const handleExtendCaptionsForSinging = useCallback(() => {
+    if (project.captions.length === 0) {
+      showToast(
+        locale === 'ar'
+          ? 'لا توجد شرائح ترجمة لتمديد مدتها بعد.'
+          : 'No caption slices to extend yet.'
+      );
+      return;
+    }
+    const maxTotal = Math.max(duration || 0, ...project.captions.map((c) => c.end + 1.8));
+    const extended = extendCaptionItemsForSinging(project.captions, maxTotal);
+    const changedCount = extended.filter((next) => {
+      const orig = project.captions.find((c) => c.id === next.id);
+      return orig && Math.abs(orig.end - next.end) > 0.02;
+    }).length;
+
+    if (changedCount === 0) {
+      showToast(
+        locale === 'ar'
+          ? 'جميع شرائح النصوص ممتدة ومتزامنة بالفعل بحد أدنى 1.8 ثانية!'
+          : 'All caption slices are already extended and comfortably paced!'
+      );
+      return;
+    }
+
+    commitProject((prev) => {
+      const targetMax = Math.max(duration || 0, ...prev.captions.map((c) => c.end + 1.8));
+      return {
+        ...prev,
+        captions: extendCaptionItemsForSinging(prev.captions, targetMax),
+      };
+    });
+    showToast(
+      locale === 'ar'
+        ? `تم تمديد ${changedCount} شريحة وسدّ الفراغات القصيرة لمطابقة مدّ الغناء!`
+        : `Extended ${changedCount} caption slices and bridged short pauses for singing!`
+    );
+  }, [commitProject, duration, locale, project.captions, showToast]);
+
   const handleProofreadCaptions = useCallback(
     async (dialect: CaptionDialectMode = 'auto') => {
       const current = project.captions;
@@ -5676,6 +5721,7 @@ export default function App() {
           onSelectCaption={setSelectedCaptionId}
           onShiftAllCaptions={handleShiftAllCaptions}
           onMergeCaptionsIntoThreeWords={handleMergeCaptionsIntoThreeWords}
+          onExtendCaptionsForSinging={handleExtendCaptionsForSinging}
           onUpdateClip={handleUpdateClip}
           onApplyTransitionToAll={handleApplyTransitionToAll}
           onApplyMotionToAll={handleApplyMotionToAll}
@@ -5883,6 +5929,7 @@ export default function App() {
           }}
           onShiftAllCaptions={handleShiftAllCaptions}
           onMergeCaptionsIntoThreeWords={handleMergeCaptionsIntoThreeWords}
+          onExtendCaptionsForSinging={handleExtendCaptionsForSinging}
           onDeleteCaption={handleDeleteCaption}
           onJumpTo={(t) => {
             setCurrentTime(Math.max(0, Math.min(duration, t)));

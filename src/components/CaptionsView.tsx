@@ -58,6 +58,7 @@ interface CaptionsViewProps {
   ) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onMergeCaptionsIntoThreeWords?: () => void;
+  onExtendCaptionsForSinging?: () => void;
   onDeleteCaption: (id: string) => void;
   onJumpTo: (time: number) => void;
   onImportSRT: (text: string) => void;
@@ -92,6 +93,7 @@ export function CaptionsView({
   onUpdateCaptionSfx,
   onShiftAllCaptions,
   onMergeCaptionsIntoThreeWords,
+  onExtendCaptionsForSinging,
   onDeleteCaption,
   onJumpTo,
   onImportSRT,
@@ -926,6 +928,20 @@ export function CaptionsView({
                     className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#E2C275]/18 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
                   >
                     <span>{isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}</span>
+                  </button>
+                )}
+                {sorted.length > 0 && onExtendCaptionsForSinging && (
+                  <button
+                    type="button"
+                    onClick={onExtendCaptionsForSinging}
+                    title={
+                      isAr
+                        ? '↔️ تمديد ومطابقة طول الصوت: سد الفراغات القصيرة وتمديد بقاء الشريحة لمطابقة مدّ الغناء'
+                        : '↔️ Extend & Match Singing Duration'
+                    }
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-400/50 text-emerald-200 hover:text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+                  >
+                    <span>{isAr ? '⏱️ تمديد للغناء' : '⏱️ Extend Singing'}</span>
                   </button>
                 )}
                 {onProofreadCaptions && (
