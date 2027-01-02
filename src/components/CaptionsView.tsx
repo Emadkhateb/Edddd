@@ -588,6 +588,82 @@ export function CaptionsView({
           )}
         </div>
 
+        {/* Font Size Control Card */}
+        {sorted.length > 0 && (() => {
+          const [sizeScope, setSizeScope] = useState<'single' | 'all'>('all');
+          const rawScale = primaryCaption?.fontScale !== undefined ? primaryCaption.fontScale : 1.0;
+          const activeSizePx = Math.round(rawScale * 46); // default 46px
+          const applySize = (nextPx: number) => {
+            const clampedPx = Math.max(20, Math.min(64, Math.round(nextPx)));
+            const nextScale = Number((clampedPx / 46).toFixed(2));
+            if (sizeScope === 'single' && primaryCaption) {
+              onUpdateCaption(primaryCaption.id, { fontScale: nextScale });
+            } else if (onUpdateAllCaptions) {
+              onUpdateAllCaptions({ fontScale: nextScale });
+            } else {
+              captions.forEach((c) => onUpdateCaption(c.id, { fontScale: nextScale }));
+            }
+          };
+          return (
+            <div className="p-4 sm:p-5 rounded-xl bg-[#13151D] border border-[#E2C275]/25 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#E6EDF3]">
+                    {isAr ? 'حجم الخط (Font Size)' : 'Font Size'}
+                  </h2>
+                  <p className="text-[11px] text-[#8B949E]">
+                    {isAr
+                      ? 'تكبير أو تصغير حجم نصوص الترجمة والخطوط (من 20px إلى 64px).'
+                      : 'Scale up or down caption text typography (20px to 64px).'}
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-[#090A0F] border border-white/10 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSizeScope('single')}
+                    className={`px-3 py-1 rounded-md font-bold transition-colors ${
+                      sizeScope === 'single'
+                        ? 'bg-white/15 text-white'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'هذه الجملة' : 'This line'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSizeScope('all')}
+                    className={`px-3 py-1 rounded-md font-bold transition-colors ${
+                      sizeScope === 'all'
+                        ? 'bg-[#E2C275]/25 text-[#E2C275]'
+                        : 'text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'تطبيق على الكل' : 'Apply to All'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs">
+                <span className="text-[#8B949E] font-medium whitespace-nowrap">
+                  {isAr ? 'حجم الخط:' : 'Size:'}
+                </span>
+                <input
+                  type="range"
+                  min={20}
+                  max={64}
+                  step={1}
+                  value={activeSizePx}
+                  onChange={(e) => applySize(Number(e.target.value))}
+                  className="studio-range flex-1"
+                />
+                <span dir="ltr" className="font-mono tabular-nums text-[#E2C275] font-bold w-12 text-end">
+                  {activeSizePx}px
+                </span>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Full Caption Vertical Position Control Card */}
         {sorted.length > 0 && (() => {
           const activePosY = Math.max(10, Math.min(90, Math.round(primaryCaption?.positionY ?? 78)));
