@@ -57,6 +57,7 @@ interface CaptionsBottomSheetProps {
   ) => void;
   onOpenQuickEdit?: (id: string) => void;
   onProofreadCaptions?: () => Promise<{ changedCount: number; error: string | null }>;
+  onMergeCaptionsIntoThreeWords?: () => void;
   onDeleteCaption: (id: string) => void;
   wordPopAutoZoom?: boolean;
   onToggleWordPopAutoZoom?: (enabled: boolean) => void;
@@ -90,6 +91,7 @@ export function CaptionsBottomSheet({
   onUpdateCaptionSfx,
   onOpenQuickEdit,
   onProofreadCaptions,
+  onMergeCaptionsIntoThreeWords,
   onDeleteCaption,
   wordPopAutoZoom = false,
   onToggleWordPopAutoZoom,
@@ -689,20 +691,31 @@ export function CaptionsBottomSheet({
 
         {/* 3) All Caption Lines List for Manual Editing */}
         <section ref={linesRef} className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h3 className="text-xs font-extrabold text-[#E2C275]">
               {isAr
                 ? `3. تعديل جمل الترجمة يدوياً (${sorted.length})`
                 : `3. Edit Captions Manually (${sorted.length})`}
             </h3>
-            <button
-              type="button"
-              onClick={onAddCaption}
-              className="text-[11px] font-semibold text-[#4FD1C5] hover:underline inline-flex items-center gap-1"
-            >
-              <Plus className="w-3 h-3" />
-              <span>{isAr ? 'إضافة جملة' : 'Add line'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {sorted.length > 1 && onMergeCaptionsIntoThreeWords && (
+                <button
+                  type="button"
+                  onClick={onMergeCaptionsIntoThreeWords}
+                  className="h-7 px-2.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                >
+                  {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onAddCaption}
+                className="text-[11px] font-semibold text-[#4FD1C5] hover:underline inline-flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{isAr ? 'إضافة جملة' : 'Add line'}</span>
+              </button>
+            </div>
           </div>
 
           {sorted.length > 0 && onProofreadCaptions && (

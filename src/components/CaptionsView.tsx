@@ -57,6 +57,7 @@ interface CaptionsViewProps {
     applyAllLines?: boolean
   ) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
+  onMergeCaptionsIntoThreeWords?: () => void;
   onDeleteCaption: (id: string) => void;
   onJumpTo: (time: number) => void;
   onImportSRT: (text: string) => void;
@@ -90,6 +91,7 @@ export function CaptionsView({
   onApplyTemplateAll,
   onUpdateCaptionSfx,
   onShiftAllCaptions,
+  onMergeCaptionsIntoThreeWords,
   onDeleteCaption,
   onJumpTo,
   onImportSRT,
@@ -916,29 +918,40 @@ export function CaptionsView({
                   {isAr ? `قائمة الجمل (${sorted.length})` : `Caption Lines (${sorted.length})`}
                 </h2>
               </div>
-              {onProofreadCaptions && (
-                <button
-                  type="button"
-                  disabled={proofreading}
-                  onClick={handleProofread}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#E2C275] hover:text-[#090A0F] text-xs font-bold transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  {proofreading ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {proofreading
-                      ? isAr
-                        ? 'جاري التصحيح الإملائي…'
-                        : 'Proofreading…'
-                      : isAr
-                        ? 'تصحيح النصوص تلقائياً بالذكاء الاصطناعي'
-                        : 'AI Proofread All Lines'}
-                  </span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {sorted.length > 1 && onMergeCaptionsIntoThreeWords && (
+                  <button
+                    type="button"
+                    onClick={onMergeCaptionsIntoThreeWords}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#E2C275]/18 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+                  >
+                    <span>{isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}</span>
+                  </button>
+                )}
+                {onProofreadCaptions && (
+                  <button
+                    type="button"
+                    disabled={proofreading}
+                    onClick={handleProofread}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#E2C275] hover:text-[#090A0F] text-xs font-bold transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {proofreading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {proofreading
+                        ? isAr
+                          ? 'جاري التصحيح الإملائي…'
+                          : 'Proofreading…'
+                        : isAr
+                          ? 'تصحيح النصوص تلقائياً بالذكاء الاصطناعي'
+                          : 'AI Proofread All Lines'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {proofreadNotice && (

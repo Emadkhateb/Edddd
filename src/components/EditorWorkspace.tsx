@@ -121,6 +121,7 @@ interface EditorWorkspaceProps {
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
   onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
+  onMergeCaptionsIntoThreeWords?: () => void;
   onApplyCaptionTemplateAll?: (
     style: CaptionStyleId,
     highlightColor?: string,
@@ -302,6 +303,7 @@ export function EditorWorkspace({
   onUpdateCaption,
   onUpdateAllCaptions,
   onShiftAllCaptions,
+  onMergeCaptionsIntoThreeWords,
   onApplyCaptionTemplateAll,
   onToggleWordPopAutoZoom,
   onApplyEditorialNewsSuite,
@@ -1776,6 +1778,20 @@ export function EditorWorkspace({
                     {isAr ? 'تطبيق' : 'Apply'}
                   </button>
                 </form>
+                {onMergeCaptionsIntoThreeWords && project.captions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={onMergeCaptionsIntoThreeWords}
+                    title={
+                      isAr
+                        ? 'دمج الشرائح المتفرقة إلى كل 3 كلمات متتالية مع الحفاظ على التوقيت'
+                        : 'Merge caption slices into 3-word synced groups'
+                    }
+                    className="h-7 px-2.5 rounded-md bg-[#E2C275]/18 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10.5px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={resetCaptionSync}
@@ -1838,7 +1854,7 @@ export function EditorWorkspace({
             {/* RIGHT (RTL start): Sticky Track Headers Rail with + نص & + صوت fully contained */}
             <div
               dir={isAr ? 'rtl' : 'ltr'}
-              className="sticky start-0 z-30 w-[114px] sm:w-[128px] shrink-0 bg-[#10121B] border-e border-white/[0.1] overflow-hidden flex flex-col"
+              className="sticky start-0 z-30 w-[122px] sm:w-[138px] shrink-0 bg-[#10121B] border-e border-white/[0.1] overflow-hidden flex flex-col"
               style={{ boxShadow: isAr ? '-6px 0 14px rgba(0,0,0,0.42)' : '6px 0 14px rgba(0,0,0,0.42)' }}
             >
               {/* Ruler corner with compact timeline zoom controls */}
@@ -1916,44 +1932,64 @@ export function EditorWorkspace({
                 </button>
               </div>
 
-              {/* Text & Captions Track Header + Quick "+ نص" Shortcut (contained inside sticky header) */}
-              <div className="h-10 px-2 border-b border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#121524] overflow-hidden">
-                <span className="text-[10px] font-extrabold text-[#C7D2FE] truncate flex items-center gap-1 min-w-0 flex-1">
-                  <Type className="w-3 h-3 text-[#818CF8] shrink-0" />
-                  <span className="truncate">{isAr ? 'النص' : 'Text'}</span>
-                  {project.captions.length > 0 && (
-                    <span className="text-[8.5px] font-mono tabular-nums text-[#A5B4FC]/85 shrink-0">
-                      ({project.captions.length})
-                    </span>
-                  )}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  {project.captions.length > 0 && (
+              {/* Text & Captions Track Header + Quick "+ نص" & "🔗 دمج (3 كلمات)" */}
+              <div
+                className={`${
+                  project.captions.length > 1 && onMergeCaptionsIntoThreeWords ? 'h-[60px] py-1' : 'h-10'
+                } px-2 border-b border-white/[0.06] flex flex-col justify-center gap-1 shrink-0 bg-[#121524] overflow-hidden`}
+              >
+                <div className="flex items-center justify-between gap-1 min-w-0">
+                  <span className="text-[10px] font-extrabold text-[#C7D2FE] truncate flex items-center gap-1 min-w-0 flex-1">
+                    <Type className="w-3 h-3 text-[#818CF8] shrink-0" />
+                    <span className="truncate">{isAr ? 'النص' : 'Text'}</span>
+                    {project.captions.length > 0 && (
+                      <span className="text-[8.5px] font-mono tabular-nums text-[#A5B4FC]/85 shrink-0">
+                        ({project.captions.length})
+                      </span>
+                    )}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {project.captions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={toggleCaptionSyncBar}
+                        title={isAr ? '⏱️ ضبط التزامن' : 'Adjust caption sync'}
+                        aria-label={isAr ? 'ضبط التزامن' : 'Adjust caption sync'}
+                        className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          captionSyncOpen
+                            ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                            : 'bg-[#191D33] border-[#E2C275]/45 text-[#E2C275] hover:bg-[#E2C275]/15'
+                        }`}
+                      >
+                        <Clock className="w-3 h-3" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={toggleCaptionSyncBar}
-                      title={isAr ? '⏱️ ضبط التزامن' : 'Adjust caption sync'}
-                      aria-label={isAr ? 'ضبط التزامن' : 'Adjust caption sync'}
-                      className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                        captionSyncOpen
-                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
-                          : 'bg-[#191D33] border-[#E2C275]/45 text-[#E2C275] hover:bg-[#E2C275]/15'
-                      }`}
+                      onClick={openTextSheet}
+                      title={isAr ? 'إضافة نص جديد' : 'Add text'}
+                      aria-label={isAr ? 'إضافة نص' : 'Add text'}
+                      className="h-[22px] px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
                     >
-                      <Clock className="w-3 h-3" />
+                      <Plus className="w-2.5 h-2.5 shrink-0" />
+                      <span>{isAr ? 'نص' : 'Text'}</span>
                     </button>
-                  )}
+                  </div>
+                </div>
+                {project.captions.length > 1 && onMergeCaptionsIntoThreeWords && (
                   <button
                     type="button"
-                    onClick={openTextSheet}
-                    title={isAr ? 'إضافة نص جديد' : 'Add text'}
-                    aria-label={isAr ? 'إضافة نص' : 'Add text'}
-                    className="h-[22px] px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
+                    onClick={onMergeCaptionsIntoThreeWords}
+                    title={
+                      isAr
+                        ? 'دمج الشرائح المتفرقة إلى كل 3 كلمات متتالية مع الحفاظ على التوقيت'
+                        : 'Merge slices into 3-word groups'
+                    }
+                    className="h-[21px] w-full px-1.5 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
                   >
-                    <Plus className="w-2.5 h-2.5 shrink-0" />
-                    <span>{isAr ? 'نص' : 'Text'}</span>
+                    {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
                   </button>
-                </div>
+                )}
               </div>
 
               {/* Audio & SFX Track Header + Quick "+ صوت" Shortcut (contained inside sticky header) */}
@@ -2254,7 +2290,11 @@ export function EditorWorkspace({
                 </div>
 
                 {/* LANE 2: Real Text & Captions Track (Dark Blue/Purple Draggable & Gold Trim Bars) */}
-                <div className="h-10 border-b border-white/[0.06] bg-[#101322] relative">
+                <div
+                  className={`${
+                    project.captions.length > 1 && onMergeCaptionsIntoThreeWords ? 'h-[60px]' : 'h-10'
+                  } border-b border-white/[0.06] bg-[#101322] relative`}
+                >
                   {project.captions.length === 0 ? (
                     <button
                       type="button"
@@ -3030,6 +3070,7 @@ export function EditorWorkspace({
                 openQuickEditCaption(id);
               }}
               onShiftAllCaptions={onShiftAllCaptions}
+              onMergeCaptionsIntoThreeWords={onMergeCaptionsIntoThreeWords}
               onUpdateCaption={onUpdateCaption}
               onSplit={onSplit}
               onDuplicate={onDuplicate}
@@ -3115,6 +3156,7 @@ export function EditorWorkspace({
         }
         onOpenQuickEdit={(id) => openQuickEditCaption(id)}
         onProofreadCaptions={onProofreadCaptions}
+        onMergeCaptionsIntoThreeWords={onMergeCaptionsIntoThreeWords}
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
         wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
         onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}

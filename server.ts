@@ -724,13 +724,13 @@ app.post(
 
       const wavBase64 = wavBuf.toString('base64');
       const precisionSystemPrompt = isAr
-        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام مباشرة إلى شرائح قصيرة تتكون كل شريحة من كلمتين إلى 3 كلمات كحد أقصى، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً للحظة نطق كل 3 كلمات.'
-        : 'You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. Split speech directly into short slices of 2 to 3 words maximum (NEVER 4+ words), and return strictly a JSON Array containing start, end (decimal seconds matching exact speech onset/offset), and text.';
+        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفردة في كل شريحة)، إلا عند وجود صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة لبداية الكلمة الأولى ونهاية الكلمة الثالثة.'
+        : 'You are an expert Arabic & multilingual audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Understand Arabic dialects (Levantine, Egyptian, Gulf, MSA) and fix spelling errors. Group consecutive words into 3-word phrases per slice (NOT single words one by one, splitting on pauses > 1.5s), and return strictly a JSON Array containing start (word 1 onset), end (word 3 offset), and text.';
       const isLyrics = dialect === 'lyrics';
       const dialectHint = isLyrics
         ? isAr
-          ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اربط start باللحظة الدقيقة لبدء الغناء، وأطِل نهاية الشريحة (end) لتغطي مدّ الصوت والنغمة الممدودة في الغناء حتى ينتهي صوت المطرب فعلياً.'
-          : 'Smart Lyrics Mode Sync: Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Lock start to exact vocal onset and extend end through sustained sung notes/vibrato until singing stops.'
+          ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع لصوت المطرب فوق الموسيقى، واكتشف بدقة فترات الموسيقى الصامتة والفواصل والمقدمات بدون غناء (Instrumental Pauses) ولا تضع أي شرائح نصية أثناء الموسيقى فقط. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.'
+          : 'Smart Lyrics Mode Sync: Detect pure instrumental pauses (intros, interludes, solos, outros without singing) and emit ZERO caption slices during them. Group every 3 consecutive sung words per line (unless gap > 1.5s), locking start to vocal onset and extending end through sustained sung notes.'
         : dialect === 'msa'
           ? 'اللغة المستهدفة: العربية الفصحى مع دقة الهمزات والتاء المربوطة والهاء.'
           : dialect === 'levantine'
@@ -767,13 +767,13 @@ app.post(
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
 ${dialectHint}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
-- كل شريحة يجب أن تحتوي على كلمتين إلى 3 كلمات كحد أقصى فقط (ممنوع 4 كلمات أو أكثر أبداً).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق أو الغناء الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني.
+- اجمع كل 3 كلمات متتالية في شريحة واحدة واضحة (ممنوع كلمة واحدة منفصلة لكل شريحة إلا قبل صمت > 1.5 ثانية).
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية بحيث start = بداية الكلمة الأولى و end = نهاية الكلمة الثالثة.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
 - أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
         : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).
 ${dialectHint}${ctxLine}${lyricsRulesEn}
-Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. STRICT MAX 3 WORDS per slice (2 to 3 words ideal) with exact decimal start/end timestamps matching speech/vocal onset and offset with zero drift.${rangesHint}`;
+Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. Group every 3 consecutive words per slice (NEVER 1 word per slice unless separated by pause > 1.5s; NEVER 4+ words) with exact decimal start/end timestamps matching word 1 onset and word 3 offset.${rangesHint}`;
 
       const schema = {
         type: 'array',
@@ -816,49 +816,72 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
             : Array.isArray(parsedUnknown?.captions)
               ? parsedUnknown.captions
               : [];
-          const cleanCaps: Array<{ text: string; start: number; end: number }> = [];
+          const wordTokens: Array<{ text: string; start: number; end: number }> = [];
           for (const c of rawCaps) {
             const rawText = typeof c?.text === 'string' ? c.text.trim().replace(/\s+/g, ' ') : '';
             const st = Math.max(0, Number(c?.start) || 0);
             const en = Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0));
-            if (!rawText || en <= st + 0.08) continue;
+            if (!rawText || en <= st + 0.04) continue;
             const words = rawText.split(/\s+/).filter(Boolean);
-            if (words.length <= 3) {
-              cleanCaps.push({
-                text: words.join(' '),
+            if (words.length === 1) {
+              wordTokens.push({
+                text: words[0],
                 start: Number(st.toFixed(3)),
-                end: Number(en.toFixed(3)),
+                end: Number(Math.max(st + 0.04, en).toFixed(3)),
               });
             } else {
-              // Strict max 3 words guard: subdivide strictly within this slice's own [st, en]
-              const chunkCount = Math.ceil(words.length / 3);
-              const baseSz = Math.floor(words.length / chunkCount);
-              const rem = words.length % chunkCount;
-              const chunks: string[][] = [];
-              let wc = 0;
-              for (let i = 0; i < chunkCount; i++) {
-                const sz = baseSz + (i < rem ? 1 : 0);
-                chunks.push(words.slice(wc, wc + sz));
-                wc += sz;
-              }
-              const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
+              const weights = words.map((w) => Math.max(1, w.length));
               const totalW = weights.reduce((s, v) => s + v, 0);
               const span = Math.max(0.05, en - st);
               let cumW = 0;
-              chunks.forEach((ch, idx) => {
+              words.forEach((w, idx) => {
                 const cStart = Number((st + (cumW / totalW) * span).toFixed(3));
                 cumW += weights[idx];
-                const isLast = idx === chunks.length - 1;
+                const isLast = idx === words.length - 1;
                 const cEnd = Number((isLast ? en : st + (cumW / totalW) * span).toFixed(3));
-                cleanCaps.push({
-                  text: ch.join(' '),
+                wordTokens.push({
+                  text: w,
                   start: cStart,
-                  end: Math.max(Number((cStart + 0.05).toFixed(3)), cEnd),
+                  end: Math.max(Number((cStart + 0.03).toFixed(3)), cEnd),
                 });
               });
             }
           }
-          cleanCaps.sort((a, b) => a.start - b.start);
+          wordTokens.sort((a, b) => a.start - b.start);
+
+          // Group consecutive tokens into 3-word slices; break early if gap > 1.5s
+          const cleanCaps: Array<{ text: string; start: number; end: number }> = [];
+          let bucket: Array<{ text: string; start: number; end: number }> = [];
+          const flushBucket = () => {
+            if (!bucket.length) return;
+            const start = Number(bucket[0].start.toFixed(3));
+            const end = Number(Math.max(start + 0.08, bucket[bucket.length - 1].end).toFixed(3));
+            cleanCaps.push({
+              text: bucket.map((b) => b.text).join(' '),
+              start,
+              end,
+            });
+            bucket = [];
+          };
+          for (const tok of wordTokens) {
+            if (bucket.length > 0) {
+              const gap = tok.start - bucket[bucket.length - 1].end;
+              if (gap > 1.5 || bucket.length >= 3) {
+                flushBucket();
+              }
+            }
+            bucket.push(tok);
+          }
+          flushBucket();
+
+          for (let i = 1; i < cleanCaps.length; i++) {
+            if (cleanCaps[i - 1].end > cleanCaps[i].start) {
+              cleanCaps[i - 1].end = Number(
+                Math.max(cleanCaps[i - 1].start + 0.05, cleanCaps[i].start).toFixed(3)
+              );
+            }
+          }
+
           const text =
             !Array.isArray(parsedUnknown) &&
             typeof parsedUnknown?.text === 'string' &&

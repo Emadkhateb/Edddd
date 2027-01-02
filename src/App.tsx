@@ -68,6 +68,7 @@ import {
   detectBeatMarkersFromPeaks,
   getStoredCaptionOffset,
   getStoredGeminiApiKey,
+  mergeCaptionItemsIntoThreeWords,
   proofreadCaptionsWithGemini,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
@@ -3211,7 +3212,7 @@ export default function App() {
         }
       }
 
-      const nextCaptions: CaptionItem[] = [...baseCaptions];
+      const nextCaptions: CaptionItem[] = [...mergeCaptionItemsIntoThreeWords(baseCaptions, 1.5, 3)];
 
       // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
       if (features.autoCaptions) {
@@ -4652,6 +4653,46 @@ export default function App() {
     [commitProject]
   );
 
+  const handleMergeCaptionsIntoThreeWords = useCallback(() => {
+    const beforeCount = project.captions.length;
+    if (beforeCount <= 1) {
+      showToast(
+        locale === 'ar'
+          ? 'تحتاج إلى أكثر من شريحة نص واحدة للدمج.'
+          : 'Need at least two caption slices to merge.'
+      );
+      return;
+    }
+    const merged = mergeCaptionItemsIntoThreeWords(project.captions, 1.5, 3);
+    const changed =
+      merged.length !== beforeCount ||
+      merged.some((item, idx) => item.text !== project.captions[idx]?.text);
+
+    if (!changed) {
+      showToast(
+        locale === 'ar'
+          ? 'الشرائح مجمّعة بالفعل في مجموعات من 3 كلمات متتالية.'
+          : 'Captions are already grouped into 3-word slices.'
+      );
+      return;
+    }
+
+    commitProject((prev) => ({
+      ...prev,
+      captions: mergeCaptionItemsIntoThreeWords(prev.captions, 1.5, 3),
+    }));
+    setSelectedCaptionId((curId) => {
+      if (!curId) return null;
+      if (merged.some((c) => c.id === curId)) return curId;
+      return merged[0]?.id ?? null;
+    });
+    showToast(
+      locale === 'ar'
+        ? `تم دمج ${beforeCount} شريحة إلى ${merged.length} شريحة (3 كلمات) مع الحفاظ على التوقيت!`
+        : `Merged ${beforeCount} slices into ${merged.length} 3-word synced slices!`
+    );
+  }, [commitProject, locale, project.captions, showToast]);
+
   const handleProofreadCaptions = useCallback(
     async (dialect: CaptionDialectMode = 'auto') => {
       const current = project.captions;
@@ -5634,6 +5675,7 @@ export default function App() {
           }}
           onSelectCaption={setSelectedCaptionId}
           onShiftAllCaptions={handleShiftAllCaptions}
+          onMergeCaptionsIntoThreeWords={handleMergeCaptionsIntoThreeWords}
           onUpdateClip={handleUpdateClip}
           onApplyTransitionToAll={handleApplyTransitionToAll}
           onApplyMotionToAll={handleApplyMotionToAll}
@@ -5840,6 +5882,7 @@ export default function App() {
             }));
           }}
           onShiftAllCaptions={handleShiftAllCaptions}
+          onMergeCaptionsIntoThreeWords={handleMergeCaptionsIntoThreeWords}
           onDeleteCaption={handleDeleteCaption}
           onJumpTo={(t) => {
             setCurrentTime(Math.max(0, Math.min(duration, t)));

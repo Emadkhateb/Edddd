@@ -96,6 +96,7 @@ interface TimelineProps {
   onUpdateAudio?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
   onUpdateAudio2?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
   onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
+  onMergeCaptionsIntoThreeWords?: () => void;
   onUpdateCaption?: (id: string, patch: Partial<CaptionItem>) => void;
 }
 
@@ -168,6 +169,7 @@ export function Timeline({
   onUpdateAudio,
   onUpdateAudio2,
   onShiftAllCaptions,
+  onMergeCaptionsIntoThreeWords,
   onUpdateCaption,
   onOpenCaptionQuickEdit,
 }: TimelineProps) {
@@ -726,6 +728,21 @@ export function Timeline({
               <span>⏱️ {isAr ? 'ضبط التزامن' : 'Sync'}</span>
             </button>
           )}
+
+          {captions.length > 1 && onMergeCaptionsIntoThreeWords && (
+            <button
+              type="button"
+              onClick={onMergeCaptionsIntoThreeWords}
+              title={
+                isAr
+                  ? 'دمج الشرائح المتفرقة إلى كل 3 كلمات متتالية مع الحفاظ على التوقيت'
+                  : 'Merge slices into 3-word synced groups'
+              }
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-sm border border-[#E2C275]/55 bg-[#E2C275]/15 hover:bg-[#E2C275] text-[#FDE68A] hover:text-[#090A0F] whitespace-nowrap transition-colors"
+            >
+              <span>{isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -853,6 +870,15 @@ export function Timeline({
                     {isAr ? 'تطبيق' : 'Apply'}
                   </button>
                 </form>
+                {onMergeCaptionsIntoThreeWords && captions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={onMergeCaptionsIntoThreeWords}
+                    className="h-6 px-2 rounded bg-[#E2C275]/18 hover:bg-[#E2C275] border border-[#E2C275]/55 text-[#FDE68A] hover:text-[#090A0F] text-[10px] font-extrabold whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={syncTotal === 0}
@@ -916,28 +942,50 @@ export function Timeline({
             <span>{formatTimecode(currentTime, fps)}</span>
           </div>
           {/* Track 1: Titles/Captions (Green Overlay Lane) */}
-          <div className="h-[34px] lg:h-[46px] px-2 border-b border-[#181C22] flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1 min-w-0">
+          <div
+            className={`${
+              captions.length > 1 && onMergeCaptionsIntoThreeWords
+                ? 'h-[54px] lg:h-[58px] py-1'
+                : 'h-[34px] lg:h-[46px]'
+            } px-2 border-b border-[#181C22] flex flex-col justify-center gap-1`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setCaptionLocked((l) => !l)}
+                  className={captionLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
+                  title={isAr ? 'قفل المسار' : 'Lock'}
+                >
+                  {captionLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                </button>
+                <span className="truncate font-medium">
+                  {isAr ? 'مسار النصوص (1)' : 'Title (1)'}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => setCaptionLocked((l) => !l)}
-                className={captionLocked ? 'text-[#E88224]' : 'text-[#8B949E] hover:text-[#E2E8F0]'}
-                title={isAr ? 'قفل المسار' : 'Lock'}
+                onClick={() => setCaptionVisible((v) => !v)}
+                className={captionVisible ? 'text-[#98A3B3] hover:text-[#E2E8F0]' : 'text-[#E88224]'}
+                title={isAr ? 'إظهار / إخفاء' : 'Visibility'}
               >
-                {captionLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                {captionVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
               </button>
-              <span className="truncate font-medium">
-                {isAr ? 'مسار النصوص (1)' : 'Title (1)'}
-              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setCaptionVisible((v) => !v)}
-              className={captionVisible ? 'text-[#98A3B3] hover:text-[#E2E8F0]' : 'text-[#E88224]'}
-              title={isAr ? 'إظهار / إخفاء' : 'Visibility'}
-            >
-              {captionVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            </button>
+            {captions.length > 1 && onMergeCaptionsIntoThreeWords && (
+              <button
+                type="button"
+                onClick={onMergeCaptionsIntoThreeWords}
+                title={
+                  isAr
+                    ? 'دمج الشرائح المتفرقة إلى كل 3 كلمات متتالية مع الحفاظ على التوقيت'
+                    : 'Merge slices into 3-word groups'
+                }
+                className="h-[20px] w-full px-1 rounded bg-[#E2C275]/15 hover:bg-[#E2C275] border border-[#E2C275]/45 text-[#FDE68A] hover:text-[#090A0F] text-[9px] font-extrabold flex items-center justify-center whitespace-nowrap transition-colors"
+              >
+                {isAr ? '🔗 دمج (3 كلمات)' : '🔗 Merge (3 words)'}
+              </button>
+            )}
           </div>
 
           {/* Optional Video Track 2: Secondary Overlay / B-Roll Track */}
@@ -1296,7 +1344,11 @@ export function Timeline({
                 if (scrubbing) onSeek(clientXToTime(e.clientX));
               }}
               onPointerUp={() => setScrubbing(false)}
-              className="h-[34px] lg:h-[46px] border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer"
+              className={`${
+                captions.length > 1 && onMergeCaptionsIntoThreeWords
+                  ? 'h-[54px] lg:h-[58px]'
+                  : 'h-[34px] lg:h-[46px]'
+              } border-b border-[#252A34] relative bg-[#1C2027] cursor-pointer`}
             >
               {captionVisible &&
                 captions.map((cap) => {

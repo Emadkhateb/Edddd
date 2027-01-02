@@ -720,6 +720,207 @@ export function splitLongCaptionSegments(
 }
 
 /**
+ * Groups consecutive timed words/slices into balanced 3-word slices (targetWords = 3),
+ * preserving exact word 1 start and word 3 end timestamps, while starting a fresh slice
+ * whenever a silence or instrumental break > maxGapSec (default 1.5s) separates two words.
+ */
+export function groupCaptionsIntoThreeWordSlices(
+  segments: TimedCaptionSegment[],
+  maxGapSec = 1.5,
+  targetWords = 3
+): TimedCaptionSegment[] {
+  const sorted = [...segments]
+    .filter(
+      (s) =>
+        s &&
+        typeof s.text === 'string' &&
+        s.text.trim().length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end) &&
+        s.end > s.start + 0.03
+    )
+    .sort((a, b) => a.start - b.start);
+
+  if (!sorted.length) return [];
+
+  const tokens: { text: string; start: number; end: number }[] = [];
+  for (const seg of sorted) {
+    const words = seg.text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    if (words.length === 1) {
+      tokens.push({
+        text: words[0],
+        start: Number(seg.start.toFixed(3)),
+        end: Number(Math.max(seg.start + 0.04, seg.end).toFixed(3)),
+      });
+      continue;
+    }
+
+    // If an incoming segment has > targetWords or needs token alignment, distribute weights accurately
+    const weights = words.map((w) => Math.max(1, w.length));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    const span = Math.max(0.05, seg.end - seg.start);
+    let cumW = 0;
+    words.forEach((w, idx) => {
+      const wStart = Number((seg.start + (cumW / totalW) * span).toFixed(3));
+      cumW += weights[idx];
+      const isLast = idx === words.length - 1;
+      const wEnd = Number((isLast ? seg.end : seg.start + (cumW / totalW) * span).toFixed(3));
+      tokens.push({
+        text: w,
+        start: wStart,
+        end: Math.max(Number((wStart + 0.03).toFixed(3)), wEnd),
+      });
+    });
+  }
+
+  if (!tokens.length) return [];
+
+  const grouped: TimedCaptionSegment[] = [];
+  let bucket: { text: string; start: number; end: number }[] = [];
+
+  const flushBucket = () => {
+    if (!bucket.length) return;
+    const start = Number(bucket[0].start.toFixed(3));
+    const end = Number(Math.max(start + 0.08, bucket[bucket.length - 1].end).toFixed(3));
+    grouped.push({
+      text: bucket.map((b) => b.text).join(' '),
+      start,
+      end,
+    });
+    bucket = [];
+  };
+
+  for (const tok of tokens) {
+    if (bucket.length > 0) {
+      const prevEnd = bucket[bucket.length - 1].end;
+      const gap = tok.start - prevEnd;
+      if (gap > maxGapSec || bucket.length >= targetWords) {
+        flushBucket();
+      }
+    }
+    bucket.push(tok);
+  }
+  flushBucket();
+
+  for (let i = 1; i < grouped.length; i++) {
+    if (grouped[i - 1].end > grouped[i].start) {
+      grouped[i - 1].end = Number(
+        Math.max(grouped[i - 1].start + 0.05, grouped[i].start).toFixed(3)
+      );
+    }
+  }
+  return grouped;
+}
+
+/**
+ * Merges existing timeline CaptionItem entries (e.g., 1-word slices) into consecutive 3-word
+ * synced slices without changing audio timestamps or losing the leading item's visual styling.
+ * Respects > maxGapSec (1.5s) pauses and never merges distinct vertical overlay zones (e.g., top hooks).
+ */
+export function mergeCaptionItemsIntoThreeWords<
+  T extends { id: string; text: string; start: number; end: number; positionY?: number },
+>(items: T[], maxGapSec = 1.5, targetWords = 3): T[] {
+  const sorted = [...items]
+    .filter((c) => c && typeof c.text === 'string' && c.text.trim().length > 0)
+    .sort((a, b) => a.start - b.start);
+
+  if (sorted.length <= 1) return sorted;
+
+  interface WordToken {
+    text: string;
+    start: number;
+    end: number;
+    source: T;
+  }
+
+  const tokens: WordToken[] = [];
+  for (const item of sorted) {
+    const words = item.text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    if (words.length === 1) {
+      tokens.push({
+        text: words[0],
+        start: Number(Math.max(0, item.start).toFixed(3)),
+        end: Number(Math.max(item.start + 0.05, item.end).toFixed(3)),
+        source: item,
+      });
+      continue;
+    }
+    const weights = words.map((w) => Math.max(1, w.length));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    const span = Math.max(0.05, item.end - item.start);
+    let cumW = 0;
+    words.forEach((w, idx) => {
+      const wStart = Number((item.start + (cumW / totalW) * span).toFixed(3));
+      cumW += weights[idx];
+      const isLast = idx === words.length - 1;
+      const wEnd = Number((isLast ? item.end : item.start + (cumW / totalW) * span).toFixed(3));
+      tokens.push({
+        text: w,
+        start: wStart,
+        end: Math.max(Number((wStart + 0.04).toFixed(3)), wEnd),
+        source: item,
+      });
+    });
+  }
+
+  if (!tokens.length) return sorted;
+
+  const out: T[] = [];
+  let bucket: WordToken[] = [];
+
+  const flushBucket = () => {
+    if (!bucket.length) return;
+    const head = bucket[0].source;
+    const start = Number(bucket[0].start.toFixed(3));
+    const end = Number(Math.max(start + 0.08, bucket[bucket.length - 1].end).toFixed(3));
+    out.push({
+      ...head,
+      text: bucket.map((b) => b.text).join(' '),
+      start,
+      end,
+    });
+    bucket = [];
+  };
+
+  for (const tok of tokens) {
+    if (bucket.length > 0) {
+      const prev = bucket[bucket.length - 1];
+      const gap = tok.start - prev.end;
+      const prevY = prev.source.positionY ?? 82;
+      const curY = tok.source.positionY ?? 82;
+      const sameZone = Math.abs(prevY - curY) <= 18;
+      if (!sameZone || gap > maxGapSec || bucket.length >= targetWords) {
+        flushBucket();
+      }
+    }
+    bucket.push(tok);
+  }
+  flushBucket();
+
+  // Ensure unique IDs in case one multi-word item got subdivided into two groups
+  const seenIds = new Set<string>();
+  const deduped = out.map((item, idx) => {
+    let nextId = item.id;
+    if (seenIds.has(nextId)) {
+      nextId = `${item.id}-g3-${idx}`;
+    }
+    seenIds.add(nextId);
+    return nextId === item.id ? item : { ...item, id: nextId };
+  });
+
+  for (let i = 1; i < deduped.length; i++) {
+    if (deduped[i - 1].end > deduped[i].start) {
+      deduped[i - 1].end = Number(
+        Math.max(deduped[i - 1].start + 0.05, deduped[i].start).toFixed(3)
+      );
+    }
+  }
+  return deduped;
+}
+
+/**
  * Splits caption items strictly into 1-3 word chunks (never 4+ words)
  * with proportionally weighted non-overlapping start/end timestamps derived
  * directly from each segment's actual (end - start) span.
@@ -862,7 +1063,7 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    return splitLongCaptionSegments(clamped, 3);
+    return groupCaptionsIntoThreeWordSlices(clamped, 1.5, 3);
   }
 
   const firstSpeechStart = validRanges[0].start;
@@ -920,8 +1121,8 @@ export function alignCaptionsToSpeechRanges(
     }
   }
 
-  // 5. Enforce strict max 3 words per slice strictly within each slice's own [start, end]
-  return splitLongCaptionSegments(aligned, 3);
+  // 5. Group consecutive words strictly into balanced 3-word slices (breaking on > 1.5s pauses)
+  return groupCaptionsIntoThreeWordSlices(aligned, 1.5, 3);
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
@@ -961,7 +1162,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام مباشرة إلى شرائح قصيرة تتكون كل شريحة من كلمتين إلى 3 كلمات كحد أقصى، وأرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً للحظة نطق كل 3 كلمات.';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية للصوت المرفق وفرّغ الكلام المنطوق أو المغنى بدقة تامة بدون تأليف أو تخمين كلمات غير موجودة. افهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى) وصحّح الأخطاء الإملائية. قسّم الكلام إلى شرائح متصلة تتكون كل شريحة من 3 كلمات متتالية معاً في سطر واحد (وليس كلمة واحدة منفصلة في كل شريحة)، إلا إذا وُجد فاصل صمت أطول من 1.5 ثانية فابدأ شريحة جديدة بعد الفاصل. أرجع النتيجة بصيغة JSON Array تحتوي على start و end بالثواني بدقة أجزاء الثانية مطابقة تماماً لبداية الكلمة الأولى ونهاية الكلمة الثالثة.';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -983,8 +1184,8 @@ function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
         : 'Target dialect: Gulf Arabic. Preserve natural spoken phrasing faithfully without converting to MSA; fix spelling only.';
     case 'lyrics':
       return isAr
-        ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اربط بداية (start) كل شريحة باللحظة الدقيقة لبدء غناء المطرب لأول حرف، واربط نهاية (end) بانتهاء الغناء الفعلي مع إطالة مدة بقاء الشريحة لتغطي كامل مدّ الصوت والنغمة الممدودة في الغناء (vocal sustain) دون قطعها مبكراً.'
-        : 'Smart Lyrics Mode Sync: Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Lock each slice start to the exact millisecond the singer begins singing the phrase and extend end naturally to cover sustained sung vowels/notes until singing truly finishes.';
+        ? 'وضع تفريغ كلمات الأغاني الذكي (Lyrics Mode Sync): استمع بدقة متناهية لغناء المطرب فوق الآلات الموسيقية. اكتشف فترات الموسيقى الصامتة والفواصل والمقدمات والانتقالات الخالية من الغناء (Instrumental Pauses) ولا تضع أي شرائح ترجمة أثناء الموسيقى فقط مطلقاً. اجمع كل 3 كلمات مغناة متتالية في شريحة واحدة (ما لم يفصل بينها فاصل موسيقي > 1.5 ثانية)، بحيث يطابق start بداية غناء الكلمة الأولى ويمتد end لنهاية مدّ الصوت في الكلمة الثالثة.'
+        : 'Smart Lyrics Mode Sync: Focus carefully on sung vocals over background instruments. Accurately detect pure instrumental pauses (intros, interludes, solos, outros with no singing) and NEVER place any caption slice during instrumental-only music. Group every 3 consecutive sung words into one line (unless separated by a >1.5s instrumental pause), locking start to the first word onset and extending end across sustained singing notes until the 3rd word finishes.';
     case 'auto':
     default:
       return isAr
@@ -1000,7 +1201,7 @@ function buildTranscriptionSystemPrompt(
 ): string {
   const base = isAr
     ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
-    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). STRICT MANDATORY RULE: split speech into short slices of strictly 2 to 3 words maximum (NEVER 4 or more words in one slice), aligned exactly with spoken onset/offset (decimal seconds start & end) with zero drift or delay. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
+    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA). STRICT MANDATORY RULE: group consecutive words into balanced 3-word phrases per slice (NOT single words one by one, and NEVER 4+ words), splitting before any silence or instrumental pause > 1.5s, where start equals word 1 onset and end equals word 3 offset. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
   const cleanCtx = (contextHint || '').trim();
   const ctxLine = cleanCtx
     ? isAr
@@ -1054,8 +1255,8 @@ function buildTimedTranscriptPrompt(
 ${dialectLine}${ctxLine}${lyricsRulesAr}
 تعليمات التوقيت الإلزامية:
 - أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
-- كل شريحة يجب أن تحتوي على كلمتين إلى 3 كلمات كحد أقصى فقط (ممنوع 4 كلمات أو أكثر أبداً).
-- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية مع لحظة النطق أو الغناء الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو ترحيل زمني أو تداخل.
+- اجمع كل 3 كلمات متتالية معاً في شريحة واحدة (لا تُخرج كلمة واحدة منفردة لكل شريحة إلا قبل فاصل صمت > 1.5 ثانية أو في نهاية المقطع).
+- طابِق start و end بالثواني وأجزاء الثانية بدقة متناهية بحيث start = بداية الكلمة الأولى و end = نهاية الكلمة الثالثة.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
@@ -1064,8 +1265,8 @@ ${dialectLine}${ctxLine}${lyricsRulesAr}
 ${dialectLine}${ctxLine}${lyricsRulesEn}
 Timing requirements:
 - Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
-- STRICT MAX 3 WORDS per slice (2 to 3 words ideal, NEVER 4+ words), verbatim with zero fabricated words.
-- Match start and end decimal timestamps accurately to exact moment of speech/singing directly from audio with zero drift or delay.
+- Group every 3 consecutive words into ONE slice (never 1 word per slice unless separated by a silence/instrumental pause > 1.5s; never 4+ words), verbatim with zero fabricated words.
+- Match start to word 1 onset and end to word 3 offset directly from audio with zero drift or delay.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
 }
