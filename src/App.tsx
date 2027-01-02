@@ -3441,9 +3441,11 @@ export default function App() {
                 ) as CaptionStyleId;
                 const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
                 const resolvedHighlight = isEditorialNews
-                  ? features.captionHighlight && features.captionHighlight !== '#FF3B30'
+                  ? features.captionHighlight &&
+                    features.captionHighlight !== '#FF3B30' &&
+                    features.captionHighlight !== '#EF4444'
                     ? features.captionHighlight
-                    : '#EF4444'
+                    : '#FF2D55'
                   : c.highlightColor ||
                     (features.captionStyle && features.captionStyle !== 'auto'
                       ? features.captionHighlight
@@ -4476,11 +4478,12 @@ export default function App() {
           text: normalizeEditorialNumbersInText(c.text),
           style: 'editorial-news' as CaptionStyleId,
           templateId: undefined,
+          textTemplateId: undefined,
           positionY: 23,
           fontFamily: 'Cairo',
           animationId: 'news-ticker' as TextAnimationId,
           color: '#FFFFFF',
-          highlightColor: '#EF4444',
+          highlightColor: '#FF2D55',
         }));
 
         const track1ClipsOnly = nextClips
@@ -6015,15 +6018,23 @@ export default function App() {
           onApplyCaptionTemplateAll={(style, highlightColor, color, extra) => {
             commitProject((prev) => {
               const isEd = style === 'editorial-news';
+              const nextHighlight =
+                highlightColor &&
+                (!isEd || (highlightColor !== '#FF3B30' && highlightColor !== '#EF4444'))
+                  ? highlightColor
+                  : isEd
+                    ? '#FF2D55'
+                    : undefined;
               const mapped = prev.captions.map((c) => ({
                 ...c,
                 ...(isEd ? { text: normalizeEditorialNumbersInText(c.text) } : {}),
                 style,
                 templateId: undefined,
-                ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
-                ...(highlightColor ? { highlightColor } : isEd ? { highlightColor: '#EF4444' } : {}),
-                ...(color ? { color } : {}),
+                textTemplateId: undefined,
                 ...(extra || {}),
+                ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
+                ...(nextHighlight ? { highlightColor: nextHighlight } : {}),
+                ...(color ? { color } : {}),
               }));
               return {
                 ...prev,
@@ -6247,13 +6258,21 @@ export default function App() {
           onApplyTemplateAll={(style, highlightColor, color) => {
             commitProject((prev) => {
               const isEd = style === 'editorial-news';
+              const nextHighlight =
+                highlightColor &&
+                (!isEd || (highlightColor !== '#FF3B30' && highlightColor !== '#EF4444'))
+                  ? highlightColor
+                  : isEd
+                    ? '#FF2D55'
+                    : undefined;
               const mapped = prev.captions.map((c) => ({
                 ...c,
                 ...(isEd ? { text: normalizeEditorialNumbersInText(c.text) } : {}),
                 style,
                 templateId: undefined,
+                textTemplateId: undefined,
                 ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
-                ...(highlightColor ? { highlightColor } : isEd ? { highlightColor: '#EF4444' } : {}),
+                ...(nextHighlight ? { highlightColor: nextHighlight } : {}),
                 ...(color ? { color } : {}),
               }));
               return {
@@ -6344,6 +6363,14 @@ export default function App() {
               );
               const savedOffset = getStoredCaptionOffset();
               const stamp = Date.now();
+              const existingCap = project.captions[0];
+              const inheritedStyle: CaptionStyleId =
+                existingCap?.style ||
+                (project.editorialDucking || project.editorialSlowZoom
+                  ? 'editorial-news'
+                  : 'cinema');
+              const isEdStyle = inheritedStyle === 'editorial-news';
+              const styleMeta = CAPTION_STYLES.find((s) => s.id === inheritedStyle);
               // Use Gemini's captions array DIRECTLY with its exact start/end timestamps + user offset!
               const items: CaptionItem[] = rawCaps.map((seg, i) => {
                 const start = Number(
@@ -6354,13 +6381,17 @@ export default function App() {
                 );
                 return {
                   id: `auto-cap-${stamp}-${i}`,
-                  text: seg.text,
+                  text: isEdStyle ? normalizeEditorialNumbersInText(seg.text) : seg.text,
                   start,
                   end,
-                  style: 'cinema',
-                  positionY: 82,
-                  fontScale: 1,
-                  color: '#FFFFFF',
+                  style: inheritedStyle,
+                  positionY: isEdStyle ? 23 : existingCap?.positionY ?? 82,
+                  fontScale: existingCap?.fontScale ?? 1,
+                  ...(isEdStyle ? { fontFamily: 'Cairo', animationId: 'news-ticker' as TextAnimationId } : {}),
+                  color: existingCap?.color || styleMeta?.defaultColor || '#FFFFFF',
+                  highlightColor: isEdStyle
+                    ? '#FF2D55'
+                    : existingCap?.highlightColor || styleMeta?.defaultHighlight,
                 };
               });
               commitProject((prev) => ({ ...prev, captions: items }));

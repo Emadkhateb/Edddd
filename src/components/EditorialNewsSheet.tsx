@@ -98,8 +98,8 @@ export function EditorialNewsSheet({
             </h2>
             <p className="text-[10.5px] text-[#98A0B3] truncate">
               {isAr
-                ? 'ترجمة علوية 46px • أحمر متوهج #EF4444 (52px) • أرقام عملاقة 72px (#60A5FA→#2563EB)'
-                : 'Upper captions 46px • Red #EF4444 (52px) • Giant 72px #60A5FA→#2563EB numbers'}
+                ? 'ترجمة علوية 44px • أحمر ساطع #FF2D55 (48px) • أرقام عملاقة 72px (#60A5FA←#1D4ED8)'
+                : 'Upper captions 44px • Red #FF2D55 (48px) • Giant 72px #60A5FA→#1D4ED8 numbers'}
             </p>
           </div>
         </div>

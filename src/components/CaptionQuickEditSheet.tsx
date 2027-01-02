@@ -123,6 +123,9 @@ export function CaptionQuickEditSheet({
   const handleSelectTemplate = (tplId: CaptionStyleId) => {
     const meta = CAPTION_STYLES.find((s) => s.id === tplId);
     setDraftTemplate(tplId);
+    if (tplId === 'editorial-news') {
+      setDraftPosY(23);
+    }
     if (meta) {
       setDraftHighlight(meta.defaultHighlight);
       setDraftColor(meta.defaultColor);
@@ -135,12 +138,14 @@ export function CaptionQuickEditSheet({
       text: draftText,
       style: draftTemplate,
       templateId: draftTemplate,
+      textTemplateId: undefined,
       highlightColor: draftHighlight,
       color: draftColor,
       positionY: draftPosY,
       positionX: draftPosX,
       fontScale: draftFontScale,
       animationId: draftAnimation,
+      ...(draftTemplate === 'editorial-news' ? { fontFamily: 'Cairo' } : {}),
       sfxId: draftSfx === 'inherit' ? undefined : draftSfx,
     });
     onClose();

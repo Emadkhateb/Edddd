@@ -99,7 +99,7 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     styleId: 'editorial-news',
     renderKind: 'editorial-news-smart',
     color: '#FFFFFF',
-    highlightColor: '#EF4444',
+    highlightColor: '#FF2D55',
     secondaryColor: '#60A5FA',
     fontFamily: 'Cairo',
     fontWeight: 900,

@@ -62,11 +62,11 @@ export function CaptionTemplatePreview({
             className="font-black inline-block leading-none"
             style={{
               fontSize: compact ? '15px' : '18px',
-              backgroundImage: 'linear-gradient(180deg, #60A5FA 0%, #2563EB 100%)',
+              backgroundImage: 'linear-gradient(180deg, #60A5FA 0%, #1D4ED8 100%)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               WebkitTextStroke: '0.8px #FFFFFF',
-              filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.95)) drop-shadow(0 0 6px rgba(37,99,235,0.55))',
+              filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.95)) drop-shadow(0 0 6px rgba(29,78,216,0.55))',
             }}
           >
             14
@@ -84,10 +84,10 @@ export function CaptionTemplatePreview({
           <span
             className="font-black scale-[1.12] inline-block"
             style={{
-              color: '#EF4444',
+              color: '#FF2D55',
               WebkitTextStroke: '1px #000000',
               paintOrder: 'stroke fill',
-              textShadow: '0 0 9px rgba(239,68,68,0.68), 0 1px 4px rgba(0,0,0,0.95)',
+              textShadow: '0 0 9px rgba(255,45,85,0.68), 0 1px 4px rgba(0,0,0,0.95)',
             }}
           >
             {isAr ? 'غيّرت' : 'SHIFT'}

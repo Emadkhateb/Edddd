@@ -155,12 +155,15 @@ export function CaptionsView({
     if (onApplyTemplateAll) {
       onApplyTemplateAll(styleId, nextHighlight, meta.defaultColor);
     } else {
+      const isEd = styleId === 'editorial-news';
       captions.forEach((c) =>
         onUpdateCaption(c.id, {
           style: styleId,
           templateId: undefined,
+          textTemplateId: undefined,
           highlightColor: nextHighlight,
           color: meta.defaultColor,
+          ...(isEd ? { positionY: 23, fontFamily: 'Cairo', animationId: 'news-ticker' } : {}),
         })
       );
     }

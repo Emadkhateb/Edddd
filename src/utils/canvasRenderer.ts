@@ -751,9 +751,9 @@ function computeTextAnimation(
       break;
     }
     case 'news-ticker': {
-      // Al Arabiya–style kinetic pop & glow:
-      // 0.18s entry: fast scale pop (0.82 -> 1.04 -> 1.0) + Fade In + subtle Motion Blur In
-      // 0.12s exit: smooth fast Fade Out
+      // Al Arabiya–style kinetic pop & glow on every frame:
+      // 0.18s entry: fast scale pop (0.8 -> 1.04 -> 1.0) + progressive globalAlpha + subtle motion blur in
+      // 0.12s exit: smooth fast fade out
       const nInDur = 0.18 / speed;
       const nOutDur = 0.12 / speed;
       const tn = Math.max(0, Math.min(1, elapsed / nInDur));
@@ -762,18 +762,18 @@ function computeTextAnimation(
         if (tn <= 0.62) {
           const p1 = tn / 0.62;
           const e1 = 1 - Math.pow(1 - p1, 3);
-          sc = 0.82 + (1.04 - 0.82) * e1;
+          sc = 0.8 + (1.04 - 0.8) * e1;
         } else {
           const p2 = (tn - 0.62) / 0.38;
           const s2 = p2 * p2 * (3 - 2 * p2);
           sc = 1.04 - 0.04 * s2;
         }
       }
-      const alphaIn = Math.min(1, Math.pow(tn, 0.68));
+      const alphaIn = Math.min(1, tn < 0.08 ? (tn / 0.08) * 0.25 : 0.25 + 0.75 * Math.pow((tn - 0.08) / 0.92, 0.7));
       const alphaOut = Math.max(0, Math.min(1, remaining / nOutDur));
       scaleX = sc;
       scaleY = sc;
-      blurPx = tn < 1 ? (1 - tn) * 5.2 : 0;
+      blurPx = tn < 1 ? (1 - tn) * 4.5 : 0;
       alpha = Math.min(alphaIn, alphaOut);
       break;
     }
@@ -1080,11 +1080,11 @@ function computeEditorialSlowZoom(project: ProjectState, clip: VideoClip, time: 
 
 /**
  * Standalone Editorial News Style (Al Arabiya Reels) Smart Highlighted Caption renderer:
- * - Upper-zone centered Ultra-Bold Arabic typography (Cairo / Tajawal 900)
- * - Regular words: 46px (at 720p ref), pure white (#FFFFFF), 2.5px crisp black border + soft white glow
- * - Key impact words & names: 52px (at 720p ref), glowing crimson red (#EF4444), 2.5px black border + soft red glow
- * - Numbers & years (converted to standard digits): 72px ExtraBold, sky-blue vertical gradient (#60A5FA -> #2563EB),
- *   1.5px crisp white border + deep drop shadow, towering prominently beside or above companion words
+ * - Upper-zone centered Ultra-Bold Arabic typography (900 Cairo / Tajawal)
+ * - Regular words: 44px (at 720p ref), pure white (#FFFFFF), 3px solid black border (#000000) + crisp shadow
+ * - Key impact words & names: 48px (at 720p ref), vivid red (#FF2D55), 3px black border + soft red glow
+ * - Numbers & years (converted to standard digits): 72px ExtraBold, sky-blue vertical gradient (#60A5FA -> #1D4ED8),
+ *   2px crisp white border (#FFFFFF) + deep drop shadow (shadowBlur: 14, rgba(0,0,0,0.85))
  */
 function drawEditorialNewsCaption(
   ctx: CanvasRenderingContext2D,
@@ -1101,18 +1101,19 @@ function drawEditorialNewsCaption(
 
   const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
   const unit = refEdge / 720;
-  const fScale = Math.max(0.7, Math.min(1.5, cap.fontScale || 1));
-  const normalSz = Math.round(46 * unit * fScale); // 46px at 720x1280
-  const impactSz = Math.round(52 * unit * fScale); // 52px at 720x1280
+  const fScale = Math.max(0.85, Math.min(1.5, cap.fontScale || 1));
+  const normalSz = Math.round(44 * unit * fScale); // 44px at 720x1280
+  const impactSz = Math.round(48 * unit * fScale); // 48px at 720x1280
   const numberSz = Math.round(72 * unit * fScale); // 72px ExtraBold giant 3D numbers
   const fontFam = cap.fontFamily || fontFamOverride || 'Cairo';
   const impactColor =
     impactColorOverride &&
     impactColorOverride !== '#FFFFFF' &&
     impactColorOverride !== '#FF3B30' &&
-    impactColorOverride !== '#EF4444'
+    impactColorOverride !== '#EF4444' &&
+    impactColorOverride !== '#FF2D55'
       ? impactColorOverride
-      : '#EF4444';
+      : '#FF2D55';
   const normalColor = cap.color || '#FFFFFF';
 
   const classified = classifyEditorialPhraseWords(words);
@@ -1120,7 +1121,7 @@ function drawEditorialNewsCaption(
 
   const measureItem = (item: { word: string; kind: 'normal' | 'impact' | 'number' }) => {
     const sz = item.kind === 'number' ? numberSz : item.kind === 'impact' ? impactSz : normalSz;
-    ctx.font = `900 ${sz}px "${fontFam}", "Cairo", "Tajawal", "IBM Plex Sans Arabic", sans-serif`;
+    ctx.font = `900 ${sz}px "${fontFam}", "Cairo", "Tajawal", sans-serif`;
     return {
       ...item,
       sz,
@@ -1178,59 +1179,59 @@ function drawEditorialNewsCaption(
 
     for (const item of row) {
       const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
-      ctx.font = `900 ${item.sz}px "${fontFam}", "Cairo", "Tajawal", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.font = `900 ${item.sz}px "${fontFam}", "Cairo", "Tajawal", sans-serif`;
 
       if (item.kind === 'number') {
-        // Giant 72px ExtraBold Sky-Blue Linear Gradient (#60A5FA -> #2563EB), 1.5px white border & deep 3D drop shadow
+        // Giant 72px ExtraBold Sky-Blue Linear Gradient (#60A5FA -> #1D4ED8), 2px white border & deep black shadow
         const numY = rows.length === 1 && row.length > 1 ? ly - normalSz * 0.06 : ly;
         ctx.save();
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
-        ctx.shadowBlur = Math.max(10, Math.round(18 * unit * fScale));
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = Math.max(10, Math.round(14 * unit * fScale));
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = Math.max(3, Math.round(6 * unit * fScale));
+        ctx.shadowOffsetY = Math.max(3, Math.round(5 * unit * fScale));
         ctx.strokeStyle = '#FFFFFF';
-        // 3px centered stroke -> 1.5px crisp visible white edge around fill
-        ctx.lineWidth = Math.max(2, 3 * unit * fScale);
+        // 4px centered stroke -> 2px crisp visible white outer border around gradient fill
+        ctx.lineWidth = Math.max(2.5, 4 * unit * fScale);
         ctx.strokeText(item.word, cx, numY);
 
         const grad = ctx.createLinearGradient(0, numY - item.sz * 0.48, 0, numY + item.sz * 0.48);
         grad.addColorStop(0, '#60A5FA');
-        grad.addColorStop(1, '#2563EB');
+        grad.addColorStop(1, '#1D4ED8');
 
-        ctx.shadowColor = 'rgba(37, 99, 235, 0.55)';
+        ctx.shadowColor = 'rgba(29, 78, 216, 0.55)';
         ctx.shadowBlur = Math.max(8, Math.round(14 * unit * fScale));
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = grad;
         ctx.fillText(item.word, cx, numY);
         ctx.restore();
       } else if (item.kind === 'impact') {
-        // Glowing Crimson Red (#EF4444, 52px), 2.5px black border + soft red glow
+        // Vivid Crimson Red (#FF2D55, 48px), 3px black border + soft red glow
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-        ctx.shadowBlur = Math.max(6, Math.round(10 * unit * fScale));
+        ctx.shadowBlur = Math.max(8, Math.round(12 * unit * fScale));
         ctx.shadowOffsetY = Math.max(2, Math.round(3 * unit * fScale));
         ctx.strokeStyle = '#000000';
-        ctx.lineWidth = Math.max(3, 5 * unit * fScale); // 2.5px visible outer black border
+        ctx.lineWidth = Math.max(3, 6 * unit * fScale); // 3px visible outer black border
         ctx.strokeText(item.word, cx, ly);
 
         ctx.shadowColor =
-          impactColor === '#EF4444' ? 'rgba(239, 68, 68, 0.65)' : impactColor;
+          impactColor === '#FF2D55' ? 'rgba(255, 45, 85, 0.65)' : impactColor;
         ctx.shadowBlur = Math.max(8, Math.round(14 * unit * fScale));
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = impactColor;
         ctx.fillText(item.word, cx, ly);
         ctx.restore();
       } else {
-        // Normal crisp White (#FFFFFF, 46px), 2.5px black border + soft white glow
+        // Normal crisp White (#FFFFFF, 44px), 3px black border + soft white glow
         ctx.save();
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
-        ctx.shadowBlur = Math.max(5, Math.round(9 * unit * fScale));
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = Math.max(8, Math.round(12 * unit * fScale));
         ctx.shadowOffsetY = Math.max(2, Math.round(3 * unit * fScale));
         ctx.strokeStyle = '#000000';
-        ctx.lineWidth = Math.max(3, 5 * unit * fScale); // 2.5px visible outer black border
+        ctx.lineWidth = Math.max(3, 6 * unit * fScale); // 3px visible outer black border
         ctx.strokeText(item.word, cx, ly);
 
-        ctx.shadowColor = 'rgba(255, 255, 255, 0.48)';
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
         ctx.shadowBlur = Math.max(6, Math.round(12 * unit * fScale));
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = normalColor;
@@ -1771,9 +1772,12 @@ function drawCaptions(
     const scaled = Math.round(refEdge * 0.05 * cap.fontScale);
     const baseFontSize =
       cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.044), scaled) : Math.max(20, scaled);
+    const effectiveStyleForAnim = (cap.templateId || cap.style) as string;
     const isEditorialCap =
-      cap.style === 'editorial-news' ||
-      cap.templateId === 'editorial-news' ||
+      effectiveStyleForAnim === 'editorial-news' ||
+      effectiveStyleForAnim === 'alarabiya-news' ||
+      (cap.style as string) === 'editorial-news' ||
+      (cap.style as string) === 'alarabiya-news' ||
       cap.textTemplateId === 'cap-editorial-news-style';
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
     const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? (isEditorialCap ? 23 : 84)) / 100));
@@ -1781,13 +1785,20 @@ function drawCaptions(
     const anchorY = normY * h;
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
     const highlight = cap.highlightColor;
-    const richTemplate = getTextTemplateById(cap.textTemplateId);
-    const effectiveStyleForAnim = cap.templateId || cap.style;
+    // Never let a stale textTemplateId from another template hijack Editorial News Style
+    const rawRichTemplate = getTextTemplateById(cap.textTemplateId);
+    const richTemplate = isEditorialCap ? undefined : rawRichTemplate;
     const stylePresetMeta = CAPTION_STYLES.find((s) => s.id === effectiveStyleForAnim);
     const rawAnimId: TextAnimationId =
       cap.animationId || richTemplate?.defaultAnimation || stylePresetMeta?.defaultAnimation || 'none';
     const animId: TextAnimationId =
-      isEditorialCap && rawAnimId === 'none' ? 'news-ticker' : rawAnimId;
+      isEditorialCap &&
+      (!cap.animationId ||
+        rawAnimId === 'none' ||
+        rawAnimId === 'fade' ||
+        rawAnimId === 'pop')
+        ? 'news-ticker'
+        : rawAnimId;
     const wordCountForAnim = cap.text.trim().split(/\s+/).filter(Boolean).length || 3;
     const anim =
       animId !== 'none'
@@ -1901,8 +1912,12 @@ function drawCaptions(
       ctx.translate(x, y);
       drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, cap.fontFamily || 'Cairo', highlight || '#F59E0B');
       ctx.restore();
-    } else if (effectiveStyle === 'editorial-news') {
-      // Smart Editorial News Style (upper broadcast subtitle zone, 46px/52px/72px gradient blue)
+    } else if (
+      effectiveStyle === 'editorial-news' ||
+      (effectiveStyle as string) === 'alarabiya-news' ||
+      isEditorialCap
+    ) {
+      // Smart Editorial News Style (upper broadcast subtitle zone, 44px/48px/72px gradient blue)
       const upperSubtitleY = cap.positionY !== undefined ? y : Math.round(h * 0.23);
       ctx.save();
       ctx.translate(x, upperSubtitleY);
