@@ -299,6 +299,15 @@ export const CAPTION_STYLES: {
     defaultColor: '#FFFFFF',
   },
   {
+    id: 'editorial-news',
+    labelAr: '🎙️ قالب ريلز إخباري ووثائقي (Editorial News Style)',
+    labelEn: '🎙️ Editorial News Style',
+    descAr: 'ترجمة ذكية بالأبيض مع تمييز الكلمات المؤثرة بالأحمر والأرقام بالأزرق السماوي، زووم بطيء، بطاقات صور، وموسيقى وثائقية',
+    descEn: 'Smart editorial captions (white/red/sky-blue), slow zoom, floating PiP cards, lower-third badge & documentary ducking',
+    defaultHighlight: '#EF4444',
+    defaultColor: '#FFFFFF',
+  },
+  {
     id: 'bold-pop',
     labelAr: 'ريلز الأصفر المتفاعل',
     labelEn: 'Reels Yellow Pop',
@@ -428,6 +437,7 @@ export const CAPTION_STYLES: {
 
 export const PRO_CAPTION_TEMPLATE_IDS: CaptionStyleId[] = [
   'word-pop',
+  'editorial-news',
   'bold-pop',
   'neon-green',
   'modern-pill',
@@ -448,6 +458,12 @@ export const CAPTION_ACCENT_SWATCHES: Partial<Record<CaptionStyleId, { color: st
     { color: '#E2C275', labelAr: 'ذهبي دافئ' },
     { color: '#FB923C', labelAr: 'عنبر متوهج' },
     { color: '#FACC15', labelAr: 'أصفر فاقع' },
+  ],
+  'editorial-news': [
+    { color: '#EF4444', labelAr: 'أحمر دافئ' },
+    { color: '#F97316', labelAr: 'برتقالي إخباري' },
+    { color: '#38BDF8', labelAr: 'أزرق سماوي' },
+    { color: '#E2C275', labelAr: 'ذهبي وثائقي' },
   ],
   'bold-pop': [
     { color: '#FACC15', labelAr: 'أصفر' },

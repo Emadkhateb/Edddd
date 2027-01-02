@@ -4,7 +4,7 @@
  */
 export function generateBackgroundMusicWav(
   durationSec: number,
-  pacing: 'fast' | 'medium' | 'cinematic'
+  pacing: 'fast' | 'medium' | 'cinematic' | 'documentary'
 ): { url: string; duration: number; peaks: number[] } {
   const sampleRate = 22050;
   const dur = Math.max(4, Math.min(90, Math.round(durationSec * 10) / 10));
@@ -34,15 +34,23 @@ export function generateBackgroundMusicWav(
   writeStr(36, 'data');
   view.setUint32(40, numSamples * 2, true);
 
-  // Musical chords (Am9 -> Fmaj7 -> Cmaj9 -> G6)
-  const chords: number[][] = [
-    [110.0, 164.81, 196.0, 246.94],
-    [87.31, 130.81, 164.81, 220.0],
-    [130.81, 196.0, 246.94, 293.66],
-    [98.0, 146.83, 196.0, 246.94],
-  ];
+  // Musical chords: warm minor atmospheric progression for documentary, Am9->Fmaj7->Cmaj9->G6 otherwise
+  const isDoc = pacing === 'documentary';
+  const chords: number[][] = isDoc
+    ? [
+        [110.0, 130.81, 164.81, 246.94], // Am(add9)
+        [87.31, 130.81, 174.61, 220.0],  // Fmaj7
+        [98.0, 123.47, 146.83, 220.0],   // G6
+        [110.0, 130.81, 164.81, 196.0],  // Am7
+      ]
+    : [
+        [110.0, 164.81, 196.0, 246.94],
+        [87.31, 130.81, 164.81, 220.0],
+        [130.81, 196.0, 246.94, 293.66],
+        [98.0, 146.83, 196.0, 246.94],
+      ];
 
-  const bpm = pacing === 'fast' ? 118 : pacing === 'cinematic' ? 76 : 96;
+  const bpm = pacing === 'fast' ? 118 : isDoc ? 62 : pacing === 'cinematic' ? 76 : 96;
   const beatDur = 60 / bpm;
   const barDur = beatDur * 4;
   const barCount = 108;
@@ -60,18 +68,28 @@ export function generateBackgroundMusicWav(
     let pad = 0;
     for (let c = 0; c < chord.length; c++) {
       const f = chord[c];
-      const wave =
-        Math.sin(2 * Math.PI * f * t) * 0.68 +
-        Math.sin(2 * Math.PI * f * 2 * t) * 0.14;
+      const wave = isDoc
+        ? Math.sin(2 * Math.PI * f * t) * 0.72 +
+          Math.sin(2 * Math.PI * (f * 1.003) * t) * 0.16 +
+          Math.sin(2 * Math.PI * (f * 0.5) * t) * 0.18
+        : Math.sin(2 * Math.PI * f * t) * 0.68 +
+          Math.sin(2 * Math.PI * f * 2 * t) * 0.14;
       pad += wave * (c === 0 ? 0.34 : 0.19);
     }
-    const padEnv =
-      Math.min(1, barPos / 0.28) * Math.min(1, (barDur - barPos) / 0.22 + 0.72);
-    pad *= padEnv * (pacing === 'cinematic' ? 0.38 : 0.26);
+    const padEnv = isDoc
+      ? Math.min(1, barPos / 0.8) * Math.min(1, (barDur - barPos) / 0.7 + 0.78)
+      : Math.min(1, barPos / 0.28) * Math.min(1, (barDur - barPos) / 0.22 + 0.72);
+    pad *= padEnv * (isDoc ? 0.36 : pacing === 'cinematic' ? 0.38 : 0.26);
 
-    // Subtle soft kick/pulse for fast & medium pacing
+    // Subtle soft kick/pulse for fast & medium pacing; pure calm pulse for documentary
     let rhythm = 0;
-    if (pacing !== 'cinematic') {
+    if (isDoc) {
+      // Very gentle low felt-piano pulse every 2 beats for subtle documentary momentum
+      const notePos = t % (beatDur * 2);
+      const pulseFreq = chord[(Math.floor(t / (beatDur * 2)) % 3) + 1] * 2;
+      const pulseEnv = Math.exp(-notePos * 1.8) * Math.min(1, notePos / 0.03);
+      rhythm += Math.sin(2 * Math.PI * pulseFreq * notePos) * pulseEnv * 0.085;
+    } else if (pacing !== 'cinematic') {
       const kickEnv = Math.exp(-beatPos * (pacing === 'fast' ? 12 : 9));
       const kickFreq = 52 + 88 * Math.exp(-beatPos * 28);
       rhythm += Math.sin(2 * Math.PI * kickFreq * beatPos) * kickEnv * (pacing === 'fast' ? 0.28 : 0.18);

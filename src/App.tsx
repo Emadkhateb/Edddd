@@ -37,6 +37,7 @@ import {
   CaptionSfxType,
   CaptionStyleId,
   ColorGrade,
+  FloatingPipCard,
   InspectorTab,
   Locale,
   MediaAsset,
@@ -47,6 +48,7 @@ import {
   ProjectState,
   SafeZoneMode,
   SilenceRegion,
+  SpeakerLowerThird,
   SpeedRampId,
   TextAnimationId,
   TimelineMarker,
@@ -63,10 +65,14 @@ import {
   getStoredCaptionOffset,
   getStoredGeminiApiKey,
   proofreadCaptionsWithGemini,
-  splitCaptionItemsForWordPop,
   transcribeMediaUrl,
 } from './utils/audioAnalysis';
 import { generateBackgroundMusicWav } from './utils/musicGenerator';
+import {
+  buildEditorialWhooshEvent,
+  createDefaultSpeakerBadge,
+  getEditorialDuckedMusicVolume,
+} from './utils/editorialNews';
 import {
   computePreviewCanvasDimensions,
   getProjectDuration,
@@ -710,6 +716,10 @@ export default function App() {
         secondaryVideoVisible: true,
         captionSfx: undefined,
         wordPopAutoZoom: false,
+        editorialSlowZoom: false,
+        editorialDucking: false,
+        floatingCards: [],
+        speakerBadge: undefined,
         sfxEvents: nextSfxEvents,
         motionGraphics: nextMotionGraphics,
         markers: [],
@@ -879,6 +889,10 @@ export default function App() {
       if (c.sourceUrl) activeKeys.add(c.sourceUrl);
       if (c.mediaId) activeKeys.add(c.mediaId);
     });
+    (project.floatingCards || []).forEach((card) => {
+      if (card.imageUrl) activeKeys.add(card.imageUrl);
+      if (card.mediaId) activeKeys.add(card.mediaId);
+    });
 
     // Only remove non-protected orphaned elements from the active compositor map
     map.forEach((media, key) => {
@@ -966,10 +980,27 @@ export default function App() {
       }
     });
 
+    // Hydrate Floating PiP Card images for Editorial News Style
+    (project.floatingCards || []).forEach((card) => {
+      if (!card.imageUrl) return;
+      const existingCard = map.get(card.imageUrl) || (card.mediaId ? map.get(card.mediaId) : undefined);
+      if (existingCard) {
+        map.set(card.imageUrl, existingCard);
+        if (card.mediaId) map.set(card.mediaId, existingCard);
+        return;
+      }
+      const img = new Image();
+      if (!card.imageUrl.startsWith('data:')) img.crossOrigin = 'anonymous';
+      img.onload = triggerDraw;
+      img.src = card.imageUrl;
+      map.set(card.imageUrl, img);
+      if (card.mediaId) map.set(card.mediaId, img);
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [project.clips, activeTab]);
+  }, [project.clips, project.floatingCards, activeTab]);
 
   // Sync HTMLMediaElement for audio track 1 (supports both audio files AND audio inside video files)
   useEffect(() => {
@@ -1608,7 +1639,10 @@ export default function App() {
         const a2 = audio2ElRef.current;
         const fadeIn2 = audio2.fadeIn > 0 ? Math.min(1, next / audio2.fadeIn) : 1;
         const fadeOut2 = audio2.fadeOut > 0 ? Math.min(1, (duration - next) / audio2.fadeOut) : 1;
-        const envVol2 = audio2.volume * Math.max(0, Math.min(fadeIn2, fadeOut2));
+        const baseVol2 = project.editorialDucking
+          ? getEditorialDuckedMusicVolume(audio2.volume, captionsRef.current, next)
+          : audio2.volume;
+        const envVol2 = baseVol2 * Math.max(0, Math.min(fadeIn2, fadeOut2));
         const audio2End = audio2.start + Math.max(0.5, audio2.duration || duration);
         if (Math.abs(a2.playbackRate - playbackSpeedRef.current) > 0.02) {
           a2.playbackRate = playbackSpeedRef.current;
@@ -2531,6 +2565,11 @@ export default function App() {
         }
       }
 
+      const isEditorialNews = Boolean(
+        features.editorialNewsMode || features.captionStyle === 'editorial-news'
+      );
+      const editorialTransitions: TransitionType[] = ['crossfade', 'whip-right', 'crossfade', 'whip-left'];
+
       const stamp = Date.now();
       let cursor = 0;
       const updatedTrack1: VideoClip[] = expanded.map(({ clip, edit, segSourceIn, segDur }, idx) => {
@@ -2538,17 +2577,24 @@ export default function App() {
           edit?.transitionIn && edit.transitionIn !== 'none' && validTransitions.includes(edit.transitionIn)
             ? edit.transitionIn
             : null;
-        const transitionIn: TransitionType =
-          features.autoTransitions && idx > 0
+        const transitionIn: TransitionType = isEditorialNews
+          ? idx === 0
+            ? 'none'
+            : editorialTransitions[(idx - 1) % editorialTransitions.length]
+          : features.autoTransitions && idx > 0
             ? idx === 1 && aiTransition
               ? aiTransition
               : crispTransitions[idx % crispTransitions.length]
             : idx === 0
               ? 'none'
               : clip.transitionIn;
-        const transitionDuration = features.autoTransitions
-          ? Number(clamp(edit?.transitionDuration, 0.25, 1.0, trDefaultDur).toFixed(2))
-          : clip.transitionDuration;
+        const transitionDuration = isEditorialNews
+          ? transitionIn === 'crossfade'
+            ? 0.45
+            : 0.34
+          : features.autoTransitions
+            ? Number(clamp(edit?.transitionDuration, 0.25, 1.0, trDefaultDur).toFixed(2))
+            : clip.transitionDuration;
 
         // Assign genuine 60fps Ken Burns camera motion presets automatically across clips
         const validMotionEffects: MotionEffectId[] = [
@@ -2569,16 +2615,18 @@ export default function App() {
           edit?.motionEffect && validMotionEffects.includes(edit.motionEffect)
             ? edit.motionEffect
             : null;
-        const chosenMotionEffect: MotionEffectId = features.autoMotion
-          ? idx === 0 && aiMotionEffect
-            ? aiMotionEffect
-            : pacingMotionCycle[idx % pacingMotionCycle.length]
-          : 'none';
+        const chosenMotionEffect: MotionEffectId = isEditorialNews
+          ? 'none'
+          : features.autoMotion
+            ? idx === 0 && aiMotionEffect
+              ? aiMotionEffect
+              : pacingMotionCycle[idx % pacingMotionCycle.length]
+            : 'none';
         const zoomInScene = idx % 2 === 0;
         const rawPanStart = Number(edit?.panXStart);
         const rawPanEnd = Number(edit?.panXEnd);
         const hasRealPan = Number.isFinite(rawPanStart) && Math.abs(rawPanStart) >= 2 && Math.abs(rawPanEnd) >= 2;
-        const motion = features.autoMotion
+        const motion = features.autoMotion && !isEditorialNews
           ? {
               ...clip.motion,
               speed: 1, // Keep native 1x decoding smooth & audio-synced
@@ -2717,28 +2765,31 @@ export default function App() {
                 const start = Number(Math.max(0, Math.min(maxCaptionEnd - 0.2, mappedStart)).toFixed(3));
                 const end = Number(Math.max(start + 0.24, Math.min(maxCaptionEnd, mappedEnd)).toFixed(3));
                 const resolvedStyle = (
-                  features.captionStyle && features.captionStyle !== 'auto'
-                    ? features.captionStyle
-                    : c.style && validStyles.includes(c.style)
-                      ? c.style
-                      : features.wordByWord
-                        ? 'bold-pop'
-                        : 'cinema'
+                  isEditorialNews
+                    ? 'editorial-news'
+                    : features.captionStyle && features.captionStyle !== 'auto'
+                      ? features.captionStyle
+                      : c.style && validStyles.includes(c.style)
+                        ? c.style
+                        : features.wordByWord
+                          ? 'bold-pop'
+                          : 'cinema'
                 ) as CaptionStyleId;
                 const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
-                const resolvedHighlight =
-                  c.highlightColor ||
-                  (features.captionStyle && features.captionStyle !== 'auto'
-                    ? features.captionHighlight
-                    : undefined) ||
-                  (features.wordByWord ? '#E2C275' : styleMeta?.defaultHighlight || '#E2C275');
+                const resolvedHighlight = isEditorialNews
+                  ? '#EF4444'
+                  : c.highlightColor ||
+                    (features.captionStyle && features.captionStyle !== 'auto'
+                      ? features.captionHighlight
+                      : undefined) ||
+                    (features.wordByWord ? '#E2C275' : styleMeta?.defaultHighlight || '#E2C275');
                 return {
                   id: `ai-cap-${stamp}-${i}`,
                   text: c.text.trim(),
                   start,
                   end,
                   style: resolvedStyle,
-                  positionY: 82,
+                  positionY: isEditorialNews ? 80 : 82,
                   fontScale: 1,
                   color: '#FFFFFF',
                   highlightColor: resolvedHighlight,
@@ -2756,9 +2807,7 @@ export default function App() {
         }
       }
 
-      const chunkedBaseCaptions: CaptionItem[] = splitCaptionItemsForWordPop(baseCaptions, 3, 1.9);
-
-      const nextCaptions: CaptionItem[] = [...chunkedBaseCaptions];
+      const nextCaptions: CaptionItem[] = [...baseCaptions];
 
       // Auto Title Hook during the first ~2 seconds (top-positioned so it never overlaps or truncates spoken captions)
       if (features.autoCaptions) {
@@ -2834,7 +2883,7 @@ export default function App() {
         nextAudio = {
           ...project.audio,
           duration: Math.min(project.audio.duration || totalLen, totalLen),
-          volume: plan.speechDetected ? 1 : project.audio.volume,
+          volume: isEditorialNews || plan.speechDetected ? 1 : project.audio.volume,
         };
       }
 
@@ -2890,14 +2939,18 @@ export default function App() {
         }
       }
 
-      // Generate a real, clean, royalty-free WAV music bed matched to pacing
-      if (features.autoMusic) {
+      // Generate a real, clean, royalty-free WAV music bed matched to pacing (or documentary for Editorial News Style)
+      if (features.autoMusic || isEditorialNews) {
         try {
-          const music = generateBackgroundMusicWav(totalLen, pacing);
+          const musicPacing = isEditorialNews ? 'documentary' : pacing;
+          const music = generateBackgroundMusicWav(totalLen, musicPacing);
           const musicTrack: AudioTrackState = {
             id: `ai-music-${stamp}`,
-            name:
-              pacing === 'fast'
+            name: isEditorialNews
+              ? locale === 'ar'
+                ? 'موسيقى وثائقية هادئة'
+                : 'Documentary Bed'
+              : pacing === 'fast'
                 ? locale === 'ar'
                   ? 'مزيكا ريلز حماسية'
                   : 'Reels Beat Bed'
@@ -2912,9 +2965,13 @@ export default function App() {
             isAmbientSynth: false,
             start: 0,
             duration: music.duration,
-            volume: plan.speechDetected || addedVoiceover || hasExistingRealAudio ? 0.15 : 0.45,
-            fadeIn: 0.3,
-            fadeOut: 0.65,
+            volume: isEditorialNews
+              ? 0.12
+              : plan.speechDetected || addedVoiceover || hasExistingRealAudio
+                ? 0.15
+                : 0.45,
+            fadeIn: isEditorialNews ? 0.5 : 0.3,
+            fadeOut: isEditorialNews ? 0.85 : 0.65,
             muted: false,
             peaks: music.peaks,
           };
@@ -2941,11 +2998,24 @@ export default function App() {
             }
           : project.captionSfx;
 
-      // Strictly avoid injecting transition SFX unless the user enabled "أصوات انتقالات (SFX)" or requested it in the prompt
+      // Strictly avoid injecting transition SFX unless the user enabled "أصوات انتقالات (SFX)", Editorial News Style, or requested it in the prompt
       const existingNonTransitionSfx = (prevSfx: TimelineSfxEvent[]) =>
         prevSfx.filter((ev) => ev.kind !== 'transition');
       let nextSfxEvents: TimelineSfxEvent[] | undefined = undefined;
-      if (features.autoTransitionSfx) {
+      if (isEditorialNews) {
+        const cutPoints = getTimelineCutPoints(updatedTrack1);
+        if (cutPoints.length > 0) {
+          nextSfxEvents = cutPoints.map((cutTime, idx) =>
+            buildEditorialWhooshEvent(
+              cutTime,
+              `sfx-ed-tr-${stamp}-${idx}`,
+              locale === 'ar' ? 'ووش ناعم' : 'Soft Whoosh',
+              'transition',
+              cutTime
+            )
+          );
+        }
+      } else if (features.autoTransitionSfx) {
         const cutPoints = getTimelineCutPoints(updatedTrack1);
         if (cutPoints.length > 0) {
           const sfxChoice =
@@ -2965,6 +3035,16 @@ export default function App() {
           nextSfxEvents = generated;
         }
       }
+
+      const nextSpeakerBadge: SpeakerLowerThird | undefined = isEditorialNews
+        ? createDefaultSpeakerBadge(
+            features.editorialSpeakerName?.trim() ||
+              project.speakerBadge?.name ||
+              (locale === 'ar' ? 'المتحدث الرئيسي' : 'Lead Speaker'),
+            project.speakerBadge?.role || (locale === 'ar' ? 'تحليل وتقرير خاص' : 'Special Report'),
+            totalLen
+          )
+        : project.speakerBadge;
 
       resumeSfxPreviewCtx();
       resumeCaptionSfxCtx();
@@ -2986,10 +3066,14 @@ export default function App() {
           clips: [...updatedTrack1, ...overlayClips],
           captions: nextCaptions,
           captionSfx: nextCaptionSfx,
-          wordPopAutoZoom:
-            typeof features.wordPopAutoZoom === 'boolean'
+          wordPopAutoZoom: isEditorialNews
+            ? false
+            : typeof features.wordPopAutoZoom === 'boolean'
               ? features.wordPopAutoZoom
               : prev.wordPopAutoZoom,
+          editorialSlowZoom: isEditorialNews ? true : prev.editorialSlowZoom,
+          editorialDucking: isEditorialNews ? true : prev.editorialDucking,
+          speakerBadge: nextSpeakerBadge,
           markers: nextMarkers,
           audio: nextAudio,
           audio2: nextAudio2,
@@ -3494,6 +3578,250 @@ export default function App() {
     [commitProject, duration, locale, showToast]
   );
 
+  // Editorial News Style standalone handlers (Floating PiP Cards, Speaker Lower Third Badge, Slow Zoom, Auto-Ducking)
+  const [autoOpenEditorialNonce, setAutoOpenEditorialNonce] = useState(0);
+
+  const handleToggleEditorialSlowZoom = useCallback(
+    (enabled: boolean) => {
+      commitProject((prev) => ({
+        ...prev,
+        editorialSlowZoom: enabled,
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleToggleEditorialDucking = useCallback(
+    (enabled: boolean) => {
+      commitProject((prev) => ({
+        ...prev,
+        editorialDucking: enabled,
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleAddFloatingCard = useCallback(
+    (file: File) => {
+      const url = URL.createObjectURL(file);
+      const stamp = Date.now();
+      const mediaId = `pip-media-${stamp}`;
+      const cardId = `pip-${stamp}`;
+      registerProjectMedia({
+        mediaId,
+        name: file.name,
+        kind: 'image',
+        file,
+        blobUrl: url,
+        duration: 3.2,
+        isMasterVideo: false,
+      });
+      const startAt = Number(Math.max(0, Math.min(Math.max(0, duration - 0.5), timeRef.current)).toFixed(2));
+      const endAt = Number(Math.min(Math.max(duration, startAt + 3.2), startAt + 3.2).toFixed(2));
+      const newCard: FloatingPipCard = {
+        id: cardId,
+        mediaId,
+        imageUrl: url,
+        name: file.name.replace(/\.[^/.]+$/, '') || (locale === 'ar' ? 'بطاقة صورة' : 'PiP Card'),
+        start: startAt,
+        end: endAt,
+        borderRadius: 16,
+      };
+      const syncedWhoosh = buildEditorialWhooshEvent(
+        startAt,
+        `sfx-pip-${cardId}`,
+        locale === 'ar' ? 'ووش البطاقة' : 'Card Whoosh',
+        'manual'
+      );
+      resumeSfxPreviewCtx();
+      commitProject((prev) => {
+        const nextSfx = [...(prev.sfxEvents || []), syncedWhoosh].sort((a, b) => a.start - b.start);
+        sfxEventsRef.current = nextSfx;
+        return {
+          ...prev,
+          floatingCards: [...(prev.floatingCards || []), newCard].sort((a, b) => a.start - b.start),
+          sfxEvents: nextSfx,
+        };
+      });
+      showToast(
+        locale === 'ar'
+          ? 'تم إدراج بطاقة الصورة المنبثقة مع مؤثر ووش ناعم (25%).'
+          : 'Floating PiP card inserted with 25% soft whoosh SFX.'
+      );
+    },
+    [commitProject, duration, locale, showToast]
+  );
+
+  const handleUpdateFloatingCard = useCallback(
+    (id: string, patch: Partial<FloatingPipCard>) => {
+      commitProject((prev) => {
+        const nextCards = (prev.floatingCards || []).map((card) =>
+          card.id === id ? { ...card, ...patch } : card
+        );
+        let nextSfx = prev.sfxEvents || [];
+        if (typeof patch.start === 'number') {
+          const sfxId = `sfx-pip-${id}`;
+          nextSfx = nextSfx
+            .map((ev) =>
+              ev.id === sfxId
+                ? { ...ev, start: Math.max(0, Number((patch.start! - 0.08).toFixed(2))) }
+                : ev
+            )
+            .sort((a, b) => a.start - b.start);
+          sfxEventsRef.current = nextSfx;
+        }
+        return {
+          ...prev,
+          floatingCards: nextCards,
+          sfxEvents: nextSfx,
+        };
+      });
+    },
+    [commitProject]
+  );
+
+  const handleDeleteFloatingCard = useCallback(
+    (id: string) => {
+      commitProject((prev) => {
+        const nextCards = (prev.floatingCards || []).filter((c) => c.id !== id);
+        const nextSfx = (prev.sfxEvents || []).filter((ev) => ev.id !== `sfx-pip-${id}`);
+        sfxEventsRef.current = nextSfx;
+        return {
+          ...prev,
+          floatingCards: nextCards,
+          sfxEvents: nextSfx,
+        };
+      });
+    },
+    [commitProject]
+  );
+
+  const handleUpdateSpeakerBadge = useCallback(
+    (patch: Partial<SpeakerLowerThird>) => {
+      commitProject((prev) => {
+        const base =
+          prev.speakerBadge ||
+          createDefaultSpeakerBadge(
+            locale === 'ar' ? 'المتحدث الرئيسي' : 'Lead Speaker',
+            locale === 'ar' ? 'تحليل وتقرير خاص' : 'Special Report',
+            duration || 8
+          );
+        return {
+          ...prev,
+          speakerBadge: { ...base, ...patch },
+        };
+      });
+    },
+    [commitProject, duration, locale]
+  );
+
+  const handleApplyEditorialNewsSuite = useCallback(
+    (speakerName?: string) => {
+      const totalDur = Math.max(4, duration || getProjectDuration(project));
+      const stamp = Date.now();
+      const editorialTransitions: TransitionType[] = ['crossfade', 'whip-right', 'crossfade', 'whip-left'];
+      const docMusic = generateBackgroundMusicWav(totalDur, 'documentary');
+      resumeSfxPreviewCtx();
+
+      commitProject((prev) => {
+        let track1Idx = 0;
+        const nextClips = prev.clips.map((c) => {
+          if ((c.track ?? 1) !== 1) return c;
+          const idx = track1Idx++;
+          const transitionIn: TransitionType =
+            idx === 0 ? 'none' : editorialTransitions[(idx - 1) % editorialTransitions.length];
+          return {
+            ...c,
+            volume: 1.0,
+            muted: false,
+            transitionIn,
+            transitionDuration: transitionIn === 'crossfade' ? 0.45 : 0.34,
+          };
+        });
+
+        const nextCaptions = prev.captions.map((c) => ({
+          ...c,
+          style: 'editorial-news' as CaptionStyleId,
+          templateId: undefined,
+          positionY: 80,
+          color: '#FFFFFF',
+          highlightColor: '#EF4444',
+        }));
+
+        const track1ClipsOnly = nextClips
+          .filter((c) => (c.track ?? 1) === 1)
+          .sort((a, b) => a.start - b.start);
+        const cutPoints = getTimelineCutPoints(track1ClipsOnly);
+        const cutWhooshes = cutPoints.map((cutTime, idx) =>
+          buildEditorialWhooshEvent(
+            cutTime,
+            `sfx-ed-cut-${stamp}-${idx}`,
+            locale === 'ar' ? 'ووش ناعم' : 'Soft Whoosh',
+            'transition',
+            cutTime
+          )
+        );
+        const existingOther = (prev.sfxEvents || []).filter(
+          (ev) => ev.kind !== 'transition' && !ev.id.startsWith('sfx-pip-')
+        );
+        const cardWhooshes = (prev.floatingCards || []).map((card) =>
+          buildEditorialWhooshEvent(
+            card.start,
+            `sfx-pip-${card.id}`,
+            locale === 'ar' ? 'ووش البطاقة' : 'Card Whoosh',
+            'manual'
+          )
+        );
+        const nextSfx = [...existingOther, ...cutWhooshes, ...cardWhooshes].sort(
+          (a, b) => a.start - b.start
+        );
+        sfxEventsRef.current = nextSfx;
+
+        const docTrack: AudioTrackState = {
+          id: `ed-doc-music-${stamp}`,
+          name: locale === 'ar' ? 'موسيقى وثائقية هادئة' : 'Documentary Bed',
+          src: docMusic.url,
+          isAmbientSynth: false,
+          start: 0,
+          duration: docMusic.duration,
+          volume: 0.12,
+          fadeIn: 0.5,
+          fadeOut: 0.85,
+          muted: false,
+          peaks: docMusic.peaks,
+        };
+
+        const nextBadge = createDefaultSpeakerBadge(
+          speakerName?.trim() ||
+            prev.speakerBadge?.name ||
+            (locale === 'ar' ? 'المتحدث الرئيسي' : 'Lead Speaker'),
+          prev.speakerBadge?.role || (locale === 'ar' ? 'تحليل وتقرير خاص' : 'Special Report'),
+          totalDur
+        );
+
+        return {
+          ...prev,
+          clips: nextClips,
+          captions: nextCaptions,
+          editorialSlowZoom: true,
+          editorialDucking: true,
+          wordPopAutoZoom: false,
+          speakerBadge: nextBadge,
+          audio: prev.audio.src ? { ...prev.audio, volume: 1.0, muted: false } : prev.audio,
+          audio2: docTrack,
+          sfxEvents: nextSfx,
+        };
+      });
+
+      showToast(
+        locale === 'ar'
+          ? 'تم تطبيق قالب ريلز إخباري ووثائقي بالكامل بنجاح.'
+          : 'Editorial News Style suite applied.'
+      );
+    },
+    [commitProject, duration, locale, project, showToast]
+  );
+
   const handleVoiceoverGenerated = useCallback(
     (payload: {
       blobUrl: string;
@@ -3503,7 +3831,7 @@ export default function App() {
       voiceLabel: string;
     }) => {
       const startAt = Number(Math.max(0, timeRef.current).toFixed(2));
-      const newLines = buildVoiceoverCaptionLines(payload.text, startAt, payload.duration, 3);
+      const newLines = buildVoiceoverCaptionLines(payload.text, startAt, payload.duration, 4);
 
       commitProject((prev) => {
         const refCap = prev.captions[0];
@@ -3996,10 +4324,9 @@ export default function App() {
         showToast(locale === 'ar' ? 'تعذّرت قراءة ملف الترجمة' : 'No captions found in file');
         return;
       }
-      const chunked = splitCaptionItemsForWordPop(items, 3, 2.0);
-      commitProject((prev) => ({ ...prev, captions: chunked }));
+      commitProject((prev) => ({ ...prev, captions: items }));
       showToast(
-        locale === 'ar' ? `تم استيراد ${chunked.length} شريحة ترجمة` : `Imported ${chunked.length} captions`
+        locale === 'ar' ? `تم استيراد ${items.length} سطر ترجمة` : `Imported ${items.length} captions`
       );
     },
     [commitProject, locale, showToast]
@@ -4752,6 +5079,7 @@ export default function App() {
           assets={assets}
           inspectorTab={inspectorTab}
           autoOpenSheetNonce={autoOpenSheetNonce}
+          autoOpenEditorialNonce={autoOpenEditorialNonce}
           renderTick={renderTick}
           snapEnabled={snapEnabled}
           zoom={zoom}
@@ -4816,7 +5144,7 @@ export default function App() {
               }));
               return {
                 ...prev,
-                captions: splitCaptionItemsForWordPop(mapped, 3, 1.9),
+                captions: mapped,
               };
             });
           }}
@@ -4826,6 +5154,13 @@ export default function App() {
               wordPopAutoZoom: enabled,
             }));
           }}
+          onApplyEditorialNewsSuite={handleApplyEditorialNewsSuite}
+          onToggleEditorialSlowZoom={handleToggleEditorialSlowZoom}
+          onToggleEditorialDucking={handleToggleEditorialDucking}
+          onAddFloatingCard={handleAddFloatingCard}
+          onUpdateFloatingCard={handleUpdateFloatingCard}
+          onDeleteFloatingCard={handleDeleteFloatingCard}
+          onUpdateSpeakerBadge={handleUpdateSpeakerBadge}
           onUpdateCaptionSfx={(patch, applyAllLines) => {
             commitProject((prev) => ({
               ...prev,
@@ -5008,6 +5343,10 @@ export default function App() {
               wordPopAutoZoom: enabled,
             }));
           }}
+          onOpenEditorialNews={() => {
+            setActiveTab('editor');
+            setAutoOpenEditorialNonce((n) => n + 1);
+          }}
           onApplyTemplateAll={(style, highlightColor, color) => {
             commitProject((prev) => {
               const mapped = prev.captions.map((c) => ({
@@ -5019,7 +5358,7 @@ export default function App() {
               }));
               return {
                 ...prev,
-                captions: splitCaptionItemsForWordPop(mapped, 3, 1.9),
+                captions: mapped,
               };
             });
           }}
@@ -5125,20 +5464,19 @@ export default function App() {
                   text: seg.text,
                   start,
                   end,
-                  style: 'bold-pop',
+                  style: 'cinema',
                   positionY: 82,
                   fontScale: 1,
                   color: '#FFFFFF',
                 };
               });
-              const chunked = splitCaptionItemsForWordPop(items, 3, 1.9);
-              commitProject((prev) => ({ ...prev, captions: chunked }));
+              commitProject((prev) => ({ ...prev, captions: items }));
               showToast(
                 locale === 'ar'
-                  ? `تم تفريغ ${chunked.length} شريحة منطوقة بتوقيتها الدقيق فوق الفيديو!`
-                  : `Transcribed ${chunked.length} accurately synced captions!`
+                  ? `تم تفريغ ${items.length} شريحة منطوقة بتوقيتها الدقيق فوق الفيديو!`
+                  : `Transcribed ${items.length} accurately synced captions!`
               );
-              return { count: chunked.length, error: null };
+              return { count: items.length, error: null };
             } catch (err) {
               return {
                 count: 0,
@@ -5161,13 +5499,12 @@ export default function App() {
           locale={locale}
           onCaptureFrameBase64={handleCaptureFrameBase64}
           onApplyCaptions={(items) => {
-            const chunked = splitCaptionItemsForWordPop(items, 3, 2.0);
-            commitProject((prev) => ({ ...prev, captions: chunked }));
+            commitProject((prev) => ({ ...prev, captions: items }));
             setActiveTab('editor');
             showToast(
               locale === 'ar'
-                ? `تم إدراج ${chunked.length} شريحة ترجمة على المخطط الزمني`
-                : `Inserted ${chunked.length} captions onto timeline`
+                ? `تم إدراج ${items.length} شريحة ترجمة على المخطط الزمني`
+                : `Inserted ${items.length} captions onto timeline`
             );
           }}
           onApplyVoiceover={handleApplyVoiceover}

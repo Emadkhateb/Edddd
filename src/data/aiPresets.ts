@@ -65,6 +65,7 @@ export interface AiPresetConfig {
   addCtaCard: boolean;
   captionStyle: CaptionStyleId | 'auto';
   captionHighlight: string;
+  editorialNewsMode?: boolean;
 }
 
 export interface AiEditPreset {
@@ -298,6 +299,42 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
   },
 
   // ============ 2. REELS / TIKTOK / SHORTS 9:16 VERTICAL TEMPLATES ============
+  {
+    id: 'editorial-news-doc',
+    category: 'reels',
+    aspectRatio: '9:16',
+    suggestedDurationAr: '30 - 90 ث',
+    suggestedDurationEn: '30 - 90s',
+    icon: 'newspaper',
+    accent: '#EF4444',
+    nameAr: '🎙️ قالب ريلز إخباري ووثائقي (Editorial News Style)',
+    nameEn: '🎙️ Editorial News Style',
+    descAr: 'ترجمة ذكية بالأبيض/الأحمر/الأزرق السماوي، زووم بطيء، شريط متحدث، بطاقة صورة منبثقة، وموسيقى وثائقية هادئة (12%).',
+    descEn: 'Smart white/red/sky-blue captions, slow zoom (1.0→1.06), speaker badge, floating PiP cards, and 12% ducked documentary music.',
+    promptAr:
+      'طبّق قالب ريلز إخباري ووثائقي (Editorial News Style) بمقاس 9:16: ترجمة ذكية من 3 إلى 4 كلمات بالأبيض مع تمييز الكلمات المؤثرة بالأحمر والأرقام والتواريخ بالأزرق السماوي، تكبير تدريجي بطيء على المتحدث (1.0 إلى 1.06)، انتقالات تلاشي وسحب خاطف خفيف، شريط تعريف المتحدث على اليمين، موسيقى وثائقية هادئة بنسبة 12% مع Auto-Ducking، وصوت ووش ناعم 25% مع البطاقات والمشاهد.',
+    promptEn:
+      'Apply 9:16 Editorial News Style: smart 3-4 word captions (white regular, glowing red impact words, sky-blue numbers/dates), slow zoom-in (1.0→1.06), smooth crossfade & subtle whip pan transitions, speaker lower-third badge on right, 12% auto-ducked calm documentary music, and 25% subtle soft whoosh SFX.',
+    config: {
+      moodAr: 'وثائقي هادئ',
+      moodEn: 'Calm Documentary',
+      pacing: 'cinematic',
+      autoCutSilence: true,
+      wordByWord: false,
+      autoPacing: true,
+      autoTransitions: true,
+      autoTransitionSfx: true,
+      autoMotion: true,
+      autoColor: true,
+      autoCaptions: true,
+      autoMusic: true,
+      autoVoiceover: false,
+      addCtaCard: false,
+      captionStyle: 'editorial-news',
+      captionHighlight: '#EF4444',
+      editorialNewsMode: true,
+    },
+  },
   {
     id: 'hormozi-viral',
     category: 'reels',

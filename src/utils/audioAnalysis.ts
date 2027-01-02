@@ -860,21 +860,7 @@ export function alignCaptionsToSpeechRanges(
         end: Number(cur.end.toFixed(3)),
       });
     }
-    const chunkedFallback = splitLongCaptionSegments(clamped, 3);
-    for (let i = 1; i < chunkedFallback.length; i++) {
-      const prev = chunkedFallback[i - 1];
-      const cur = chunkedFallback[i];
-      if (cur.start < prev.start + 0.05) {
-        cur.start = Number(Math.min(maxDur - 0.18, prev.start + 0.2).toFixed(3));
-      }
-      if (prev.end > cur.start - 0.02) {
-        prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
-      }
-      if (cur.end < cur.start + 0.18) {
-        cur.end = Number(Math.min(maxDur, cur.start + 0.22).toFixed(3));
-      }
-    }
-    return chunkedFallback;
+    return clamped;
   }
 
   const firstSpeechStart = validRanges[0].start;
@@ -926,11 +912,10 @@ export function alignCaptionsToSpeechRanges(
     };
   });
 
-  // 4. Strictly enforce max 3 words per caption and non-overlapping chronological order
-  const chunked = splitLongCaptionSegments(aligned, 3);
-  for (let i = 1; i < chunked.length; i++) {
-    const prev = chunked[i - 1];
-    const cur = chunked[i];
+  // 4. Preserve Gemini's exact spoken segments & timestamps; only prevent overlap
+  for (let i = 1; i < aligned.length; i++) {
+    const prev = aligned[i - 1];
+    const cur = aligned[i];
     if (cur.start < prev.start + 0.05) {
       cur.start = Number(Math.min(maxDur - 0.18, prev.start + 0.2).toFixed(3));
     }
@@ -942,7 +927,7 @@ export function alignCaptionsToSpeechRanges(
     }
   }
 
-  return chunked;
+  return aligned;
 }
 
 const TIMED_TRANSCRIPT_SCHEMA = {
@@ -982,7 +967,7 @@ export const CAPTION_DIALECT_OPTIONS: CaptionDialectOption[] = [
 ];
 
 const ARABIC_TRANSCRIPTION_SYSTEM_PROMPT =
-  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة من 1 إلى 3 كلمات فقط كحد أقصى — ممنوع 4 كلمات أو أكثر أبداً).';
+  'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي. أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text.';
 
 function getDialectHint(dialect: CaptionDialectMode, isAr: boolean): string {
   switch (dialect) {
@@ -1021,7 +1006,7 @@ function buildTranscriptionSystemPrompt(
 ): string {
   const base = isAr
     ? ARABIC_TRANSCRIPTION_SYSTEM_PROMPT
-    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array of objects containing: start (seconds), end (seconds), text (short clear phrase of 3 to 6 words).';
+    : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating missing words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and split sentences naturally into short phrases of 3 to 4 words aligned with natural speech pauses. Return strictly a JSON Array of objects containing: start (seconds), end (seconds), text.';
   const cleanCtx = (contextHint || '').trim();
   const ctxLine = cleanCtx
     ? isAr
@@ -1059,9 +1044,9 @@ function buildTimedTranscriptPrompt(
     return `${ARABIC_TRANSCRIPTION_SYSTEM_PROMPT}${durHint}
 ${dialectLine}${ctxLine}
 تعليمات التوقيت الإلزامية:
-- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].
-- كل شريحة تحتوي على 1 إلى 3 كلمات فقط كحد أقصى (ممنوع 4 كلمات أو أكثر في شريحة واحدة أبداً).
-- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة دون أي تأخير أو تداخل.
+- أرجع النتيجة حصراً بصيغة JSON Array مثل: [{"start": 0.45, "end": 1.85, "text": "اليوم راح نتعلم سر"}].
+- قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي.
+- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت دون أي تأخير أو تداخل.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية قبل أول كلمة.
 - إذا لم يوجد أي كلام منطوق أو مغنى أرجع مصفوفة فارغة [].${rangesHint}`;
   }
@@ -1069,9 +1054,9 @@ ${dialectLine}${ctxLine}
   return `Listen carefully to this audio file${durHintEn} and return strictly a JSON Array of { start, end, text } objects.
 ${dialectLine}${ctxLine}
 Timing requirements:
-- Return strictly JSON Array format: [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}].
-- Short punchy phrases of strictly 1 to 3 words MAX per caption (never 4 or more words), verbatim with zero fabricated words.
-- Match start and end decimal timestamps accurately to exact moment of speech/singing with zero delay.
+- Return strictly JSON Array format: [{"start": 0.45, "end": 1.85, "text": "Welcome back everyone today"}].
+- Split sentences naturally into short phrases of 3 to 4 words aligned with natural speech pauses, verbatim with zero fabricated words.
+- Match start and end decimal timestamps accurately to exact moment of speech/singing directly from audio with zero delay.
 - Do NOT start at 0.0 if there is leading silence or music before voice begins.
 - Non-overlapping chronological order. If zero speech/vocals, return [].${rangesHint}`;
 }
@@ -1646,7 +1631,7 @@ export function buildCaptionSegmentsFromTranscript(
   transcript: string,
   totalDuration: number,
   speechRanges?: { start: number; end: number }[],
-  maxWordsPerPhrase = 3
+  maxWordsPerPhrase = 4
 ): TimedCaptionSegment[] {
   const clean = transcript.replace(/\s+/g, ' ').trim();
   if (!clean || totalDuration <= 0.5) return [];

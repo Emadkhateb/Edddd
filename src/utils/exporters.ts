@@ -5,6 +5,7 @@ import { ASPECT_RATIOS, formatTimecode } from '../data/presets';
 import { AudioTrackState, CaptionItem, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
+import { getEditorialDuckedMusicVolume } from './editorialNews';
 import { tryExportTimelineMP4 } from './mp4Exporter';
 import { ensureVideoElementLoaded, resolveClipSourceUrl } from './projectMediaStore';
 import { triggerLibrarySfx } from './sfxLibrary';
@@ -688,6 +689,26 @@ export async function exportTimelineWebM(
       exportMap.set(resolvedSrc, vid);
     }
 
+    // Preload Floating PiP Card images for Editorial News Style
+    for (const card of exportProject.floatingCards || []) {
+      if (!card.imageUrl) continue;
+      const existingCard = mediaMap.get(card.imageUrl) || (card.mediaId ? mediaMap.get(card.mediaId) : undefined);
+      if (existingCard) {
+        exportMap.set(card.imageUrl, existingCard);
+        if (card.mediaId) exportMap.set(card.mediaId, existingCard);
+      } else {
+        const img = new Image();
+        applyCrossOriginIfNeeded(img, card.imageUrl);
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = card.imageUrl;
+        });
+        exportMap.set(card.imageUrl, img);
+        if (card.mediaId) exportMap.set(card.mediaId, img);
+      }
+    }
+
     // Recompute dims from the freshly loaded video dimensions if available
     const freshDims = computeCanvasDimensions(
       exportProject,
@@ -915,7 +936,10 @@ export async function exportTimelineWebM(
           const aEnd = audio2.start + Math.max(0.5, audio2.duration || totalDur);
           if (t >= audio2.start && t < aEnd) {
             const mult = computeAudioFadeMultiplier(audio2, t, totalDur);
-            audio2Gain.gain.setTargetAtTime(audio2.volume * mult, audioCtx.currentTime, 0.02);
+            const targetVol2 = exportProject.editorialDucking
+              ? getEditorialDuckedMusicVolume(audio2.volume, exportProject.captions, t)
+              : audio2.volume;
+            audio2Gain.gain.setTargetAtTime(targetVol2 * mult, audioCtx.currentTime, 0.08);
             audio2El.muted = false;
             if (audio2El.paused) {
               try {

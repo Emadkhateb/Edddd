@@ -58,6 +58,7 @@ interface CaptionsBottomSheetProps {
   onDeleteCaption: (id: string) => void;
   wordPopAutoZoom?: boolean;
   onToggleWordPopAutoZoom?: (enabled: boolean) => void;
+  onOpenEditorialNews?: () => void;
 }
 
 const EXTRA_TEMPLATES: {
@@ -90,6 +91,7 @@ export function CaptionsBottomSheet({
   onDeleteCaption,
   wordPopAutoZoom = false,
   onToggleWordPopAutoZoom,
+  onOpenEditorialNews,
 }: CaptionsBottomSheetProps) {
   const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -376,6 +378,33 @@ export function CaptionsBottomSheet({
                 }`}
               >
                 {wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'تفعيل' : 'Enable'}
+              </span>
+            </button>
+          )}
+
+          {onOpenEditorialNews && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEditorialNews();
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-[#EF4444]/45 bg-[#EF4444]/10 hover:bg-[#EF4444]/18 flex items-center justify-between gap-2 text-start transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold text-white truncate">
+                  {isAr
+                    ? '🎙️ أدوات القالب الإخباري والوثائقي'
+                    : '🎙️ Editorial News Style Tools'}
+                </div>
+                <div className="text-[10px] text-[#98A0B3] truncate">
+                  {isAr
+                    ? 'بطاقة صورة منبثقة • شريط متحدث • زووم بطيء • موسيقى 12%'
+                    : 'PiP card • speaker badge • slow zoom • 12% doc music'}
+                </div>
+              </div>
+              <span className="shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-[#EF4444] text-white">
+                {isAr ? 'فتح' : 'Open'}
               </span>
             </button>
           )}

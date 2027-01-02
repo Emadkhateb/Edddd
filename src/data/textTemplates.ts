@@ -22,6 +22,7 @@ export const TEXT_TEMPLATE_CATEGORIES: TextTemplateCategoryOption[] = [
 
 export type TextTemplateRenderKind =
   | 'word-pop-two-tier'
+  | 'editorial-news-smart'
   | 'hormozi-word'
   | 'pill-solid'
   | 'pill-glass'
@@ -88,6 +89,24 @@ export const ARABIC_TEXT_TEMPLATES: ArabicTextTemplate[] = [
     fontScale: 1.0,
     defaultAnimation: 'none',
     sfxId: 'soft-pop',
+  },
+  {
+    id: 'cap-editorial-news-style',
+    category: 'captions',
+    labelAr: '🎙️ قالب ريلز إخباري ووثائقي (Editorial News Style)',
+    labelEn: '🎙️ Editorial News Style',
+    sampleText: 'عام 2026 غيّر قواعد اللعبة',
+    styleId: 'editorial-news',
+    renderKind: 'editorial-news-smart',
+    color: '#FFFFFF',
+    highlightColor: '#EF4444',
+    secondaryColor: '#38BDF8',
+    fontFamily: 'Cairo',
+    fontWeight: 800,
+    positionY: 80,
+    fontScale: 1.0,
+    defaultAnimation: 'none',
+    sfxId: 'whoosh',
   },
   {
     id: 'cap-hormozi-gold',

@@ -8,6 +8,7 @@ import {
 } from '../types/editor';
 import { ArabicTextTemplate, getTextTemplateById } from '../data/textTemplates';
 import { drawMotionGraphics } from './motionGraphicsRenderer';
+import { classifyEditorialPhraseWords } from './editorialNews';
 
 export interface RenderOptions {
   showSafeZone?: boolean;
@@ -826,7 +827,7 @@ function computeWordPopZoom(project: ProjectState, time: number): number {
     .sort((a, b) => b.start - a.start);
   if (!active.length) return 1.0;
 
-  const cap = sliceCaptionToMaxThreeWords(active[0], time);
+  const cap = active[0];
   const words = cap.text.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return 1.0;
 
@@ -846,6 +847,147 @@ function computeWordPopZoom(project: ProjectState, time: number): number {
     return Number((1.0 + 0.12 * eased).toFixed(4));
   }
   return Number((1.12 - 0.12 * eased).toFixed(4));
+}
+
+/**
+ * Smooth slow gradual zoom-in (1.0 -> 1.06) across each speaker clip when
+ * project.editorialSlowZoom is active to gently break static frame stillness.
+ */
+function computeEditorialSlowZoom(project: ProjectState, clip: VideoClip, time: number): number {
+  if (!project.editorialSlowZoom) return 1.0;
+  const progress = Math.max(0, Math.min(1, (time - clip.start) / Math.max(0.25, clip.duration)));
+  const smooth = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+  return Number((1.0 + 0.06 * smooth).toFixed(4));
+}
+
+/**
+ * Standalone Editorial News Style Smart Highlighted Caption renderer:
+ * - Bold Arabic 36px (at 720x1280 reference) in the lower third with soft black stroke & gentle shadow
+ * - Regular words: crisp white (#FFFFFF, 1.0x)
+ * - Names, verbs, impactful words: warm glowing red (#EF4444, 1.08x)
+ * - Numbers, dates, years: bright sky blue (#38BDF8, 1.18x)
+ */
+function drawEditorialNewsCaption(
+  ctx: CanvasRenderingContext2D,
+  cap: CaptionItem,
+  w: number,
+  h: number,
+  isRtl: boolean,
+  fontFamOverride?: string,
+  impactColorOverride?: string
+) {
+  const words = cap.text.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+
+  const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
+  const fScale = Math.max(0.7, Math.min(1.5, cap.fontScale || 1));
+  const baseFontSize = Math.round(refEdge * 0.05 * fScale); // ~36px at 720x1280
+  const fontFam = cap.fontFamily || fontFamOverride || 'Cairo';
+  const impactColor =
+    impactColorOverride && impactColorOverride !== '#FFFFFF' ? impactColorOverride : '#EF4444';
+  const numberColor = '#38BDF8';
+  const normalColor = cap.color || '#FFFFFF';
+
+  const classified = classifyEditorialPhraseWords(words);
+  const maxLineW = w * 0.88;
+
+  const measureItem = (item: { word: string; kind: 'normal' | 'impact' | 'number' }) => {
+    const mult = item.kind === 'number' ? 1.18 : item.kind === 'impact' ? 1.08 : 1.0;
+    const sz = Math.round(baseFontSize * mult);
+    ctx.font = `800 ${sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    return {
+      ...item,
+      sz,
+      width: ctx.measureText(item.word).width,
+    };
+  };
+
+  const measured = classified.map(measureItem);
+  const baseGap = Math.round(baseFontSize * 0.34);
+
+  // Split naturally into 1 or 2 balanced lines if wider than canvas width
+  const totalSingleW =
+    measured.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, measured.length - 1);
+  const lines: Array<typeof measured> = [];
+  if (totalSingleW <= maxLineW || measured.length <= 2) {
+    lines.push(measured);
+  } else {
+    let bestSplit = Math.ceil(measured.length / 2);
+    let bestDiff = Infinity;
+    for (let i = 1; i < measured.length; i++) {
+      const w1 =
+        measured.slice(0, i).reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, i - 1);
+      const w2 =
+        measured.slice(i).reduce((s, it) => s + it.width, 0) +
+        baseGap * Math.max(0, measured.length - i - 1);
+      const overflow = Math.max(0, w1 - maxLineW) * 5 + Math.max(0, w2 - maxLineW) * 5;
+      const diff = Math.abs(w1 - w2) + overflow;
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestSplit = i;
+      }
+    }
+    lines.push(measured.slice(0, bestSplit), measured.slice(bestSplit));
+  }
+
+  const lineWidths = lines.map(
+    (ln) => ln.reduce((s, it) => s + it.width, 0) + baseGap * Math.max(0, ln.length - 1)
+  );
+  const widest = Math.max(...lineWidths, baseFontSize * 2);
+  const fitScale = widest > maxLineW ? maxLineW / widest : 1;
+  const lineStep = Math.round(baseFontSize * 1.48);
+
+  ctx.save();
+  ctx.scale(fitScale, fitScale);
+  ctx.direction = isRtl ? 'rtl' : 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  lines.forEach((ln, lineIdx) => {
+    const lineW = lineWidths[lineIdx];
+    const ly = (lineIdx - (lines.length - 1) / 2) * lineStep;
+    let cursor = isRtl ? lineW / 2 : -lineW / 2;
+
+    for (const item of ln) {
+      const cx = isRtl ? cursor - item.width / 2 : cursor + item.width / 2;
+      ctx.font = `800 ${item.sz}px "${fontFam}", "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+
+      // Soft black stroke & subtle outer shadow for readability over any video background
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+      ctx.shadowBlur = Math.round(item.sz * 0.28);
+      ctx.shadowOffsetY = Math.max(2, Math.round(item.sz * 0.06));
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+      ctx.lineWidth = Math.max(3, Math.round(item.sz * 0.13));
+      ctx.strokeText(item.word, cx, ly);
+
+      // Subtle warm glow on red impact words or sky-blue numbers/dates
+      if (item.kind === 'number') {
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+        ctx.shadowBlur = Math.round(item.sz * 0.36);
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = numberColor;
+      } else if (item.kind === 'impact') {
+        ctx.shadowColor =
+          impactColor === '#EF4444' ? 'rgba(239, 68, 68, 0.58)' : impactColor;
+        ctx.shadowBlur = Math.round(item.sz * 0.34);
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = impactColor;
+      } else {
+        ctx.shadowBlur = Math.round(item.sz * 0.14);
+        ctx.shadowOffsetY = 1;
+        ctx.fillStyle = normalColor;
+      }
+      ctx.fillText(item.word, cx, ly);
+      ctx.restore();
+
+      cursor = isRtl ? cursor - item.width - baseGap : cursor + item.width + baseGap;
+    }
+  });
+
+  ctx.restore();
 }
 
 function drawRichTextTemplate(
@@ -877,6 +1019,10 @@ function drawRichTextTemplate(
   switch (tpl.renderKind) {
     case 'word-pop-two-tier': {
       drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, fontFam, highlight);
+      break;
+    }
+    case 'editorial-news-smart': {
+      drawEditorialNewsCaption(ctx, cap, w, h, isRtl, fontFam, highlight);
       break;
     }
     case 'hormozi-word': {
@@ -1340,48 +1486,6 @@ function wrapCaptionLines(
   return [words.join(' ')];
 }
 
-/**
- * Global strict max-3-words guard at render time:
- * Guarantees NO caption template EVER renders 4+ words simultaneously,
- * even for manually typed text, legacy saved drafts, or long imported SRT cues.
- */
-function sliceCaptionToMaxThreeWords(cap: CaptionItem, timelineTime: number): CaptionItem {
-  const words = (cap.text || '').trim().split(/\s+/).filter(Boolean);
-  if (words.length <= 3) return cap;
-
-  const chunkCount = Math.ceil(words.length / 3);
-  const baseSize = Math.floor(words.length / chunkCount);
-  const remainder = words.length % chunkCount;
-  const chunks: string[][] = [];
-  let cursor = 0;
-  for (let i = 0; i < chunkCount; i++) {
-    const sz = baseSize + (i < remainder ? 1 : 0);
-    chunks.push(words.slice(cursor, cursor + sz));
-    cursor += sz;
-  }
-
-  const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
-  const totalWeight = weights.reduce((s, w) => s + w, 0);
-  const totalDur = Math.max(0.2, cap.end - cap.start);
-  const elapsed = Math.max(0, Math.min(totalDur - 0.001, timelineTime - cap.start));
-
-  let tAcc = 0;
-  for (let i = 0; i < chunks.length; i++) {
-    const span = (weights[i] / totalWeight) * totalDur;
-    const isLast = i === chunks.length - 1;
-    if (elapsed < tAcc + span || isLast) {
-      return {
-        ...cap,
-        text: chunks[i].join(' '),
-        start: cap.start + tAcc,
-        end: isLast ? cap.end : cap.start + tAcc + span,
-      };
-    }
-    tAcc += span;
-  }
-  return { ...cap, text: chunks[0].join(' ') };
-}
-
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   captions: CaptionItem[],
@@ -1394,22 +1498,22 @@ function drawCaptions(
     .filter((c) => timelineTime >= c.start && timelineTime < c.end)
     .sort((a, b) => b.start - a.start);
   if (!active.length) return;
-  const activeSingle = [sliceCaptionToMaxThreeWords(active[0], timelineTime)];
+  const activeSingle = [active[0]];
 
   for (const cap of activeSingle) {
     const elapsed = Math.max(0, timelineTime - cap.start);
     const remaining = Math.max(0, cap.end - timelineTime);
-    const enterT = Math.min(1, elapsed / 0.2);
+    const enterT = Math.min(1, elapsed / 0.1);
     const easedEnter = 1 - Math.pow(1 - enterT, 3);
-    const exitT = Math.min(1, remaining / 0.14);
+    const exitT = Math.min(1, remaining / 0.08);
     const baseAlpha = Math.max(0, Math.min(easedEnter, exitT));
-    const slideOffset = (1 - easedEnter) * 16;
+    const slideOffset = (1 - easedEnter) * 10;
 
-    // Big, bold, punchy sizing designed for strictly 1-3 words (~46px at 720x1280 for fontScale = 1.0)
+    // Balanced readable standard caption size (~32px at 720x1280 for default fontScale = 1.0)
     const refEdge = w > h ? Math.min(w, h) * 0.96 : Math.min(w, h);
-    const scaled = Math.round(refEdge * 0.064 * cap.fontScale);
+    const scaled = Math.round(refEdge * 0.0445 * cap.fontScale);
     const baseFontSize =
-      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.056), scaled) : Math.max(20, scaled);
+      cap.fontScale >= 0.85 ? Math.max(Math.round(refEdge * 0.04), scaled) : Math.max(18, scaled);
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
     const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? 84) / 100));
     const anchorX = normX * w;
@@ -1485,6 +1589,13 @@ function drawCaptions(
       ctx.save();
       ctx.translate(x, y);
       drawWordPopTwoTier(ctx, cap, elapsed, w, h, isRtl, cap.fontFamily || 'Cairo', highlight || '#F59E0B');
+      ctx.restore();
+    } else if (effectiveStyle === 'editorial-news') {
+      // Smart Editorial News Style (36px lower-third, white / glowing red / sky-blue)
+      const lowerThirdY = cap.positionY ? y : Math.round(h * 0.8);
+      ctx.save();
+      ctx.translate(x, lowerThirdY);
+      drawEditorialNewsCaption(ctx, cap, w, h, isRtl, cap.fontFamily || 'Cairo', highlight);
       ctx.restore();
     } else if (effectiveStyle === 'bold-pop' || effectiveStyle === 'neon-green') {
       // Bold multi-line wrapped word-by-word highlight pill with crisp rgba(0,0,0,0.72) dark backdrop
@@ -1865,28 +1976,28 @@ function drawCaptions(
         ctx.fillText(line, x, ly, w * 0.88);
       });
     } else {
-      // Classic Cinema (bold large Arabic text on rounded rgba(0,0,0,0.72) backdrop with subtle black stroke)
+      // Standard Balanced Caption: bold 32px white Arabic text, soft black stroke, semi-transparent backdrop
       const fontSize = Math.round(baseFontSize * 1.0);
       ctx.save();
       ctx.translate(x, y);
-      ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      const maxLineW = w * 0.84;
+      ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const maxLineW = w * 0.86;
       const lines = wrapCaptionLines(ctx, cap.text, maxLineW, 2);
       const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), fontSize * 2);
       const lineStep = fontSize * 1.4;
-      const padX = Math.round(fontSize * 0.68);
-      const padY = Math.round(fontSize * 0.36);
+      const padX = Math.round(fontSize * 0.65);
+      const padY = Math.round(fontSize * 0.34);
       const boxW = Math.min(w * 0.94, widest + padX * 2);
       const boxH = Math.round(lines.length * lineStep + padY * 2);
 
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(18, boxH * 0.34));
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(16, boxH * 0.34));
       ctx.fill();
 
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.1));
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
+      ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.085));
       ctx.fillStyle = cap.color || '#FFFFFF';
       lines.forEach((line, idx) => {
         const ly = (idx - (lines.length - 1) / 2) * lineStep + 1;
@@ -1995,6 +2106,8 @@ function drawFramePass(
         activeClip.transitionIn !== 'none' && elapsedInClip < trDur && elapsedInClip >= 0;
 
       const wordPopZoom = computeWordPopZoom(project, time);
+      const editorialSlowZoom = computeEditorialSlowZoom(project, activeClip, time);
+      const combinedZoom = Number((wordPopZoom * editorialSlowZoom).toFixed(4));
       const currentCanvas = renderClipToOffscreen(
         activeClip,
         media,
@@ -2004,7 +2117,7 @@ function drawFramePass(
         applyGrade,
         0,
         fastPlayback,
-        wordPopZoom
+        combinedZoom
       );
 
       if (inTransition && prevClip) {
@@ -2596,6 +2709,12 @@ export function renderProjectFrame(
     ctx.restore();
   }
 
+  // Floating PiP Image Cards (center square rounded-2xl frame with thin white border & pop animation)
+  drawFloatingPipCards(ctx, project, time, w, h, options.mediaMap);
+
+  // Speaker Lower Third Badge (sleek semi-transparent glass bar on right side with mic icon)
+  drawSpeakerLowerThird(ctx, project, time, w, h);
+
   // Captions layer
   drawCaptions(ctx, project.captions, time, w, h);
 
@@ -2608,6 +2727,202 @@ export function renderProjectFrame(
   }
 }
 
+function drawFloatingPipCards(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  time: number,
+  w: number,
+  h: number,
+  mediaMap: Map<string, HTMLImageElement | HTMLVideoElement>
+) {
+  const cards = project.floatingCards;
+  if (!cards || cards.length === 0) return;
+
+  const active = cards
+    .filter((c) => time >= c.start && time < c.end)
+    .sort((a, b) => b.start - a.start)[0];
+  if (!active) return;
+
+  const media =
+    mediaMap.get(active.id) ||
+    mediaMap.get(active.imageUrl) ||
+    (active.mediaId ? mediaMap.get(active.mediaId) : undefined);
+  if (!media) return;
+
+  const elapsed = Math.max(0, time - active.start);
+  const remaining = Math.max(0, active.end - time);
+  const inDur = 0.34;
+  const outDur = 0.25;
+  const tIn = Math.min(1, elapsed / inDur);
+  const tOut = Math.min(1, remaining / outDur);
+
+  // Smooth Scale & Fade Pop easing
+  const easeOutBack = 1 + 2.1 * Math.pow(tIn - 1, 3) + 1.1 * Math.pow(tIn - 1, 2);
+  const enterScale = tIn < 1 ? 0.72 + 0.28 * easeOutBack : 1.0;
+  const exitScale = tOut < 1 ? 0.86 + 0.14 * tOut : 1.0;
+  const scale = enterScale * exitScale;
+  const alpha = Math.max(0, Math.min(Math.min(1, tIn * 2.2), tOut));
+  if (alpha <= 0.01) return;
+
+  const refMin = Math.min(w, h);
+  const cardSize = Math.round(refMin * (h > w ? 0.54 : 0.46)); // crisp square focal frame
+  const radius = Math.round((active.borderRadius ?? 22) * (refMin / 720));
+  const cx = w / 2;
+  const cy = h > w ? h * 0.46 : h * 0.45;
+  const half = cardSize / 2;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // Soft elevation shadow behind the rounded card
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.58)';
+  ctx.shadowBlur = Math.round(refMin * 0.055);
+  ctx.shadowOffsetY = Math.round(refMin * 0.018);
+  ctx.fillStyle = '#090A0F';
+  roundRect(ctx, -half, -half, cardSize, cardSize, radius);
+  ctx.fill();
+  ctx.restore();
+
+  // Clipped cover-cropped image inside rounded-2xl square frame
+  ctx.save();
+  roundRect(ctx, -half, -half, cardSize, cardSize, radius);
+  ctx.clip();
+  const mw = media instanceof HTMLVideoElement ? media.videoWidth || cardSize : media.naturalWidth || cardSize;
+  const mh = media instanceof HTMLVideoElement ? media.videoHeight || cardSize : media.naturalHeight || cardSize;
+  const cover = Math.max(cardSize / Math.max(1, mw), cardSize / Math.max(1, mh));
+  const dw = mw * cover;
+  const dh = mh * cover;
+  ctx.drawImage(media, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+
+  // Thin crisp white border frame
+  roundRect(ctx, -half, -half, cardSize, cardSize, radius);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = Math.max(2, Math.round(refMin * 0.004));
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawSpeakerLowerThird(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  time: number,
+  w: number,
+  h: number
+) {
+  const badge = project.speakerBadge;
+  if (!badge || !badge.enabled || !badge.name.trim()) return;
+  if (time < badge.start || time >= badge.end) return;
+
+  const elapsed = Math.max(0, time - badge.start);
+  const remaining = Math.max(0, badge.end - time);
+  const tIn = Math.min(1, elapsed / 0.35);
+  const tOut = Math.min(1, remaining / 0.28);
+  const easeOut = 1 - Math.pow(1 - tIn, 3);
+  const alpha = Math.max(0, Math.min(easeOut, tOut));
+  if (alpha <= 0.01) return;
+
+  const refEdge = Math.min(w, h);
+  const nameSize = Math.round(refEdge * 0.032);
+  const roleSize = Math.round(refEdge * 0.021);
+  const hasRole = Boolean(badge.role && badge.role.trim());
+  const isRtl = /[\u0600-\u06FF]/.test(badge.name);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `800 ${nameSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+  const nameW = ctx.measureText(badge.name.trim()).width;
+  let roleW = 0;
+  if (hasRole && badge.role) {
+    ctx.font = `600 ${roleSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    roleW = ctx.measureText(badge.role.trim()).width;
+  }
+
+  const iconBox = Math.round(nameSize * 1.45);
+  const padX = Math.round(refEdge * 0.026);
+  const padY = Math.round(refEdge * 0.016);
+  const gap = Math.round(refEdge * 0.018);
+  const textW = Math.min(w * 0.56, Math.max(nameW, roleW));
+  const boxW = Math.round(padX * 2 + iconBox + gap + textW + 6);
+  const boxH = Math.round(padY * 2 + nameSize + (hasRole ? roleSize + 5 : 4));
+  const radius = Math.round(refEdge * 0.018);
+
+  const marginX = Math.round(w * 0.045);
+  const slideOffset = (1 - easeOut) * (w * 0.06);
+  // Anchored cleanly on the RIGHT side of the screen (RTL editorial convention)
+  const bx = w - marginX - boxW + slideOffset;
+  const by = Math.round(h > w ? h * 0.61 : h * 0.64);
+
+  // Semi-transparent obsidian glass pill
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+  ctx.shadowBlur = Math.round(refEdge * 0.03);
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = 'rgba(9, 10, 15, 0.76)';
+  roundRect(ctx, bx, by, boxW, boxH, radius);
+  ctx.fill();
+  ctx.restore();
+
+  roundRect(ctx, bx, by, boxW, boxH, radius);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Thin glowing red editorial accent bar on right edge
+  ctx.fillStyle = '#EF4444';
+  roundRect(ctx, bx + boxW - 5, by + 6, 4.5, boxH - 12, 3);
+  ctx.fill();
+
+  // Small microphone badge icon on the right side inside card
+  const iconCx = bx + boxW - padX - iconBox / 2 - 4;
+  const iconCy = by + boxH / 2;
+  ctx.fillStyle = 'rgba(239, 68, 68, 0.18)';
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, iconBox * 0.48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Crisp vector microphone icon
+  const mr = iconBox * 0.12;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1.4, refEdge * 0.0024);
+  roundRect(ctx, iconCx - mr, iconCy - mr * 1.9, mr * 2, mr * 2.5, mr);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy - mr * 0.25, mr * 1.75, Math.PI * 0.12, Math.PI * 0.88);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(iconCx, iconCy + mr * 1.5);
+  ctx.lineTo(iconCx, iconCy + mr * 2.35);
+  ctx.stroke();
+
+  // Speaker Name & Role text
+  const textX = bx + boxW - padX - iconBox - gap - 4;
+  ctx.direction = isRtl ? 'rtl' : 'ltr';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = `800 ${nameSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+  ctx.fillStyle = '#FFFFFF';
+  const nameY = hasRole ? by + padY + nameSize * 0.52 : by + boxH / 2 + 1;
+  ctx.fillText(badge.name.trim(), textX, nameY, textW);
+
+  if (hasRole && badge.role) {
+    ctx.font = `600 ${roleSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
+    ctx.fillText(badge.role.trim(), textX, by + padY + nameSize + 5 + roleSize * 0.45, textW);
+  }
+
+  ctx.restore();
+}
+
 export function getProjectDuration(project: ProjectState): number {
   const maxClip = project.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
   const maxCap = project.captions.reduce((m, c) => Math.max(m, c.end), 0);
@@ -2615,7 +2930,9 @@ export function getProjectDuration(project: ProjectState): number {
     (m, g) => Math.max(m, g.start + g.duration),
     0
   );
-  return Math.max(1, Number(Math.max(maxClip, maxCap, maxMotion).toFixed(2)));
+  const maxCard = (project.floatingCards || []).reduce((m, c) => Math.max(m, c.end), 0);
+  const maxBadge = project.speakerBadge?.enabled ? project.speakerBadge.end : 0;
+  return Math.max(1, Number(Math.max(maxClip, maxCap, maxMotion, maxCard, maxBadge).toFixed(2)));
 }
 
 export function getMediaNaturalSize(

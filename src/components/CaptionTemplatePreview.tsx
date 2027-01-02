@@ -51,6 +51,40 @@ export function CaptionTemplatePreview({
         </div>
       );
     }
+    case 'editorial-news': {
+      return (
+        <div
+          className={`flex items-center justify-center gap-1 font-black ${compact ? 'text-[10.5px]' : 'text-[12px]'}`}
+          dir="rtl"
+          style={font}
+        >
+          <span
+            className="text-white"
+            style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
+          >
+            {isAr ? 'عام' : 'In'}
+          </span>
+          <span
+            className="font-black scale-[1.12] inline-block"
+            style={{
+              color: '#38BDF8',
+              textShadow: '0 0 8px rgba(56,189,248,0.65), 0 1px 4px rgba(0,0,0,0.95)',
+            }}
+          >
+            2026
+          </span>
+          <span
+            className="font-black scale-[1.06] inline-block"
+            style={{
+              color: '#EF4444',
+              textShadow: '0 0 8px rgba(239,68,68,0.65), 0 1px 4px rgba(0,0,0,0.95)',
+            }}
+          >
+            {isAr ? 'تغيّر' : 'SHIFT'}
+          </span>
+        </div>
+      );
+    }
     case 'bold-pop': {
       const pill = accent || '#FACC15';
       return (

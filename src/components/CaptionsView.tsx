@@ -67,6 +67,7 @@ interface CaptionsViewProps {
   ) => Promise<{ changedCount: number; error: string | null }>;
   wordPopAutoZoom?: boolean;
   onToggleWordPopAutoZoom?: (enabled: boolean) => void;
+  onOpenEditorialNews?: () => void;
 }
 
 export function CaptionsView({
@@ -90,6 +91,7 @@ export function CaptionsView({
   onProofreadCaptions,
   wordPopAutoZoom = false,
   onToggleWordPopAutoZoom,
+  onOpenEditorialNews,
 }: CaptionsViewProps) {
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
@@ -533,6 +535,30 @@ export function CaptionsView({
                 }`}
               >
                 {wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'تفعيل' : 'Enable'}
+              </span>
+            </button>
+          )}
+
+          {onOpenEditorialNews && (
+            <button
+              type="button"
+              onClick={onOpenEditorialNews}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#EF4444]/45 bg-[#EF4444]/10 hover:bg-[#EF4444]/18 flex items-center justify-between gap-3 text-start transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#F1F5F9]">
+                  {isAr
+                    ? '🎙️ أدوات قالب ريلز إخباري ووثائقي (Editorial News Style)'
+                    : '🎙️ Editorial News Style Tools'}
+                </div>
+                <div className="text-[11px] text-[#98A0B3]">
+                  {isAr
+                    ? 'إدراج بطاقة صورة منبثقة، شريط تعريف المتحدث، زووم بطيء، وموسيقى وثائقية 12%.'
+                    : 'Add floating PiP card, speaker lower-third badge, slow zoom & 12% ducked music.'}
+                </div>
+              </div>
+              <span className="shrink-0 h-7 px-3 rounded-lg text-[11px] font-extrabold bg-[#EF4444] text-white inline-flex items-center">
+                {isAr ? 'فتح الأدوات' : 'Open'}
               </span>
             </button>
           )}

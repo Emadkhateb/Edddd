@@ -87,7 +87,7 @@ function formatApiError(err: unknown): { status: number; message: string } {
   return { status: e?.status && e.status >= 400 ? e.status : 500, message: msg };
 }
 
-function splitTranscriptIntoPhrases(rawText: string, maxWords = 3): string[] {
+function splitTranscriptIntoPhrases(rawText: string, maxWords = 4): string[] {
   const clean = rawText.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
   const clauses = clean
@@ -602,7 +602,7 @@ app.post(
       const { text, engine } = await transcribeWavWithFallback(wavBuf, locale);
       res.json({
         text,
-        phrases: splitTranscriptIntoPhrases(text, 3),
+        phrases: splitTranscriptIntoPhrases(text, 4),
         duration: pcm.duration,
         silences: pcm.silences,
         speechRanges: pcm.speechRanges,
@@ -660,7 +660,7 @@ app.post('/api/ai/transcribe', async (req, res) => {
     const { text, engine } = await transcribeWavWithFallback(wavBuf, String(locale || 'ar'));
     res.json({
       text,
-      phrases: splitTranscriptIntoPhrases(text, 3),
+      phrases: splitTranscriptIntoPhrases(text, 4),
       engine,
     });
   } catch (err) {
@@ -724,8 +724,8 @@ app.post(
 
       const wavBase64 = wavBuf.toString('base64');
       const precisionSystemPrompt = isAr
-        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text (شريحة قصيرة من 1 إلى 3 كلمات فقط كحد أقصى — ممنوع 4 كلمات أو أكثر في شريحة واحدة أبداً).'
-        : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and return strictly a JSON Array containing: start (seconds), end (seconds), text (short readable phrase of strictly 1 to 3 words MAX — never 4 or more words).';
+        ? 'أنت خبير تفريغ صوتي عربي محترف. استمع بدقة متناهية إلى الصوت المرفق وفرّغ كل كلمة منطوقة أو مغناة كما هي تماماً بدون تأليف أو تخمين كلمات غير موجودة. صحّح الأخطاء الإملائية (مثل التاء المربوطة والهاء والهمزات)، وافهم اللهجات العربية (الشامية، المصرية، الخليجية، الفصحى). قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي. أعد النتيجة حصراً بصيغة JSON Array تحتوي على: start (بالثواني), end (بالثواني), text.'
+        : 'You are an expert audio transcriptionist. Listen carefully to the attached audio and transcribe every spoken or sung word verbatim without guessing or fabricating words. Fix spelling errors, understand Arabic dialects (Levantine, Egyptian, Gulf, MSA), and split sentences naturally into short phrases of 3 to 4 words aligned with natural speech pauses. Return strictly a JSON Array containing: start (seconds), end (seconds), text.';
       const dialectHint =
         dialect === 'lyrics'
           ? 'نوع الصوت: أغنية (كلمات أغنية)؛ فرّغ كل شطر مغنى بدقة فوق الموسيقى دون تأليف كلمات.'
@@ -755,12 +755,12 @@ app.post(
         ? `${precisionSystemPrompt} (المدة الكلية: ${pcm.duration.toFixed(2)} ثانية).
 ${dialectHint}${ctxLine}
 تعليمات التوقيت:
-- كل شريحة يجب أن تحتوي على 1 إلى 3 كلمات فقط كحد أقصى (ممنوع 4 كلمات أو أكثر في شريحة واحدة).
-- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية دون أي تأخير.
+- قسّم الجمل بشكل طبيعي إلى شرائح قصيرة تتكون كل شريحة من 3 إلى 4 كلمات متوافقة مع وقف الكلام الطبيعي.
+- طابِق start و end بالثواني والكسور العشرية بدقة متناهية مع لحظة النطق الفعلية لكل شريحة مباشرة من الصوت.
 - ممنوع البدء من 0.0 إذا كان هناك صمت أو مقدمة موسيقية.
-- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.35, "text": "اليوم راح نتعلم"}].${rangesHint}`
+- أعد النتيجة حصراً بصيغة JSON Array مثل [{"start": 0.45, "end": 1.85, "text": "اليوم راح نتعلم سر"}].${rangesHint}`
         : `${precisionSystemPrompt} (total duration: ${pcm.duration.toFixed(2)}s).${ctxLine}
-Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome back everyone"}]. Strictly 1 to 3 words MAX per caption.${rangesHint}`;
+Return strictly a JSON Array like [{"start": 0.45, "end": 1.85, "text": "Welcome back everyone today"}]. Split naturally into 3 to 4 word phrases matching natural speech pauses with accurate start/end timestamps.${rangesHint}`;
 
       const schema = {
         type: 'array',
@@ -809,35 +809,12 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
             const st = Math.max(0, Number(c?.start) || 0);
             const en = Math.min(pcm.duration, Math.max(0, Number(c?.end) || 0));
             if (!rawText || en <= st + 0.08) continue;
-            const words = rawText.split(/\s+/).filter(Boolean);
-            if (words.length <= 3) {
-              cleanCaps.push({ text: words.join(' '), start: st, end: en });
-            } else {
-              const count = Math.ceil(words.length / 3);
-              const base = Math.floor(words.length / count);
-              const rem = words.length % count;
-              const chunks: string[][] = [];
-              let wi = 0;
-              for (let i = 0; i < count; i++) {
-                const sz = base + (i < rem ? 1 : 0);
-                chunks.push(words.slice(wi, wi + sz));
-                wi += sz;
-              }
-              const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
-              const wSum = weights.reduce((a, b) => a + b, 0);
-              let tc = st;
-              chunks.forEach((ch, idx) => {
-                const isLast = idx === chunks.length - 1;
-                const dur = isLast ? en - tc : (weights[idx] / wSum) * (en - st);
-                const cEnd = isLast ? en : Math.min(en, Math.max(tc + 0.16, tc + dur - 0.02));
-                cleanCaps.push({
-                  text: ch.join(' '),
-                  start: Number(tc.toFixed(3)),
-                  end: Number(cEnd.toFixed(3)),
-                });
-                tc += dur;
-              });
-            }
+            // Preserve Gemini's exact spoken timestamps directly without manual re-splitting
+            cleanCaps.push({
+              text: rawText.replace(/\s+/g, ' '),
+              start: Number(st.toFixed(3)),
+              end: Number(en.toFixed(3)),
+            });
           }
           cleanCaps.sort((a, b) => a.start - b.start);
           const text =
@@ -849,7 +826,7 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
           res.json({
             text,
             captions: cleanCaps,
-            phrases: splitTranscriptIntoPhrases(text, 3),
+            phrases: splitTranscriptIntoPhrases(text, 4),
             duration: pcm.duration,
             silences: pcm.silences,
             speechRanges: pcm.speechRanges,
@@ -870,7 +847,7 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
       res.json({
         text,
         captions: [],
-        phrases: splitTranscriptIntoPhrases(text, 3),
+        phrases: splitTranscriptIntoPhrases(text, 4),
         duration: pcm.duration,
         silences: pcm.silences,
         speechRanges: pcm.speechRanges,

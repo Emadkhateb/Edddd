@@ -78,6 +78,8 @@ export interface AutoEditFeatures {
   captionSfxVolume?: number;
   captionSfxTrigger?: 'line' | 'word';
   wordPopAutoZoom?: boolean;
+  editorialNewsMode?: boolean;
+  editorialSpeakerName?: string;
 }
 
 export interface AutoEditPlan {
@@ -214,6 +216,8 @@ export function AiAutoEditModal({
     captionSfxVolume: 1.0,
     captionSfxTrigger: 'line',
     wordPopAutoZoom: false,
+    editorialNewsMode: false,
+    editorialSpeakerName: '',
   });
 
   const [listening, setListening] = useState(false);
@@ -246,6 +250,8 @@ export function AiAutoEditModal({
       addCtaCard: preset.config.addCtaCard,
       captionStyle: preset.config.captionStyle,
       captionHighlight: preset.config.captionHighlight,
+      wordPopAutoZoom: preset.config.captionStyle === 'word-pop',
+      editorialNewsMode: Boolean(preset.config.editorialNewsMode),
     }));
   };
 
@@ -1178,7 +1184,11 @@ ${
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      setFeatures((prev) => ({ ...prev, captionStyle: 'auto' }))
+                      setFeatures((prev) => ({
+                        ...prev,
+                        captionStyle: 'auto',
+                        editorialNewsMode: false,
+                      }))
                     }
                     className={`h-8 px-2.5 rounded-xl border font-semibold transition-colors ${
                       (features.captionStyle || 'auto') === 'auto'
@@ -1202,8 +1212,17 @@ ${
                             ...prev,
                             captionStyle: st.id,
                             captionHighlight: st.defaultHighlight,
+                            editorialNewsMode: st.id === 'editorial-news',
                             ...(st.id === 'word-pop'
                               ? { wordByWord: true, wordPopAutoZoom: true }
+                              : {}),
+                            ...(st.id === 'editorial-news'
+                              ? {
+                                  wordByWord: false,
+                                  wordPopAutoZoom: false,
+                                  autoTransitionSfx: true,
+                                  autoMusic: true,
+                                }
                               : {}),
                           }))
                         }
@@ -1284,6 +1303,49 @@ ${
                     {features.wordPopAutoZoom ? (isAr ? 'مفعّل' : 'ON') : isAr ? 'تفعيل' : 'Enable'}
                   </span>
                 </button>
+
+                {(features.captionStyle === 'editorial-news' || features.editorialNewsMode) && (
+                  <div className="mt-2 p-3 rounded-xl bg-[#13151D] border border-[#EF4444]/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-white flex items-center gap-1.5">
+                        <Mic className="w-3.5 h-3.5 text-[#EF4444]" />
+                        <span>
+                          {isAr
+                            ? 'إعدادات القالب الإخباري والوثائقي'
+                            : 'Editorial News Style Setup'}
+                        </span>
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="text-[10px] font-mono text-[#38BDF8] font-bold"
+                      >
+                        1.0→1.06 · 12%
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={features.editorialSpeakerName || ''}
+                      disabled={busy}
+                      onChange={(e) =>
+                        setFeatures((prev) => ({
+                          ...prev,
+                          editorialSpeakerName: e.target.value,
+                        }))
+                      }
+                      placeholder={
+                        isAr
+                          ? 'اسم المتحدث للشارة السفلية (اختياري)'
+                          : 'Speaker name for lower-third badge (optional)'
+                      }
+                      className="w-full h-9 px-3 rounded-lg bg-[#090A0F] border border-white/10 text-xs text-white placeholder-[#7C8497] focus:outline-none focus:border-[#38BDF8]"
+                    />
+                    <p className="text-[10px] text-[#98A0B3] leading-relaxed">
+                      {isAr
+                        ? 'يشمل تلقائياً: زووم هادئ (1.0→1.06)، موسيقى وثائقية 12% مع خفض ذكي وقت الكلام، مؤثر هواء ناعم 25% مع البطاقات والانتقالات، وترجمة ذكية (أبيض / أحمر / سماوي).'
+                        : 'Automatically applies slow zoom (1.0→1.06), 12% auto-ducked documentary music, 25% soft whoosh SFX, and white/red/sky-blue smart captions.'}
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Caption Motion SFX Controls */}

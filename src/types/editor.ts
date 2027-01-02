@@ -83,6 +83,7 @@ export type SpeedRampId =
 
 export type CaptionStyleId =
   | 'word-pop'
+  | 'editorial-news'
   | 'bold-pop'
   | 'neon-green'
   | 'modern-pill'
@@ -331,6 +332,24 @@ export interface ProjectSnapshot {
   project: ProjectState;
 }
 
+export interface FloatingPipCard {
+  id: string;
+  imageUrl: string;
+  mediaId?: string;
+  name: string;
+  start: number;
+  end: number;
+  borderRadius?: number; // px relative to 720p ref, default 22 (rounded-2xl look)
+}
+
+export interface SpeakerLowerThird {
+  enabled: boolean;
+  name: string;
+  role?: string;
+  start: number;
+  end: number;
+}
+
 export interface ProjectState {
   id?: string;
   title: string;
@@ -346,6 +365,10 @@ export interface ProjectState {
   secondaryVideoVisible?: boolean;
   captionSfx?: CaptionSfxSettings;
   wordPopAutoZoom?: boolean;
+  editorialSlowZoom?: boolean;
+  editorialDucking?: boolean;
+  floatingCards?: FloatingPipCard[];
+  speakerBadge?: SpeakerLowerThird;
   sfxEvents?: TimelineSfxEvent[];
   motionGraphics?: MotionGraphicItem[];
   markers: TimelineMarker[];

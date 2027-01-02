@@ -3,6 +3,7 @@ import { ASPECT_RATIOS } from '../data/presets';
 import { AudioTrackState, ProjectState, VideoClip } from '../types/editor';
 import { computeCanvasDimensions, getProjectDuration, renderProjectFrame } from './canvasRenderer';
 import { resolveCaptionSfxCue, triggerCaptionSfx } from './captionSfx';
+import { getEditorialDuckedMusicVolume } from './editorialNews';
 import { ensureVideoElementLoaded, resolveClipSourceUrl } from './projectMediaStore';
 import { triggerLibrarySfx } from './sfxLibrary';
 
@@ -201,7 +202,8 @@ function scheduleTrackWithFades(
   offlineCtx: OfflineAudioContext,
   buffer: AudioBuffer,
   track: AudioTrackState,
-  totalDur: number
+  totalDur: number,
+  duckingProject?: ProjectState
 ) {
   const start = Math.max(0, track.start);
   const dur = Math.min(totalDur - start, Math.max(0.1, track.duration || buffer.duration));
@@ -214,16 +216,33 @@ function scheduleTrackWithFades(
   const fadeIn = Math.max(0, Math.min(track.fadeIn || 0, dur * 0.5));
   const fadeOut = Math.max(0, Math.min(track.fadeOut || 0, dur * 0.5));
 
-  if (fadeIn > 0.01) {
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(vol, start + fadeIn);
+  if (duckingProject?.editorialDucking && duckingProject.captions.length > 0) {
+    const step = 0.25;
+    const endT = start + dur;
+    gain.gain.setValueAtTime(fadeIn > 0.01 ? 0.0001 : getEditorialDuckedMusicVolume(vol, duckingProject.captions, start), start);
+    for (let t = start + step; t <= endT; t += step) {
+      const elapsed = t - start;
+      const remain = endT - t;
+      const fIn = fadeIn > 0.01 ? Math.min(1, elapsed / fadeIn) : 1;
+      const fOut = fadeOut > 0.01 ? Math.min(1, remain / fadeOut) : 1;
+      const ducked = getEditorialDuckedMusicVolume(vol, duckingProject.captions, t);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0001, ducked * Math.min(fIn, fOut)), t);
+    }
+    if (fadeOut > 0.01) {
+      gain.gain.linearRampToValueAtTime(0.0001, endT);
+    }
   } else {
-    gain.gain.setValueAtTime(vol, start);
-  }
-  if (fadeOut > 0.01) {
-    const fadeStart = Math.max(start + fadeIn, start + dur - fadeOut);
-    gain.gain.setValueAtTime(vol, fadeStart);
-    gain.gain.linearRampToValueAtTime(0.0001, start + dur);
+    if (fadeIn > 0.01) {
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(vol, start + fadeIn);
+    } else {
+      gain.gain.setValueAtTime(vol, start);
+    }
+    if (fadeOut > 0.01) {
+      const fadeStart = Math.max(start + fadeIn, start + dur - fadeOut);
+      gain.gain.setValueAtTime(vol, fadeStart);
+      gain.gain.linearRampToValueAtTime(0.0001, start + dur);
+    }
   }
 
   src.connect(gain);
@@ -314,7 +333,7 @@ async function renderProjectAudioOffline(
   }
   if (audio2Active && audio2?.src) {
     const buf = decoded.get(audio2.src);
-    if (buf) scheduleTrackWithFades(offlineCtx, buf, audio2, totalDur);
+    if (buf) scheduleTrackWithFades(offlineCtx, buf, audio2, totalDur, project);
   }
 
   // Schedule Caption SFX, SFX Library events, and Motion Graphics SFX at exact timeline timestamps
@@ -582,6 +601,26 @@ export async function tryExportTimelineMP4(
       }
       exportMap.set(clip.id, vid);
       exportMap.set(resolvedSrc, vid);
+    }
+
+    // Preload Floating PiP Card images for Editorial News Style
+    for (const card of exportProject.floatingCards || []) {
+      if (!card.imageUrl) continue;
+      const existingCard = mediaMap.get(card.imageUrl) || (card.mediaId ? mediaMap.get(card.mediaId) : undefined);
+      if (existingCard) {
+        exportMap.set(card.imageUrl, existingCard);
+        if (card.mediaId) exportMap.set(card.mediaId, existingCard);
+      } else {
+        const img = new Image();
+        applyCrossOrigin(img, card.imageUrl);
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = card.imageUrl;
+        });
+        exportMap.set(card.imageUrl, img);
+        if (card.mediaId) exportMap.set(card.mediaId, img);
+      }
     }
 
     // 2) Configure H.264 encoder

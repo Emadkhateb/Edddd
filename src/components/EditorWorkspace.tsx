@@ -30,6 +30,7 @@ import {
   CaptionSfxSettings,
   CaptionSfxType,
   CaptionStyleId,
+  FloatingPipCard,
   InspectorTab,
   Locale,
   MediaAsset,
@@ -37,6 +38,7 @@ import {
   MotionTemplateId,
   ProjectState,
   SafeZoneMode,
+  SpeakerLowerThird,
   TextAnimationId,
   TimelineSfxEvent,
   TransitionType,
@@ -45,6 +47,7 @@ import {
 import { AudioBottomSheet } from './AudioBottomSheet';
 import { CaptionQuickEditSheet } from './CaptionQuickEditSheet';
 import { CaptionsBottomSheet } from './CaptionsBottomSheet';
+import { EditorialNewsSheet } from './EditorialNewsSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
 import { MotionTemplatesSheet } from './MotionTemplatesSheet';
@@ -78,6 +81,7 @@ interface EditorWorkspaceProps {
   assets: MediaAsset[];
   inspectorTab: InspectorTab;
   autoOpenSheetNonce?: number;
+  autoOpenEditorialNonce?: number;
   renderTick: number;
   snapEnabled: boolean;
   zoom: number;
@@ -116,6 +120,13 @@ interface EditorWorkspaceProps {
     extra?: Partial<CaptionItem>
   ) => void;
   onToggleWordPopAutoZoom?: (enabled: boolean) => void;
+  onApplyEditorialNewsSuite?: (speakerName?: string) => void;
+  onToggleEditorialSlowZoom?: (enabled: boolean) => void;
+  onToggleEditorialDucking?: (enabled: boolean) => void;
+  onAddFloatingCard?: (file: File) => void;
+  onUpdateFloatingCard?: (id: string, patch: Partial<FloatingPipCard>) => void;
+  onDeleteFloatingCard?: (id: string) => void;
+  onUpdateSpeakerBadge?: (patch: Partial<SpeakerLowerThird>) => void;
   onUpdateCaptionSfx?: (
     patch: Partial<CaptionSfxSettings>,
     applyAllLines?: boolean
@@ -245,6 +256,7 @@ export function EditorWorkspace({
   assets,
   inspectorTab,
   autoOpenSheetNonce = 0,
+  autoOpenEditorialNonce = 0,
   renderTick,
   snapEnabled,
   zoom,
@@ -278,6 +290,13 @@ export function EditorWorkspace({
   onUpdateAllCaptions,
   onApplyCaptionTemplateAll,
   onToggleWordPopAutoZoom,
+  onApplyEditorialNewsSuite,
+  onToggleEditorialSlowZoom,
+  onToggleEditorialDucking,
+  onAddFloatingCard,
+  onUpdateFloatingCard,
+  onDeleteFloatingCard,
+  onUpdateSpeakerBadge,
   onUpdateCaptionSfx,
   onProofreadCaptions,
   onDeleteCaption,
@@ -353,6 +372,7 @@ export function EditorWorkspace({
   const [motionSheetOpen, setMotionSheetOpen] = useState(false);
   const [transitionsSheetOpen, setTransitionsSheetOpen] = useState(false);
   const [motionZoomSheetOpen, setMotionZoomSheetOpen] = useState(false);
+  const [editorialSheetOpen, setEditorialSheetOpen] = useState(false);
   const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
   const [singleClipPromptOpen, setSingleClipPromptOpen] = useState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
@@ -499,9 +519,23 @@ export function EditorWorkspace({
       setTransitionsSheetOpen(false);
       setAudioSheetOpen(false);
       setProTimelineOpen(false);
+      setEditorialSheetOpen(false);
       setSheetOpen(true);
     }
   }, [autoOpenSheetNonce]);
+
+  useEffect(() => {
+    if (autoOpenEditorialNonce > 0) {
+      setSheetOpen(false);
+      setCaptionsSheetOpen(false);
+      setTextSheetOpen(false);
+      setMotionSheetOpen(false);
+      setTransitionsSheetOpen(false);
+      setAudioSheetOpen(false);
+      setProTimelineOpen(false);
+      setEditorialSheetOpen(true);
+    }
+  }, [autoOpenEditorialNonce]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -2571,6 +2605,10 @@ export function EditorWorkspace({
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
         wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
         onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}
+        onOpenEditorialNews={() => {
+          setCaptionsSheetOpen(false);
+          setEditorialSheetOpen(true);
+        }}
       />
 
       {/* Per-Caption Quick Edit Card (Text + 12 Templates + 8 SFX / Mute + Single vs All) */}
@@ -2697,6 +2735,31 @@ export function EditorWorkspace({
         onOpenMotionTemplates={openMotionSheet}
         wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
         onToggleWordPopAutoZoom={onToggleWordPopAutoZoom}
+        onOpenEditorialNews={() => {
+          setTextSheetOpen(false);
+          setEditorialSheetOpen(true);
+        }}
+      />
+
+      {/* Slide-Up Editorial News Style Controls (Slow Zoom, Auto-Ducking, Floating PiP Cards, Speaker Badge) */}
+      <EditorialNewsSheet
+        open={editorialSheetOpen}
+        locale={locale}
+        currentTime={currentTime}
+        duration={duration}
+        editorialSlowZoom={Boolean(project.editorialSlowZoom)}
+        editorialDucking={Boolean(project.editorialDucking)}
+        floatingCards={project.floatingCards || []}
+        speakerBadge={project.speakerBadge}
+        onClose={() => setEditorialSheetOpen(false)}
+        onApplyFullSuite={() => onApplyEditorialNewsSuite?.(project.speakerBadge?.name)}
+        onToggleSlowZoom={(enabled) => onToggleEditorialSlowZoom?.(enabled)}
+        onToggleDucking={(enabled) => onToggleEditorialDucking?.(enabled)}
+        onAddFloatingCard={(file) => onAddFloatingCard?.(file)}
+        onUpdateFloatingCard={(id, patch) => onUpdateFloatingCard?.(id, patch)}
+        onDeleteFloatingCard={(id) => onDeleteFloatingCard?.(id)}
+        onUpdateSpeakerBadge={(patch) => onUpdateSpeakerBadge?.(patch)}
+        onSeek={onSeek}
       />
 
       {/* Slide-Up Ready-Made Motion Graphics Templates Bottom Sheet */}
