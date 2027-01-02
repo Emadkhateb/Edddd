@@ -100,7 +100,21 @@ function getPreviewCtx(): AudioContext | null {
 }
 
 /**
- * Suspends and closes the shared preview AudioContext to free audio hardware resources on mobile.
+ * Suspends the shared preview AudioContext WITHOUT closing it (used on pause or text selection).
+ */
+export function suspendSfxPreviewCtx(): void {
+  if (!sharedSfxCtx) return;
+  try {
+    if (sharedSfxCtx.state === 'running') {
+      sharedSfxCtx.suspend().catch(() => undefined);
+    }
+  } catch {
+    // ignore suspend errors
+  }
+}
+
+/**
+ * Closes the shared preview AudioContext strictly when leaving the editor or resetting a project.
  */
 export function closeSfxPreviewCtx(): void {
   if (!sharedSfxCtx) return;
@@ -122,10 +136,14 @@ export function closeSfxPreviewCtx(): void {
   }
 }
 
-export function resumeSfxPreviewCtx(): void {
+export async function resumeSfxPreviewCtx(): Promise<void> {
   const ctx = getPreviewCtx();
   if (ctx && ctx.state === 'suspended') {
-    ctx.resume().catch(() => undefined);
+    try {
+      await ctx.resume();
+    } catch {
+      // ignore resume errors
+    }
   }
 }
 

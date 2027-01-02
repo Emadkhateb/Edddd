@@ -159,12 +159,14 @@ export function resolveClipSourceUrl(
  * Pause any registered HTMLVideoElement decoders safely WITHOUT detaching `src`
  * or clearing decoded URLs so the project always resumes cleanly with video intact.
  */
-export function pauseRegisteredVideos(): void {
+export function pauseRegisteredVideos(mute = false): void {
   entriesById.forEach((entry) => {
     if (entry.element instanceof HTMLMediaElement) {
       try {
         entry.element.pause();
-        entry.element.muted = true;
+        if (mute) {
+          entry.element.muted = true;
+        }
       } catch {
         // ignore pause errors
       }

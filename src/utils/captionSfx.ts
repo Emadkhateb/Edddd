@@ -19,7 +19,21 @@ function getPreviewAudioContext(): AudioContext | null {
 }
 
 /**
- * Closes the shared caption SFX AudioContext to release audio resources when leaving the editor.
+ * Suspends the shared caption SFX AudioContext WITHOUT destroying it (used when pausing or editing captions).
+ */
+export function suspendCaptionSfxCtx(): void {
+  if (!sharedPreviewCtx) return;
+  try {
+    if (sharedPreviewCtx.state === 'running') {
+      sharedPreviewCtx.suspend().catch(() => undefined);
+    }
+  } catch {
+    // ignore suspend errors
+  }
+}
+
+/**
+ * Closes the shared caption SFX AudioContext strictly when leaving the editor or resetting a project.
  */
 export function closeCaptionSfxCtx(): void {
   if (!sharedPreviewCtx) return;
@@ -37,10 +51,14 @@ export function closeCaptionSfxCtx(): void {
   }
 }
 
-export function resumeCaptionSfxCtx(): void {
+export async function resumeCaptionSfxCtx(): Promise<void> {
   const ctx = getPreviewAudioContext();
   if (ctx && ctx.state === 'suspended') {
-    ctx.resume().catch(() => undefined);
+    try {
+      await ctx.resume();
+    } catch {
+      // ignore resume errors
+    }
   }
 }
 
