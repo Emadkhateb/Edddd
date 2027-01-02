@@ -10,6 +10,11 @@ import { CAPTION_STYLES, getColorFilterPreset, mapLutToColorFilter } from '../da
 import { ArabicTextTemplate, getTextTemplateById } from '../data/textTemplates';
 import { drawMotionGraphics } from './motionGraphicsRenderer';
 import { classifyEditorialPhraseWords, normalizeEditorialNumbersInText } from './editorialNews';
+import {
+  getLatestMasterVideo,
+  resolveClipMediaEntry,
+  resolveClipSourceUrl,
+} from './projectMediaStore';
 
 export interface RenderOptions {
   showSafeZone?: boolean;
@@ -499,11 +504,16 @@ function drawTransformedMedia(
     if (!fastPlayback) {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
       ctx.shadowBlur = 28;
-    } else {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-      ctx.fillRect(-drawW / 2 - 2, -drawH / 2 - 2, drawW + 4, drawH + 4);
     }
-    ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+    try {
+      ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+    } catch {
+      try {
+        ctx.drawImage(media, 0, 0, w, h);
+      } catch {
+        // ignore
+      }
+    }
     ctx.restore();
     return;
   }
@@ -526,7 +536,15 @@ function drawTransformedMedia(
     ctx.rotate((rotDeg * Math.PI) / 180);
   }
   ctx.scale(scale, scale);
-  ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+  try {
+    ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+  } catch {
+    try {
+      ctx.drawImage(media, 0, 0, w, h);
+    } catch {
+      // ignore
+    }
+  }
   ctx.restore();
 }
 
@@ -606,8 +624,7 @@ function renderClipToOffscreen(
 
   oCtx.save();
   oCtx.filter = 'none';
-  oCtx.fillStyle = '#090A0F';
-  oCtx.fillRect(0, 0, w, h);
+  oCtx.clearRect(0, 0, w, h);
 
   const progress = getClipProgress(clip, timelineTime);
 
@@ -1780,7 +1797,10 @@ function drawCaptions(
       (cap.style as string) === 'alarabiya-news' ||
       cap.textTemplateId === 'cap-editorial-news-style';
     const normX = Math.max(0.08, Math.min(0.92, (cap.positionX ?? 50) / 100));
-    const normY = Math.max(0.08, Math.min(0.9, (cap.positionY ?? (isEditorialCap ? 23 : 84)) / 100));
+    const normY = Math.max(
+      0.08,
+      Math.min(0.9, (cap.positionY !== undefined ? cap.positionY : isEditorialCap ? 23 : 78) / 100)
+    );
     const anchorX = normX * w;
     const anchorY = normY * h;
     const isRtl = /[\u0600-\u06FF]/.test(cap.text);
@@ -2411,11 +2431,64 @@ function drawFramePass(
   const activeClip = currentIdx >= 0 ? sorted[currentIdx] : null;
 
   if (activeClip) {
-    const media =
+    let media =
       mediaMap.get(activeClip.id) ||
       mediaMap.get(activeClip.src) ||
       (activeClip.sourceUrl ? mediaMap.get(activeClip.sourceUrl) : undefined) ||
       (activeClip.mediaId ? mediaMap.get(activeClip.mediaId) : undefined);
+
+    // Self-heal media element from projectMediaStore if missing or detached
+    if (!media) {
+      const mediaEntry = resolveClipMediaEntry(activeClip) || getLatestMasterVideo();
+      if (mediaEntry?.element) {
+        media = mediaEntry.element;
+      } else if (mediaEntry?.blobUrl || activeClip.src) {
+        const fallbackSrc = mediaEntry?.blobUrl || activeClip.src;
+        if (activeClip.kind === 'video') {
+          const vid = document.createElement('video');
+          if (!fallbackSrc.startsWith('data:')) vid.crossOrigin = 'anonymous';
+          vid.playsInline = true;
+          vid.preload = 'auto';
+          vid.src = fallbackSrc;
+          media = vid;
+        } else {
+          const img = new Image();
+          img.src = fallbackSrc;
+          media = img;
+        }
+      }
+      if (media) {
+        mediaMap.set(activeClip.id, media);
+        if (activeClip.src) mediaMap.set(activeClip.src, media);
+        if (activeClip.mediaId) mediaMap.set(activeClip.mediaId, media);
+      }
+    }
+
+    // Verify video element source and keep playing state synchronized
+    if (media instanceof HTMLVideoElement) {
+      const masterVid = getLatestMasterVideo();
+      const resolvedClipSrc =
+        resolveClipSourceUrl(activeClip) ||
+        activeClip.src ||
+        masterVid?.blobUrl ||
+        '';
+
+      const currentSrcAttr = media.getAttribute('src') || '';
+      if ((!currentSrcAttr || !media.src || media.error) && resolvedClipSrc) {
+        if (!resolvedClipSrc.startsWith('data:')) media.crossOrigin = 'anonymous';
+        media.playsInline = true;
+        media.preload = 'auto';
+        media.src = resolvedClipSrc;
+        try {
+          media.load();
+        } catch {}
+      }
+
+      if (fastPlayback && media.paused && !media.ended) {
+        media.play().catch(() => {});
+      }
+    }
+
     if (!media) {
       ctx.fillStyle = '#141921';
       ctx.fillRect(0, 0, w, h);

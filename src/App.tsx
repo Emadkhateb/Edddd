@@ -1670,6 +1670,7 @@ export default function App() {
                   // ignore load error
                 }
               }
+              safePlayVideo(resolvedClipSrc, vid);
               return;
             }
             const explicitSeek = pendingSeekRef.current;
@@ -1877,6 +1878,7 @@ export default function App() {
       if (vid.readyState >= 2) {
         startVideoPlay();
       } else if (resolvedSrc) {
+        startVideoPlay();
         void ensureVideoElementLoaded(vid, resolvedSrc, 4500).then((loaded) => {
           if (loaded) startVideoPlay();
         });

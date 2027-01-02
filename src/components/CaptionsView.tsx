@@ -590,7 +590,7 @@ export function CaptionsView({
 
         {/* Full Caption Vertical Position Control Card */}
         {sorted.length > 0 && (() => {
-          const activePosY = Math.max(10, Math.min(90, Math.round(primaryCaption?.positionY ?? 80)));
+          const activePosY = Math.max(10, Math.min(90, Math.round(primaryCaption?.positionY ?? 78)));
           const applyPosY = (nextY: number) => {
             const clamped = Math.max(10, Math.min(90, Math.round(nextY)));
             if (posScope === 'single' && primaryCaption) {
@@ -644,7 +644,7 @@ export function CaptionsView({
                 {[
                   { id: 'top', labelAr: '⬆️ أعلى الفيديو', labelEn: '⬆️ Top', y: 18 },
                   { id: 'mid', labelAr: '⏺️ منتصف الفيديو', labelEn: '⏺️ Middle', y: 50 },
-                  { id: 'bottom', labelAr: '⬇️ أسفل الفيديو', labelEn: '⬇️ Bottom', y: 80 },
+                  { id: 'bottom', labelAr: '⬇️ أسفل الفيديو', labelEn: '⬇️ Bottom', y: 78 },
                 ].map((pos) => {
                   const isNear = Math.abs(activePosY - pos.y) <= 8;
                   return (
