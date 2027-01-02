@@ -256,6 +256,17 @@ export interface MotionSettings {
   motionIntensity?: number; // 0.4 to 1.6 (default 1.0)
 }
 
+export type ColorFilterId =
+  | 'natural'
+  | 'cinematic'
+  | 'warm'
+  | 'vibrant'
+  | 'dramatic'
+  | 'cool'
+  | 'vintage'
+  | 'luxury-gold'
+  | 'bw';
+
 export interface VideoClip {
   id: string;
   assetId: string;
@@ -273,6 +284,7 @@ export interface VideoClip {
   transitionIn: TransitionType;
   transitionDuration: number; // 0.2 to 2.0
   grade: ColorGrade;
+  colorFilter?: ColorFilterId; // Active fast cinematic filter preset (preview + export)
   chromaKey: ChromaKeySettings;
   motion: MotionSettings;
   volume: number; // 0 to 1

@@ -14,6 +14,8 @@ import {
   MOTION_TEMPLATE_CATEGORIES,
   MotionTemplateDef,
 } from '../utils/motionGraphicsRenderer';
+import { AI_EDIT_PRESETS, AiEditPreset } from '../data/aiPresets';
+import { AiPresetGallery } from './AiPresetGallery';
 
 export interface MotionTemplatesSheetProps {
   open: boolean;
@@ -32,6 +34,7 @@ export interface MotionTemplatesSheetProps {
   }) => void;
   onDeleteMotionGraphic: (id: string) => void;
   onSeek: (time: number) => void;
+  onSelectAiPreset?: (preset: AiEditPreset) => void;
 }
 
 const DURATION_OPTIONS = [2.0, 3.0, 4.0, 5.0];
@@ -287,8 +290,12 @@ export function MotionTemplatesSheet({
   onAddMotionGraphic,
   onDeleteMotionGraphic,
   onSeek,
+  onSelectAiPreset,
 }: MotionTemplatesSheetProps) {
   const isAr = locale === 'ar';
+  const [panelMode, setPanelMode] = useState<'presets' | 'motion'>(
+    onSelectAiPreset ? 'presets' : 'motion'
+  );
   const [category, setCategory] = useState<MotionTemplateCategoryId>('all');
   const [editingTemplate, setEditingTemplate] = useState<MotionTemplateDef | null>(null);
   const [draftText, setDraftText] = useState('');
@@ -368,18 +375,26 @@ export function MotionTemplatesSheet({
             <h2 className="text-[15px] font-extrabold text-white leading-tight truncate">
               {editingTemplate
                 ? editingTemplate.nameAr
-                : isAr
-                  ? 'قوالب موشن جرافيكس جاهزة'
-                  : 'Motion Graphics Templates'}
+                : panelMode === 'presets'
+                  ? isAr
+                    ? `مكتبة قوالب المونتاج (${AI_EDIT_PRESETS.length})`
+                    : `Pro Video Templates (${AI_EDIT_PRESETS.length})`
+                  : isAr
+                    ? 'قوالب موشن جرافيكس جاهزة'
+                    : 'Motion Graphics Templates'}
             </h2>
             <p className="text-[11px] text-[#98A0B3] truncate mt-0.5">
               {editingTemplate
                 ? isAr
                   ? 'عدّل النص واللون ثم أضفه عند موضع المؤشر'
                   : 'Customize text & color, then insert at playhead'
-                : isAr
-                  ? 'اختر قالباً، وعدّل النص واللون مجاناً'
-                  : 'Pick a template and customize text & color'}
+                : panelMode === 'presets'
+                  ? isAr
+                    ? 'ابحث واختر قالباً متكاملاً (ترجمة + حركة + لون + انتقالات + موسيقى)'
+                    : 'Search & apply complete templates (captions, motion, color, transitions & music)'
+                  : isAr
+                    ? 'اختر قالباً، وعدّل النص واللون مجاناً'
+                    : 'Pick a template and customize text & color'}
             </p>
           </div>
         </div>
@@ -562,9 +577,60 @@ export function MotionTemplatesSheet({
             <span>{isAr ? 'أضف إلى الفيديو' : 'Add to Video'}</span>
           </button>
         </div>
+      ) : panelMode === 'presets' && onSelectAiPreset ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Switcher Tabs: 60 Pro Templates vs Motion Graphics */}
+          <div className="shrink-0 px-4 pt-2.5 pb-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPanelMode('presets')}
+              className="flex-1 h-9 rounded-xl bg-[#E2C275] text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+            >
+              {isAr
+                ? `قوالب المونتاج والترجمة (${AI_EDIT_PRESETS.length})`
+                : `Pro Templates (${AI_EDIT_PRESETS.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelMode('motion')}
+              className="flex-1 h-9 rounded-xl bg-[#181B24] border border-white/10 text-[#C5CBD9] hover:text-white text-xs font-bold transition-colors whitespace-nowrap"
+            >
+              {isAr ? 'موشن جرافيكس وعناوين' : 'Motion Graphics'}
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 pb-5">
+            <AiPresetGallery
+              locale={locale}
+              onSelectPreset={(preset) => {
+                onSelectAiPreset(preset);
+                onClose();
+              }}
+            />
+          </div>
+        </div>
       ) : (
         /* Grid Gallery View */
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {onSelectAiPreset && (
+            <div className="shrink-0 px-4 pt-2.5 pb-1 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPanelMode('presets')}
+                className="flex-1 h-9 rounded-xl bg-[#181B24] border border-white/10 text-[#C5CBD9] hover:text-white text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                {isAr
+                  ? `قوالب المونتاج والترجمة (${AI_EDIT_PRESETS.length})`
+                  : `Pro Templates (${AI_EDIT_PRESETS.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanelMode('motion')}
+                className="flex-1 h-9 rounded-xl bg-[#E2C275] text-[#090A0F] text-xs font-extrabold transition-colors whitespace-nowrap"
+              >
+                {isAr ? 'موشن جرافيكس وعناوين' : 'Motion Graphics'}
+              </button>
+            </div>
+          )}
           {/* Horizontal Filter Chips */}
           <div className="shrink-0 px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {MOTION_TEMPLATE_CATEGORIES.map((cat) => {

@@ -29,6 +29,8 @@ import {
   SAMPLE_MEDIA_ASSETS,
   UI_COPY,
   createInitialProject,
+  getColorFilterPreset,
+  mapLutToColorFilter,
 } from './data/presets';
 import {
   AspectRatio,
@@ -37,6 +39,7 @@ import {
   CaptionSfxSettings,
   CaptionSfxType,
   CaptionStyleId,
+  ColorFilterId,
   ColorGrade,
   FloatingPipCard,
   InspectorTab,
@@ -574,6 +577,54 @@ export default function App() {
     }
   }, []);
 
+  // Immediately stop playback and pause all video/audio elements (e.g., when opening text edit sheet)
+  const pausePlaybackNow = useCallback(() => {
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    pendingSeekRef.current = false;
+    rafGenerationRef.current += 1;
+    if (playbackRafRef.current !== null) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
+    try {
+      synthRef.current.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      if (audioElRef.current) audioElRef.current.pause();
+    } catch {
+      // ignore
+    }
+    try {
+      if (audio2ElRef.current) audio2ElRef.current.pause();
+    } catch {
+      // ignore
+    }
+    closeSfxPreviewCtx();
+    closeCaptionSfxCtx();
+    mediaMapRef.current.forEach((media) => {
+      if (media instanceof HTMLVideoElement) {
+        try {
+          media.pause();
+        } catch {
+          // ignore
+        }
+      }
+    });
+    pauseRegisteredVideos();
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('video, audio').forEach((node) => {
+        try {
+          (node as HTMLMediaElement).pause();
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }, []);
+
   const resetEditorToCleanProject = useCallback(
     (opts?: {
       title?: string;
@@ -890,6 +941,7 @@ export default function App() {
             transitionIn: 'none',
             transitionDuration: 0.45,
             grade: { ...DEFAULT_GRADE },
+            colorFilter: 'natural' as ColorFilterId,
             chromaKey: { ...DEFAULT_CHROMA },
             motion: { ...DEFAULT_MOTION },
             volume: 1,
@@ -2461,16 +2513,54 @@ export default function App() {
   const handleAutoColor = useCallback(() => {
     if (!selectedClip || !canvasRef.current) return;
     const autoPatch = computeAutoColorBalance(canvasRef.current);
+    const cinePreset = getColorFilterPreset('cinematic');
     commitProject((prev) => ({
       ...prev,
       clips: prev.clips.map((c) =>
-        c.id === selectedClip.id ? { ...c, grade: { ...c.grade, ...autoPatch, lutId: 'custom' } } : c
+        c.id === selectedClip.id
+          ? {
+              ...c,
+              colorFilter: 'cinematic',
+              grade: {
+                ...c.grade,
+                ...cinePreset.values,
+                ...autoPatch,
+                contrast: Math.max(18, autoPatch.contrast ?? 18),
+                saturation: Math.max(20, autoPatch.saturation ?? 20),
+                lutId: 'cinema-amber',
+              },
+            }
+          : c
       ),
     }));
     showToast(
-      locale === 'ar' ? 'تمت الموازنة اللونية التلقائية للقطة' : 'Applied auto color balance'
+      locale === 'ar'
+        ? 'تم تطبيق تنسيق الألوان السينمائي تلقائياً'
+        : 'Applied cinematic auto color grade'
     );
   }, [selectedClip, commitProject, locale, showToast]);
+
+  const handleApplyColorFilter = useCallback(
+    (filterId: ColorFilterId, applyAll = true) => {
+      const preset = getColorFilterPreset(filterId);
+      commitProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) => {
+          if (!applyAll && selectedClip && c.id !== selectedClip.id) return c;
+          return {
+            ...c,
+            colorFilter: filterId,
+            grade: {
+              ...DEFAULT_GRADE,
+              ...preset.values,
+              lutId: preset.lutId,
+            },
+          };
+        }),
+      }));
+    },
+    [commitProject, selectedClip]
+  );
 
   // Capture clean current frame (JPEG base64) for AI Smart Color Director
   const handleCaptureFrameBase64 = useCallback((): string | null => {
@@ -2808,14 +2898,24 @@ export default function App() {
           edit?.transitionIn && edit.transitionIn !== 'none' && validTransitions.includes(edit.transitionIn)
             ? edit.transitionIn
             : null;
+        const preferredTr =
+          features.transitionStyle &&
+          features.transitionStyle !== 'none' &&
+          validTransitions.includes(features.transitionStyle)
+            ? features.transitionStyle
+            : null;
         const transitionIn: TransitionType = isEditorialNews
           ? idx === 0
             ? 'none'
-            : editorialTransitions[(idx - 1) % editorialTransitions.length]
+            : idx === 1 && preferredTr
+              ? preferredTr
+              : editorialTransitions[(idx - 1) % editorialTransitions.length]
           : features.autoTransitions && idx > 0
-            ? idx === 1 && aiTransition
-              ? aiTransition
-              : crispTransitions[idx % crispTransitions.length]
+            ? preferredTr && (idx % 2 === 1 || idx === 1)
+              ? preferredTr
+              : idx === 1 && aiTransition
+                ? aiTransition
+                : crispTransitions[idx % crispTransitions.length]
             : idx === 0
               ? 'none'
               : clip.transitionIn;
@@ -2898,23 +2998,39 @@ export default function App() {
             ? LUT_PRESETS.find((l) => l.id === features.colorLut)
             : undefined;
 
+        const mappedColorFilter: ColorFilterId = features.autoColor
+          ? features.colorFilter && features.colorFilter !== 'natural'
+            ? features.colorFilter
+            : presetLutMeta
+              ? (() => {
+                  const m = mapLutToColorFilter(presetLutMeta.id);
+                  return m === 'natural' ? 'cinematic' : m;
+                })()
+              : 'cinematic'
+          : clip.colorFilter || 'natural';
+
+        const activeFilterPreset =
+          mappedColorFilter !== 'natural' ? getColorFilterPreset(mappedColorFilter) : null;
+
         const grade = features.autoColor
-          ? presetLutMeta
+          ? activeFilterPreset
             ? {
                 ...clip.grade,
                 ...DEFAULT_GRADE,
-                ...presetLutMeta.values,
-                lutId: presetLutMeta.id,
+                ...(presetLutMeta ? presetLutMeta.values : {}),
+                ...activeFilterPreset.values,
+                lutId: presetLutMeta?.id || activeFilterPreset.lutId || 'cinema-amber',
               }
             : {
                 ...clip.grade,
-                exposure: Math.round(clamp(edit?.exposure, -20, 20, 5)),
-                contrast: Math.round(clamp(edit?.contrast, 18, 36, 24)),
-                saturation: Math.round(clamp(edit?.saturation, 12, 36, 20)),
-                temperature: Math.round(clamp(edit?.temperature, -24, 24, 9)),
-                fade: Math.round(clamp(edit?.fade, 0, 14, 4)),
-                vignette: Math.round(clamp(edit?.vignette, 16, 36, 24)),
-                lutId: 'custom',
+                ...DEFAULT_GRADE,
+                exposure: Math.round(clamp(edit?.exposure, -10, 18, 6)),
+                contrast: Math.round(clamp(edit?.contrast, 18, 36, 22)),
+                saturation: Math.round(clamp(edit?.saturation, 18, 38, 24)),
+                temperature: Math.round(clamp(edit?.temperature, -20, 26, 12)),
+                fade: Math.round(clamp(edit?.fade, 0, 12, 4)),
+                vignette: Math.round(clamp(edit?.vignette, 16, 36, 22)),
+                lutId: 'cinema-amber',
               }
           : clip.grade;
 
@@ -2947,6 +3063,7 @@ export default function App() {
           transitionDuration,
           motion,
           grade,
+          colorFilter: mappedColorFilter,
           track: 1,
         };
         cursor += segDur;
@@ -3020,12 +3137,14 @@ export default function App() {
                 ) as CaptionStyleId;
                 const styleMeta = CAPTION_STYLES.find((s) => s.id === resolvedStyle);
                 const resolvedHighlight = isEditorialNews
-                  ? '#FF3B30'
+                  ? features.captionHighlight || '#FF3B30'
                   : c.highlightColor ||
                     (features.captionStyle && features.captionStyle !== 'auto'
                       ? features.captionHighlight
                       : undefined) ||
                     (features.wordByWord ? '#E2C275' : styleMeta?.defaultHighlight || '#E2C275');
+                const resolvedColor =
+                  features.captionColor || styleMeta?.defaultColor || '#FFFFFF';
                 return {
                   id: `ai-cap-${stamp}-${i}`,
                   text: c.text.trim(),
@@ -3034,7 +3153,7 @@ export default function App() {
                   style: resolvedStyle,
                   positionY: isEditorialNews ? 80 : 82,
                   fontScale: 1,
-                  color: '#FFFFFF',
+                  color: resolvedColor,
                   highlightColor: resolvedHighlight,
                   ...(features.captionAnimation
                     ? { animationId: features.captionAnimation }
@@ -3065,31 +3184,30 @@ export default function App() {
           }
           const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
           const totalW = weights.reduce((s, v) => s + v, 0);
-          const span = Math.max(0.25, item.end - item.start);
-          let tc = item.start;
+          const span = Math.max(0.05, item.end - item.start);
+          let cumW = 0;
           chunks.forEach((ch, ci) => {
+            const cStart = Number((item.start + (cumW / totalW) * span).toFixed(3));
+            cumW += weights[ci];
             const isLast = ci === chunks.length - 1;
-            const d = isLast ? Math.max(0.16, item.end - tc) : Math.max(0.16, (weights[ci] / totalW) * span);
-            const cStart = Number(tc.toFixed(3));
-            const cEnd = Number(Math.min(item.end, isLast ? item.end : Math.max(cStart + 0.16, tc + d - 0.01)).toFixed(3));
+            const cEnd = Number((isLast ? item.end : item.start + (cumW / totalW) * span).toFixed(3));
             baseCaptions.push({
               ...item,
               id: ci === 0 ? item.id : `${item.id}-s${ci}`,
               text: ch.join(' '),
               start: cStart,
-              end: Math.max(cStart + 0.14, cEnd),
+              end: Math.max(Number((cStart + 0.05).toFixed(3)), cEnd),
             });
-            tc = Math.min(item.end, tc + d);
           });
         }
       }
 
-      // Keep captions strictly non-overlapping after mapping
+      // Keep captions strictly non-overlapping after mapping without shifting starts early
       for (let i = 1; i < baseCaptions.length; i++) {
         const prev = baseCaptions[i - 1];
         const cur = baseCaptions[i];
-        if (prev.end > cur.start - 0.02) {
-          prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
+        if (prev.end > cur.start) {
+          prev.end = Number(Math.max(prev.start + 0.05, cur.start).toFixed(3));
         }
       }
 
@@ -3226,7 +3344,7 @@ export default function App() {
       }
 
       // Generate a real, clean, royalty-free WAV music bed matched to pacing (or documentary for Editorial News Style)
-      if (features.autoMusic || isEditorialNews) {
+      if ((features.autoMusic || isEditorialNews) && features.musicVolume !== 0) {
         try {
           const musicPacing = isEditorialNews ? 'documentary' : pacing;
           const music = generateBackgroundMusicWav(totalLen, musicPacing);
@@ -4520,6 +4638,20 @@ export default function App() {
     [commitProject]
   );
 
+  const handleShiftAllCaptions = useCallback(
+    (updates: { id: string; start: number; end: number }[]) => {
+      const byId = new Map(updates.map((u) => [u.id, u]));
+      commitProject((prev) => ({
+        ...prev,
+        captions: prev.captions.map((c) => {
+          const next = byId.get(c.id);
+          return next ? { ...c, start: next.start, end: next.end } : c;
+        }),
+      }));
+    },
+    [commitProject]
+  );
+
   const handleProofreadCaptions = useCallback(
     async (dialect: CaptionDialectMode = 'auto') => {
       const current = project.captions;
@@ -5397,6 +5529,17 @@ export default function App() {
             setAiInitialPrompt(undefined);
             setAutoEditOpen(true);
           }}
+          onSelectAiPreset={(preset) => {
+            if (project.clips.length > 0) {
+              resetTemplateLayersOnly({
+                commitState: true,
+                preservePrimaryAudioIfExternal: true,
+              });
+            }
+            setAiInitialPresetId(preset.id);
+            setAiInitialPrompt(locale === 'ar' ? preset.promptAr : preset.promptEn);
+            setAutoEditOpen(true);
+          }}
           onOpenPhotoToVideo={() => setPhotoToVideoOpen(true)}
           onOpenCaptions={() => setActiveTab('captions')}
           onOpenMedia={() => {
@@ -5405,6 +5548,7 @@ export default function App() {
           }}
           onOpenAiStudio={() => setActiveTab('ai')}
           onTogglePlay={() => setIsPlaying((p) => !p)}
+          onPausePlayback={pausePlaybackNow}
           onSeek={(t) => {
             const clamped = Math.max(0, Math.min(duration, t));
             if (Math.abs(clamped - timeRef.current) < 0.005) return;
@@ -5489,6 +5633,7 @@ export default function App() {
             setSelectedCaptionId(null);
           }}
           onSelectCaption={setSelectedCaptionId}
+          onShiftAllCaptions={handleShiftAllCaptions}
           onUpdateClip={handleUpdateClip}
           onApplyTransitionToAll={handleApplyTransitionToAll}
           onApplyMotionToAll={handleApplyMotionToAll}
@@ -5498,6 +5643,9 @@ export default function App() {
           onAddAudioTrack2={handleAddAudioTrack2}
           onAddAssetToTimeline={handleAddAssetToTimeline}
           onAutoColor={handleAutoColor}
+          onApplyColorFilter={handleApplyColorFilter}
+          compareSplit={compareSplit}
+          onCompareSplitChange={setCompareSplit}
           onAspectChange={(r: AspectRatio) => commitProject((prev) => ({ ...prev, aspectRatio: r }))}
           onSafeZoneChange={(z: SafeZoneMode) => commitProject((prev) => ({ ...prev, safeZone: z }))}
           onToggleFullscreen={handleToggleLandscapeFullscreen}
@@ -5637,6 +5785,7 @@ export default function App() {
           locale={locale}
           captionSfx={project.captionSfx}
           onSelectCaption={setSelectedCaptionId}
+          onPausePlayback={pausePlaybackNow}
           onAddCaption={handleAddCaption}
           onUpdateCaption={handleUpdateCaption}
           onUpdateAllCaptions={(patch) => {
@@ -5689,16 +5838,7 @@ export default function App() {
                 : {}),
             }));
           }}
-          onShiftAllCaptions={(updates) => {
-            const byId = new Map(updates.map((u) => [u.id, u]));
-            commitProject((prev) => ({
-              ...prev,
-              captions: prev.captions.map((c) => {
-                const next = byId.get(c.id);
-                return next ? { ...c, start: next.start, end: next.end } : c;
-              }),
-            }));
-          }}
+          onShiftAllCaptions={handleShiftAllCaptions}
           onDeleteCaption={handleDeleteCaption}
           onJumpTo={(t) => {
             setCurrentTime(Math.max(0, Math.min(duration, t)));
@@ -5763,10 +5903,10 @@ export default function App() {
               // Use Gemini's captions array DIRECTLY with its exact start/end timestamps + user offset!
               const items: CaptionItem[] = rawCaps.map((seg, i) => {
                 const start = Number(
-                  Math.max(0, Math.min(totalVideoDur - 0.15, seg.start + savedOffset)).toFixed(3)
+                  Math.max(0, Math.min(totalVideoDur - 0.05, seg.start + savedOffset)).toFixed(3)
                 );
                 const end = Number(
-                  Math.max(start + 0.15, Math.min(totalVideoDur, seg.end + savedOffset)).toFixed(3)
+                  Math.max(start + 0.08, Math.min(totalVideoDur, seg.end + savedOffset)).toFixed(3)
                 );
                 return {
                   id: `auto-cap-${stamp}-${i}`,

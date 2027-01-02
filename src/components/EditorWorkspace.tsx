@@ -2,16 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ChevronRight,
+  Clock,
   Flag,
   Layers,
   Maximize2,
   Minus,
   Music2,
+  Palette,
   Pause,
   Play,
   Plus,
   Redo2,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -21,7 +24,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { ASPECT_RATIOS } from '../data/presets';
+import { ASPECT_RATIOS, COLOR_FILTER_PRESETS, mapLutToColorFilter } from '../data/presets';
 import { getTransitionMeta } from '../data/transitions';
 import {
   AspectRatio,
@@ -30,6 +33,7 @@ import {
   CaptionSfxSettings,
   CaptionSfxType,
   CaptionStyleId,
+  ColorFilterId,
   FloatingPipCard,
   InspectorTab,
   Locale,
@@ -51,6 +55,7 @@ import { EditorialNewsSheet } from './EditorialNewsSheet';
 import { EditorBottomToolbar, EditorToolbarAction } from './EditorBottomToolbar';
 import { InspectorPanel } from './InspectorPanel';
 import { MotionTemplatesSheet } from './MotionTemplatesSheet';
+import { AiEditPreset } from '../data/aiPresets';
 import { MotionZoomSheet } from './MotionZoomSheet';
 import { TextPanelSheet } from './TextPanelSheet';
 import { Timeline } from './Timeline';
@@ -92,11 +97,13 @@ interface EditorWorkspaceProps {
   onUnmountCleanup?: () => void;
   onExportClick: () => void;
   onOpenAiModal: () => void;
+  onSelectAiPreset?: (preset: AiEditPreset) => void;
   onOpenPhotoToVideo?: () => void;
   onOpenCaptions: () => void;
   onOpenMedia: () => void;
   onOpenAiStudio: () => void;
   onTogglePlay: () => void;
+  onPausePlayback?: () => void;
   onSeek: (time: number) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -113,6 +120,7 @@ interface EditorWorkspaceProps {
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
   onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
+  onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
   onApplyCaptionTemplateAll?: (
     style: CaptionStyleId,
     highlightColor?: string,
@@ -153,6 +161,9 @@ interface EditorWorkspaceProps {
   onAddAudioTrack2: () => void;
   onAddAssetToTimeline: (asset: MediaAsset) => void;
   onAutoColor: () => void;
+  onApplyColorFilter?: (filterId: ColorFilterId, applyAll?: boolean) => void;
+  compareSplit?: number | null;
+  onCompareSplitChange?: (split: number | null) => void;
   onAspectChange: (r: AspectRatio) => void;
   onSafeZoneChange: (z: SafeZoneMode) => void;
   onToggleFullscreen: () => void;
@@ -267,11 +278,13 @@ export function EditorWorkspace({
   onUnmountCleanup,
   onExportClick,
   onOpenAiModal,
+  onSelectAiPreset,
   onOpenPhotoToVideo,
   onOpenCaptions,
   onOpenMedia,
   onOpenAiStudio,
   onTogglePlay,
+  onPausePlayback,
   onSeek,
   onUndo,
   onRedo,
@@ -288,6 +301,7 @@ export function EditorWorkspace({
   onAddCaption,
   onUpdateCaption,
   onUpdateAllCaptions,
+  onShiftAllCaptions,
   onApplyCaptionTemplateAll,
   onToggleWordPopAutoZoom,
   onApplyEditorialNewsSuite,
@@ -311,6 +325,9 @@ export function EditorWorkspace({
   onAddAudioTrack2,
   onAddAssetToTimeline,
   onAutoColor,
+  onApplyColorFilter,
+  compareSplit = null,
+  onCompareSplitChange,
   onAspectChange,
   onSafeZoneChange,
   onToggleFullscreen,
@@ -378,7 +395,13 @@ export function EditorWorkspace({
   const [audioSheetOpen, setAudioSheetOpen] = useState(false);
   const [audioSheetTab, setAudioSheetTab] = useState<'music' | 'sfx' | 'voiceover' | 'studio'>('sfx');
   const [quickEditCaptionId, setQuickEditCaptionId] = useState<string | null>(null);
-  const [quickPopover, setQuickPopover] = useState<'none' | 'aspect' | 'bg'>('none');
+  const [captionSyncOpen, setCaptionSyncOpen] = useState(false);
+  const [syncCustomInput, setSyncCustomInput] = useState('0');
+  const [syncDeltaTotal, setSyncDeltaTotal] = useState(0);
+  const syncBaseRef = useRef<Map<string, { start: number; end: number }>>(new Map());
+  const [quickPopover, setQuickPopover] = useState<'none' | 'aspect' | 'bg' | 'filters'>('none');
+  const [filterApplyAll, setFilterApplyAll] = useState(true);
+  const compareDraggingRef = useRef(false);
   const [stageBg, setStageBg] = useState<string>('#090A0F');
   const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
   const [selectedTimelineAudio, setSelectedTimelineAudio] = useState<
@@ -423,6 +446,81 @@ export function EditorWorkspace({
     () => project.captions.filter((c) => currentTime >= c.start && currentTime <= c.end),
     [project.captions, currentTime]
   );
+
+  const pauseMediaForTextEdit = () => {
+    onPausePlayback?.();
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('video, audio').forEach((node) => {
+        try {
+          (node as HTMLMediaElement).pause();
+        } catch {
+          // ignore
+        }
+      });
+    }
+  };
+
+  const openQuickEditCaption = (id: string) => {
+    pauseMediaForTextEdit();
+    onSelectCaption(id);
+    setQuickEditCaptionId(id);
+  };
+
+  useEffect(() => {
+    if (quickEditCaptionId) {
+      pauseMediaForTextEdit();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickEditCaptionId]);
+
+  const toggleCaptionSyncBar = () => {
+    setCaptionSyncOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const snap = new Map<string, { start: number; end: number }>();
+        project.captions.forEach((c) => snap.set(c.id, { start: c.start, end: c.end }));
+        syncBaseRef.current = snap;
+        setSyncDeltaTotal(0);
+        setSyncCustomInput('0');
+      }
+      return next;
+    });
+  };
+
+  const applyCaptionSyncDelta = (deltaSec: number) => {
+    if (!Number.isFinite(deltaSec) || project.captions.length === 0) return;
+    const clampedDelta = Number(Math.max(-10, Math.min(10, deltaSec)).toFixed(3));
+    const maxDur = Math.max(duration, 1);
+    const updates = project.captions.map((c) => {
+      const span = Math.max(0.08, c.end - c.start);
+      const nextStart = Number(Math.max(0, Math.min(maxDur - 0.05, c.start + clampedDelta)).toFixed(3));
+      const nextEnd = Number(Math.min(maxDur, Math.max(nextStart + 0.08, nextStart + span)).toFixed(3));
+      return { id: c.id, start: nextStart, end: nextEnd };
+    });
+    if (onShiftAllCaptions) {
+      onShiftAllCaptions(updates);
+    } else {
+      updates.forEach((u) => onUpdateCaption(u.id, { start: u.start, end: u.end }));
+    }
+    setSyncDeltaTotal((prev) => Number((prev + clampedDelta).toFixed(2)));
+  };
+
+  const resetCaptionSync = () => {
+    if (syncBaseRef.current.size === 0 || project.captions.length === 0) return;
+    const updates: { id: string; start: number; end: number }[] = [];
+    project.captions.forEach((c) => {
+      const base = syncBaseRef.current.get(c.id);
+      if (base) updates.push({ id: c.id, start: base.start, end: base.end });
+    });
+    if (!updates.length) return;
+    if (onShiftAllCaptions) {
+      onShiftAllCaptions(updates);
+    } else {
+      updates.forEach((u) => onUpdateCaption(u.id, { start: u.start, end: u.end }));
+    }
+    setSyncDeltaTotal(0);
+    setSyncCustomInput('0');
+  };
 
   const handleCanvasCaptionPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -502,9 +600,9 @@ export function EditorWorkspace({
     canvasCaptionDragRef.current = null;
     setDraggingCanvasCap(null);
     if (!wasMoved) {
-      // Quick tap on a caption opens its editor cleanly without toggling video playback
+      // Quick tap on a caption immediately pauses playback & opens its editor cleanly
       suppressStageClickRef.current = true;
-      setQuickEditCaptionId(cap.id);
+      openQuickEditCaption(cap.id);
     }
     window.setTimeout(() => {
       suppressStageClickRef.current = false;
@@ -1049,6 +1147,7 @@ export function EditorWorkspace({
     const wasTap = !drag.moved && drag.edge === 'move';
     captionDragRef.current = null;
     if (wasTap) {
+      pauseMediaForTextEdit();
       onSelectCaption(cap.id);
       onSeek(cap.start + 0.05);
       setQuickEditCaptionId(cap.id);
@@ -1323,6 +1422,75 @@ export function EditorWorkspace({
             style={{ willChange: 'transform', transform: 'translateZ(0)' }}
           />
 
+          {/* Interactive Before/After Drag Overlay when compareSplit is active */}
+          {compareSplit !== null && onCompareSplitChange && (
+            <div
+              className="absolute inset-0 z-20 cursor-ew-resize touch-none"
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                compareDraggingRef.current = true;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                const rect = previewFrameRef.current?.getBoundingClientRect();
+                if (rect && rect.width > 0) {
+                  onCompareSplitChange(
+                    Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width))
+                  );
+                }
+              }}
+              onPointerMove={(e) => {
+                if (!compareDraggingRef.current) return;
+                e.stopPropagation();
+                const rect = previewFrameRef.current?.getBoundingClientRect();
+                if (rect && rect.width > 0) {
+                  onCompareSplitChange(
+                    Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width))
+                  );
+                }
+              }}
+              onPointerUp={(e) => {
+                if (!compareDraggingRef.current) return;
+                compareDraggingRef.current = false;
+                e.stopPropagation();
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }}
+            />
+          )}
+
+          {/* Quick Floating Before / After Comparison Toggle */}
+          {project.clips.length > 0 &&
+            onCompareSplitChange &&
+            ((selectedClip?.colorFilter && selectedClip.colorFilter !== 'natural') ||
+              (selectedClip?.grade.lutId && selectedClip.grade.lutId !== 'none') ||
+              quickPopover === 'filters' ||
+              compareSplit !== null) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCompareSplitChange(compareSplit === null ? 0.5 : null);
+                }}
+                className={`absolute top-2.5 end-2.5 z-30 h-7 px-2.5 rounded-full border text-[10.5px] font-extrabold backdrop-blur-md transition-colors shadow-lg ${
+                  compareSplit !== null
+                    ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                    : 'bg-[#090A0F]/80 border-[#E2C275]/55 text-[#E2C275] hover:bg-[#E2C275]/20'
+                }`}
+                title={isAr ? 'مقارنة قبل وبعد الفلتر' : 'Compare Before / After'}
+              >
+                {compareSplit !== null
+                  ? isAr
+                    ? 'إخفاء المقارنة'
+                    : 'Hide Split'
+                  : isAr
+                    ? 'قبل / بعد'
+                    : 'Before / After'}
+              </button>
+            )}
+
           {/* Dashed Gold Center Guide Lines while dragging a caption directly on the preview */}
           {draggingCanvasCap?.snapX && (
             <div
@@ -1471,8 +1639,22 @@ export function EditorWorkspace({
           </button>
         </div>
 
-        {/* Marker Flag + Quick Split on left (RTL end) */}
+        {/* Marker Flag + Quick Sync + Quick Split on left (RTL end) */}
         <div className="min-w-[92px] flex items-center justify-end gap-1">
+          {project.captions.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleCaptionSyncBar}
+              className={`h-8 px-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                captionSyncOpen
+                  ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                  : 'bg-[#13151D] border-[#E2C275]/40 text-[#E2C275] hover:bg-[#E2C275]/15'
+              }`}
+              title={isAr ? 'ضبط تزامن الترجمة مع الصوت' : 'Adjust caption timing sync'}
+            >
+              <span>⏱️ {isAr ? 'ضبط التزامن' : 'Sync'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onSplit}
@@ -1494,6 +1676,81 @@ export function EditorWorkspace({
           </button>
         </div>
       </div>
+
+      {/* Inline Caption Sync Bar (shift all captions earlier/later in seconds) */}
+      {captionSyncOpen && project.captions.length > 0 && (
+        <div className="shrink-0 bg-[#13151D] border-t border-[#E2C275]/45 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>{isAr ? 'ضبط تزامن جميع الترجمات' : 'Shift all captions'}</span>
+            <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
+              {syncDeltaTotal > 0 ? `+${syncDeltaTotal.toFixed(2)}s` : `${syncDeltaTotal.toFixed(2)}s`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyCaptionSyncDelta(-0.5)}
+              className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
+              title={isAr ? 'تقديم الترجمة نصف ثانية' : 'Shift 0.5s earlier'}
+            >
+              -0.5s
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCaptionSyncDelta(0.5)}
+              className="h-7 px-2 rounded-md bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold transition-colors"
+              title={isAr ? 'تأخير الترجمة نصف ثانية' : 'Shift 0.5s later'}
+            >
+              +0.5s
+            </button>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const val = Number(syncCustomInput);
+                if (Number.isFinite(val) && val !== 0) {
+                  applyCaptionSyncDelta(val);
+                }
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="number"
+                step="0.05"
+                min={-10}
+                max={10}
+                dir="ltr"
+                value={syncCustomInput}
+                onChange={(e) => setSyncCustomInput(e.target.value)}
+                aria-label={isAr ? 'مقدار الإزاحة بالثواني' : 'Offset in seconds'}
+                className="w-16 h-7 px-1.5 rounded-md bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[11px] text-center outline-none"
+              />
+              <button
+                type="submit"
+                className="h-7 px-2 rounded-md bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px] transition-colors"
+              >
+                {isAr ? 'تطبيق' : 'Apply'}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={resetCaptionSync}
+              disabled={syncDeltaTotal === 0}
+              className="h-7 px-2 rounded-md bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+            >
+              {isAr ? 'تصفير' : 'Reset'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCaptionSyncOpen(false)}
+              className="w-7 h-7 rounded-md bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Visual Multi-Track Timeline (Video + Gold Waveform, Text/Captions, Audio/SFX) */}
       <div className="shrink-0 bg-[#0D0F16] border-t border-white/[0.08] relative">
@@ -1592,16 +1849,33 @@ export function EditorWorkspace({
                     </span>
                   )}
                 </span>
-                <button
-                  type="button"
-                  onClick={openTextSheet}
-                  title={isAr ? 'إضافة نص جديد' : 'Add text'}
-                  aria-label={isAr ? 'إضافة نص' : 'Add text'}
-                  className="h-[22px] px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
-                >
-                  <Plus className="w-2.5 h-2.5 shrink-0" />
-                  <span>{isAr ? 'نص' : 'Text'}</span>
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {project.captions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleCaptionSyncBar}
+                      title={isAr ? '⏱️ ضبط التزامن' : 'Adjust caption sync'}
+                      aria-label={isAr ? 'ضبط التزامن' : 'Adjust caption sync'}
+                      className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                        captionSyncOpen
+                          ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                          : 'bg-[#191D33] border-[#E2C275]/45 text-[#E2C275] hover:bg-[#E2C275]/15'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openTextSheet}
+                    title={isAr ? 'إضافة نص جديد' : 'Add text'}
+                    aria-label={isAr ? 'إضافة نص' : 'Add text'}
+                    className="h-[22px] px-1.5 rounded-md bg-[#232A4F] hover:bg-[#2F396B] border border-[#818CF8]/45 text-[#E0E7FF] text-[9px] font-extrabold flex items-center gap-0.5 shrink-0 whitespace-nowrap"
+                  >
+                    <Plus className="w-2.5 h-2.5 shrink-0" />
+                    <span>{isAr ? 'نص' : 'Text'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Audio & SFX Track Header + Quick "+ صوت" Shortcut (contained inside sticky header) */}
@@ -2323,6 +2597,128 @@ export function EditorWorkspace({
         </div>
       )}
 
+      {/* Quick 8-Filter Cinematic Color Picker Bar */}
+      {quickPopover === 'filters' && (() => {
+        const activeFilterId: ColorFilterId =
+          selectedClip?.colorFilter && selectedClip.colorFilter !== 'natural'
+            ? selectedClip.colorFilter
+            : mapLutToColorFilter(selectedClip?.grade.lutId);
+        return (
+          <div className="shrink-0 bg-[#10121B] border-t border-[#E2C275]/45 px-3 py-2.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-1.5 text-[#E2C275] font-extrabold">
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'ألوان / فلاتر سينمائية (8)' : 'Cinematic Color Filters (8)'}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFilterApplyAll((v) => !v)}
+                  className={`h-6 px-2 rounded-md border text-[10px] font-bold transition-colors ${
+                    filterApplyAll
+                      ? 'bg-[#E2C275]/15 border-[#E2C275]/55 text-[#E2C275]'
+                      : 'bg-[#090A0F] border-white/15 text-[#C5CBD9]'
+                  }`}
+                >
+                  {filterApplyAll
+                    ? isAr
+                      ? 'الكل'
+                      : 'All Clips'
+                    : isAr
+                      ? 'اللقطة فقط'
+                      : 'Current'}
+                </button>
+                {onCompareSplitChange && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCompareSplitChange(compareSplit === null ? 0.5 : null)
+                    }
+                    className={`h-6 px-2 rounded-md border text-[10px] font-extrabold transition-colors ${
+                      compareSplit !== null
+                        ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                        : 'bg-[#090A0F] border-[#E2C275]/45 text-[#E2C275] hover:bg-[#E2C275]/15'
+                    }`}
+                  >
+                    {isAr ? 'قبل / بعد' : 'Before/After'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickPopover('none');
+                    openInspectorSheet('color');
+                  }}
+                  className="h-6 px-2 rounded-md bg-white/[0.06] hover:bg-white/15 border border-white/10 text-[#D6DCE8] text-[10px] font-bold flex items-center gap-1"
+                  title={isAr ? 'ضبط الألوان يدوياً' : 'Fine-tune sliders'}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{isAr ? 'ضبط' : 'Tune'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickPopover('none')}
+                  className="w-6 h-6 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-[#98A0B3] hover:text-white"
+                  aria-label={isAr ? 'إغلاق' : 'Close'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {COLOR_FILTER_PRESETS.map((preset) => {
+                const isActive = activeFilterId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      if (onApplyColorFilter) {
+                        onApplyColorFilter(preset.id, filterApplyAll);
+                      } else if (selectedClip) {
+                        onUpdateClip(selectedClip.id, (c) => ({
+                          ...c,
+                          colorFilter: preset.id,
+                          grade: {
+                            ...c.grade,
+                            ...preset.values,
+                            lutId: preset.lutId,
+                          },
+                        }));
+                      }
+                    }}
+                    className={`shrink-0 w-[76px] rounded-xl p-1 border transition-all flex flex-col items-center gap-1 ${
+                      isActive
+                        ? 'bg-[#E2C275]/15 border-[#E2C275] ring-1 ring-[#E2C275]/60'
+                        : 'bg-[#090A0F] border-white/10 hover:border-[#E2C275]/45'
+                    }`}
+                  >
+                    <span
+                      className="w-full h-9 rounded-lg border border-white/15 relative overflow-hidden"
+                      style={{ background: preset.swatch }}
+                    >
+                      {isActive && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-white text-[11px] font-black">
+                          ✓
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-[9.5px] font-bold leading-tight text-center truncate w-full ${
+                        isActive ? 'text-[#E2C275]' : 'text-[#D6DCE8]'
+                      }`}
+                    >
+                      {isAr ? preset.labelAr : preset.labelEn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Full 40-Tool Scrollable Editor Bottom Toolbar */}
       <EditorBottomToolbar
         locale={locale}
@@ -2369,7 +2765,12 @@ export function EditorWorkspace({
             openInspectorSheet('audio');
             return;
           }
-          if (action === 'color-looks' || action === 'filters' || action === 'adjust-color') {
+          if (action === 'color-looks' || action === 'filters') {
+            setQuickPopover((p) => (p === 'filters' ? 'none' : 'filters'));
+            return;
+          }
+          if (action === 'adjust-color') {
+            setQuickPopover('none');
             openInspectorSheet('color');
             return;
           }
@@ -2518,9 +2919,10 @@ export function EditorWorkspace({
                 onSelectCaption(null);
               }}
               onSelectCaption={(id) => {
-                onSelectCaption(id);
-                if (id) setQuickEditCaptionId(id);
+                openQuickEditCaption(id);
               }}
+              onShiftAllCaptions={onShiftAllCaptions}
+              onUpdateCaption={onUpdateCaption}
               onSplit={onSplit}
               onDuplicate={onDuplicate}
               onDeleteClip={onDeleteClip}
@@ -2574,7 +2976,10 @@ export function EditorWorkspace({
         onClose={() => setCaptionsSheetOpen(false)}
         onOpenFullStudio={onOpenCaptions}
         onSeek={onSeek}
-        onSelectCaption={(id) => onSelectCaption(id)}
+        onSelectCaption={(id) => {
+          pauseMediaForTextEdit();
+          onSelectCaption(id);
+        }}
         onAddCaption={onAddCaption}
         onUpdateCaption={onUpdateCaption}
         onUpdateAllCaptions={(patch) => {
@@ -2600,7 +3005,7 @@ export function EditorWorkspace({
         onUpdateCaptionSfx={(patch, applyAllLines) =>
           onUpdateCaptionSfx?.(patch, applyAllLines)
         }
-        onOpenQuickEdit={(id) => setQuickEditCaptionId(id)}
+        onOpenQuickEdit={(id) => openQuickEditCaption(id)}
         onProofreadCaptions={onProofreadCaptions}
         onDeleteCaption={(id) => onDeleteCaption?.(id)}
         wordPopAutoZoom={Boolean(project.wordPopAutoZoom)}
@@ -2772,6 +3177,7 @@ export function EditorWorkspace({
         onAddMotionGraphic={(payload) => onAddMotionGraphic?.(payload)}
         onDeleteMotionGraphic={(id) => onDeleteMotionGraphic?.(id)}
         onSeek={onSeek}
+        onSelectAiPreset={onSelectAiPreset}
       />
 
       {/* Slide-Up Visual Transitions Library Bottom Sheet */}

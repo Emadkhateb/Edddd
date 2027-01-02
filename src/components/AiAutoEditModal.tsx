@@ -37,6 +37,7 @@ import {
   AspectRatio,
   CaptionSfxType,
   CaptionStyleId,
+  ColorFilterId,
   Locale,
   MotionEffectId,
   ProjectState,
@@ -74,9 +75,12 @@ export interface AutoEditFeatures {
   addCtaCard: boolean;
   captionStyle?: CaptionStyleId | 'auto';
   captionHighlight?: string;
+  captionColor?: string;
   captionAnimation?: TextAnimationId;
   cameraMotion?: AiPresetCameraMotion;
   colorLut?: string;
+  colorFilter?: ColorFilterId;
+  transitionStyle?: TransitionType;
   musicVolume?: number;
   captionSfxEnabled?: boolean;
   captionSfxType?: CaptionSfxType;
@@ -255,9 +259,12 @@ export function AiAutoEditModal({
       addCtaCard: preset.config.addCtaCard,
       captionStyle: preset.config.captionStyle,
       captionHighlight: preset.config.captionHighlight,
+      captionColor: preset.config.captionColor,
       captionAnimation: preset.config.captionAnimation,
       cameraMotion: preset.config.cameraMotion,
       colorLut: preset.config.colorLut,
+      colorFilter: preset.config.colorFilter,
+      transitionStyle: preset.config.transitionStyle,
       musicVolume: preset.config.musicVolume,
       wordPopAutoZoom:
         preset.config.cameraMotion === 'punch-zoom' || preset.config.captionStyle === 'word-pop',
@@ -421,7 +428,7 @@ export function AiAutoEditModal({
       .map((seg) => {
         const start = Math.max(0, Number((seg.start + captionOffset).toFixed(3)));
         const rawEnd = Number((seg.end + captionOffset).toFixed(3));
-        const end = Math.max(start + 0.15, Math.min(maxDur + Math.max(0, captionOffset), rawEnd));
+        const end = Math.max(start + 0.08, Math.min(maxDur + Math.max(0, captionOffset), rawEnd));
         return {
           text: seg.text.trim(),
           start,

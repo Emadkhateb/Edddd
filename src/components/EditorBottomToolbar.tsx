@@ -164,8 +164,8 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
   },
   {
     id: 'color-looks',
-    labelAr: 'فلاتر لونية',
-    labelEn: 'Color Looks',
+    labelAr: 'ألوان / فلاتر',
+    labelEn: 'Color & Filters',
     isNew: true,
     frameClass: 'border-[#E2C275]/55 bg-[#1D1911] text-[#E2C275]',
     icon: Palette,

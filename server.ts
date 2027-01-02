@@ -830,15 +830,18 @@ Return strictly a JSON Array like [{"start": 0.45, "end": 1.35, "text": "Welcome
               }
               const weights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
               const totalW = weights.reduce((s, v) => s + v, 0);
-              const span = en - st;
-              let tc = st;
+              const span = Math.max(0.05, en - st);
+              let cumW = 0;
               chunks.forEach((ch, idx) => {
+                const cStart = Number((st + (cumW / totalW) * span).toFixed(3));
+                cumW += weights[idx];
                 const isLast = idx === chunks.length - 1;
-                const d = isLast ? Math.max(0.14, en - tc) : Math.max(0.14, (weights[idx] / totalW) * span);
-                const cStart = Number(tc.toFixed(3));
-                const cEnd = Number(Math.min(en, isLast ? en : Math.max(cStart + 0.14, tc + d - 0.01)).toFixed(3));
-                cleanCaps.push({ text: ch.join(' '), start: cStart, end: Math.max(cStart + 0.12, cEnd) });
-                tc = Math.min(en, tc + d);
+                const cEnd = Number((isLast ? en : st + (cumW / totalW) * span).toFixed(3));
+                cleanCaps.push({
+                  text: ch.join(' '),
+                  start: cStart,
+                  end: Math.max(Number((cStart + 0.05).toFixed(3)), cEnd),
+                });
               });
             }
           }

@@ -700,22 +700,20 @@ export function splitLongCaptionSegments(
 
     const chunkWeights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
     const totalWeight = chunkWeights.reduce((sum, w) => sum + w, 0);
-    let tCursor = seg.start;
+    const span = Math.max(0.05, seg.end - seg.start);
+    let cumWeight = 0;
     chunks.forEach((ch, idx) => {
+      const cStart = Number((seg.start + (cumWeight / totalWeight) * span).toFixed(3));
+      cumWeight += chunkWeights[idx];
       const isLast = idx === chunks.length - 1;
-      const dur = isLast
-        ? Math.max(0.18, seg.end - tCursor)
-        : Math.max(0.18, (chunkWeights[idx] / totalWeight) * totalDur);
-      const cStart = Number(tCursor.toFixed(3));
       const cEnd = Number(
-        Math.min(seg.end, isLast ? seg.end : Math.max(cStart + 0.18, tCursor + dur - 0.02)).toFixed(3)
+        (isLast ? seg.end : seg.start + (cumWeight / totalWeight) * span).toFixed(3)
       );
       out.push({
         text: ch.join(' '),
         start: cStart,
-        end: Math.max(cStart + 0.15, cEnd),
+        end: Math.max(Number((cStart + 0.05).toFixed(3)), cEnd),
       });
-      tCursor = Math.min(seg.end, tCursor + dur);
     });
   }
   return out;
@@ -723,7 +721,8 @@ export function splitLongCaptionSegments(
 
 /**
  * Splits caption items strictly into 1-3 word chunks (never 4+ words)
- * with proportionally weighted non-overlapping start/end timestamps.
+ * with proportionally weighted non-overlapping start/end timestamps derived
+ * directly from each segment's actual (end - start) span.
  */
 export function splitCaptionItemsForWordPop<
   T extends { id: string; text: string; start: number; end: number },
@@ -733,7 +732,7 @@ export function splitCaptionItemsForWordPop<
 
   for (const item of sorted) {
     const words = (item.text || '').trim().split(/\s+/).filter(Boolean);
-    const totalDur = Math.max(0.25, item.end - item.start);
+    const totalDur = Math.max(0.05, item.end - item.start);
     if (!words.length) continue;
 
     const minChunksForWords = Math.ceil(words.length / maxWords);
@@ -763,32 +762,29 @@ export function splitCaptionItemsForWordPop<
 
     const chunkWeights = chunks.map((ch) => Math.max(1, ch.join(' ').length));
     const totalWeight = chunkWeights.reduce((sum, w) => sum + w, 0);
-    let tCursor = item.start;
+    let cumWeight = 0;
     chunks.forEach((ch, idx) => {
+      const cStart = Number((item.start + (cumWeight / totalWeight) * totalDur).toFixed(3));
+      cumWeight += chunkWeights[idx];
       const isLast = idx === chunks.length - 1;
-      const dur = isLast
-        ? Math.max(0.22, item.end - tCursor)
-        : Math.max(0.22, (chunkWeights[idx] / totalWeight) * totalDur);
-      const cStart = Number(tCursor.toFixed(3));
       const cEnd = Number(
-        Math.min(item.end, isLast ? item.end : Math.max(cStart + 0.22, tCursor + dur - 0.02)).toFixed(3)
+        (isLast ? item.end : item.start + (cumWeight / totalWeight) * totalDur).toFixed(3)
       );
       out.push({
         ...item,
         id: idx === 0 ? item.id : `${item.id}-wp-${idx}`,
         text: ch.join(' '),
         start: cStart,
-        end: Math.max(cStart + 0.2, cEnd),
+        end: Math.max(Number((cStart + 0.05).toFixed(3)), cEnd),
       });
-      tCursor = Math.min(item.end, tCursor + dur);
     });
   }
 
   for (let i = 1; i < out.length; i++) {
     const prev = out[i - 1];
     const cur = out[i];
-    if (cur.start < prev.end + 0.01) {
-      prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.01).toFixed(3));
+    if (cur.start < prev.end) {
+      prev.end = Number(Math.max(prev.start + 0.05, cur.start).toFixed(3));
     }
   }
   return out;
@@ -842,16 +838,15 @@ export function alignCaptionsToSpeechRanges(
     .sort((a, b) => a.start - b.start);
 
   if (!validRanges.length) {
-    // Clamp strictly within [0, maxDur] and prevent overlap
+    // Clamp strictly within [0, maxDur] and prevent literal overlap only
     const clamped: TimedCaptionSegment[] = [];
     for (let i = 0; i < validSegs.length; i++) {
       const cur = { ...validSegs[i] };
-      cur.start = Math.max(0, Math.min(maxDur - 0.15, cur.start));
-      cur.end = Math.max(cur.start + 0.25, Math.min(maxDur, cur.end));
-      if (clamped.length > 0 && clamped[clamped.length - 1].end > cur.start - 0.02) {
-        clamped[clamped.length - 1].end = Math.max(
-          clamped[clamped.length - 1].start + 0.2,
-          Number((cur.start - 0.02).toFixed(3))
+      cur.start = Math.max(0, Math.min(maxDur - 0.05, cur.start));
+      cur.end = Math.max(cur.start + 0.05, Math.min(maxDur, cur.end));
+      if (clamped.length > 0 && clamped[clamped.length - 1].end > cur.start) {
+        clamped[clamped.length - 1].end = Number(
+          Math.max(clamped[clamped.length - 1].start + 0.05, cur.start).toFixed(3)
         );
       }
       clamped.push({
@@ -869,66 +864,56 @@ export function alignCaptionsToSpeechRanges(
   const aligned: TimedCaptionSegment[] = validSegs.map((seg) => {
     let start = seg.start;
     let end = seg.end;
-    const origDur = Math.max(0.3, end - start);
+    const origDur = Math.max(0.08, end - start);
 
-    // 1. Never allow any caption to start during leading silence before real speech onset
-    if (start < firstSpeechStart - 0.01) {
+    // 1. Only snap forward if caption literally starts inside leading silence before real speech onset
+    if (start < firstSpeechStart - 0.02) {
       start = firstSpeechStart;
       if (end < start + origDur * 0.75) {
-        end = start + origDur;
+        end = Math.min(maxDur, start + origDur);
       }
     }
 
     // 2. If start lands inside an internal silence gap, snap forward to the next speech onset
     //    so words never pop onto the screen early during a pause.
-    const containing = validRanges.find((r) => start >= r.start - 0.04 && start <= r.end + 0.04);
+    const containing = validRanges.find((r) => start >= r.start - 0.02 && start <= r.end + 0.02);
     if (!containing) {
       const nextRange = validRanges.find((r) => r.start > start);
-      if (nextRange) {
-        const gapToNext = nextRange.start - start;
-        if (end > nextRange.start + 0.06 || gapToNext <= 1.2) {
-          start = nextRange.start;
-          if (end < start + Math.min(0.45, origDur)) {
-            end = Math.min(nextRange.end, start + origDur);
-          }
+      if (nextRange && end > nextRange.start + 0.04) {
+        start = nextRange.start;
+        if (end < start + 0.08) {
+          end = Math.min(nextRange.end, start + origDur);
         }
       }
     }
 
-    // 3. Keep end tightly bounded inside active duration (don't linger far past final speech)
-    const hardEnd = Math.min(maxDur, lastSpeechEnd + 0.35);
-    end = Math.min(hardEnd, Math.max(start + 0.28, end));
-
-    // Guard if start got pushed very close to hardEnd
-    if (start > maxDur - 0.22) {
-      start = Math.max(firstSpeechStart, maxDur - 0.28);
-      end = maxDur;
-    }
+    // 3. Keep end strictly inside active audio bounds without pulling start earlier or inflating duration
+    const hardEnd = Math.min(maxDur, lastSpeechEnd + 0.25);
+    end = Math.min(hardEnd, Math.max(start + 0.08, end));
 
     return {
       text: seg.text,
-      start: Number(start.toFixed(3)),
-      end: Number(end.toFixed(3)),
+      start: Number(Math.max(0, start).toFixed(3)),
+      end: Number(Math.max(start + 0.08, end).toFixed(3)),
     };
   });
 
-  // 4. Preserve Gemini's exact spoken segments & timestamps; only prevent overlap
+  // 4. Preserve Gemini's exact spoken timestamps; only prevent literal overlap
   for (let i = 1; i < aligned.length; i++) {
     const prev = aligned[i - 1];
     const cur = aligned[i];
-    if (cur.start < prev.start + 0.05) {
-      cur.start = Number(Math.min(maxDur - 0.18, prev.start + 0.2).toFixed(3));
+    if (cur.start < prev.start) {
+      cur.start = prev.start;
     }
-    if (prev.end > cur.start - 0.02) {
-      prev.end = Number(Math.max(prev.start + 0.16, cur.start - 0.02).toFixed(3));
+    if (prev.end > cur.start) {
+      prev.end = Number(Math.max(prev.start + 0.05, cur.start).toFixed(3));
     }
-    if (cur.end < cur.start + 0.18) {
-      cur.end = Number(Math.min(maxDur, cur.start + 0.22).toFixed(3));
+    if (cur.end < cur.start + 0.05) {
+      cur.end = Number(Math.min(maxDur, cur.start + 0.08).toFixed(3));
     }
   }
 
-  // 4. Enforce strict max 3 words per slice strictly within each slice's own [start, end]
-  //    (zero shifting of neighboring timestamps)
+  // 5. Enforce strict max 3 words per slice strictly within each slice's own [start, end]
   return splitLongCaptionSegments(aligned, 3);
 }
 

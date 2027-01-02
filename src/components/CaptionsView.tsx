@@ -46,6 +46,7 @@ interface CaptionsViewProps {
   locale: Locale;
   captionSfx?: CaptionSfxSettings;
   onSelectCaption: (id: string) => void;
+  onPausePlayback?: () => void;
   onAddCaption: () => void;
   onUpdateCaption: (id: string, patch: Partial<CaptionItem>) => void;
   onUpdateAllCaptions?: (patch: Partial<CaptionItem>) => void;
@@ -80,6 +81,7 @@ export function CaptionsView({
   locale,
   captionSfx,
   onSelectCaption,
+  onPausePlayback,
   onAddCaption,
   onUpdateCaption,
   onUpdateAllCaptions,
@@ -947,7 +949,10 @@ export function CaptionsView({
               return (
                 <div
                   key={cap.id}
-                  onClick={() => onSelectCaption(cap.id)}
+                  onClick={() => {
+                    onPausePlayback?.();
+                    onSelectCaption(cap.id);
+                  }}
                   className={`p-4 space-y-3 transition-colors ${active ? 'bg-[#1A212C]' : 'hover:bg-[#171D26]'}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1095,6 +1100,7 @@ export function CaptionsView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          onPausePlayback?.();
                           onSelectCaption(cap.id);
                           onJumpTo(cap.start + 0.05);
                           setQuickEditCaptionId(cap.id);
@@ -1123,6 +1129,7 @@ export function CaptionsView({
                     type="text"
                     dir="auto"
                     value={cap.text}
+                    onFocus={() => onPausePlayback?.()}
                     onChange={(e) => onUpdateCaption(cap.id, { text: e.target.value })}
                     className="w-full bg-[#090A0F] text-sm text-[#E6EDF3] px-3 py-2 rounded border border-[rgba(148,163,184,0.16)] focus:border-[#E2C275]"
                   />

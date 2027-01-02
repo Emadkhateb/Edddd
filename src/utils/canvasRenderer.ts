@@ -6,7 +6,7 @@ import {
   TextAnimationId,
   VideoClip,
 } from '../types/editor';
-import { CAPTION_STYLES } from '../data/presets';
+import { CAPTION_STYLES, getColorFilterPreset, mapLutToColorFilter } from '../data/presets';
 import { ArabicTextTemplate, getTextTemplateById } from '../data/textTemplates';
 import { drawMotionGraphics } from './motionGraphicsRenderer';
 import { classifyEditorialPhraseWords } from './editorialNews';
@@ -179,11 +179,46 @@ export function drawSmoothBlurredBackground(
   ctx.restore();
 }
 
+function resolveEffectiveFilterId(clip: VideoClip) {
+  if (clip.colorFilter && clip.colorFilter !== 'natural') {
+    return clip.colorFilter;
+  }
+  return mapLutToColorFilter(clip.grade?.lutId);
+}
+
 function buildFastCssFilter(clip: VideoClip): string {
   const g = clip.grade;
+  const effFilterId = resolveEffectiveFilterId(clip);
+  const preset = effFilterId !== 'natural' ? getColorFilterPreset(effFilterId) : null;
   const parts: string[] = [];
+
+  if (preset && preset.cssFilter !== 'none') {
+    // Use the preset's unmistakable cinematic CSS filter directly (e.g. contrast(1.14) saturate(1.22) brightness(1.04))
+    parts.push(preset.cssFilter);
+    // Layer small relative slider tweaks only when user adjusted away from preset values
+    const baseExp = preset.values.exposure ?? 0;
+    const baseCon = preset.values.contrast ?? 0;
+    const baseSat = preset.values.saturation ?? 0;
+    const dExp = (g.exposure || 0) - baseExp;
+    const dCon = (g.contrast || 0) - baseCon;
+    const dSat = (g.saturation || 0) - baseSat;
+    if (Math.abs(dExp) > 1) {
+      parts.push(`brightness(${Math.max(0.35, Math.min(2.2, Math.pow(2, dExp / 72))).toFixed(3)})`);
+    }
+    if (Math.abs(dCon) > 1) {
+      parts.push(`contrast(${Math.max(0.35, Math.min(2.2, (dCon + 100) / 100)).toFixed(3)})`);
+    }
+    if (effFilterId !== 'bw' && Math.abs(dSat) > 1) {
+      parts.push(`saturate(${Math.max(0, Math.min(2.5, (dSat + 100) / 100)).toFixed(3)})`);
+    }
+    if (g.tint !== 0) {
+      parts.push(`hue-rotate(${(g.tint * 0.25).toFixed(1)}deg)`);
+    }
+    return parts.join(' ');
+  }
+
   const exposureBrightness = Math.pow(2, g.exposure / 72);
-  const toneBalance = (g.shadows * 0.0022) + (g.highlights * 0.0018);
+  const toneBalance = g.shadows * 0.0022 + g.highlights * 0.0018;
   const combinedBrightness = Math.max(0.15, Math.min(2.8, exposureBrightness + toneBalance));
   if (Math.abs(combinedBrightness - 1) > 0.005) {
     parts.push(`brightness(${combinedBrightness.toFixed(3)})`);
@@ -197,9 +232,9 @@ function buildFastCssFilter(clip: VideoClip): string {
     parts.push(`saturate(${Math.max(0, (g.saturation + 100) / 100).toFixed(3)})`);
   }
   if (g.temperature > 0) {
-    parts.push(`sepia(${Math.min(0.65, g.temperature / 140).toFixed(3)})`);
+    parts.push(`sepia(${Math.min(0.65, g.temperature / 120).toFixed(3)})`);
   } else if (g.temperature < 0) {
-    parts.push(`hue-rotate(${Math.max(-25, g.temperature * 0.22).toFixed(1)}deg)`);
+    parts.push(`hue-rotate(${Math.max(-28, g.temperature * 0.26).toFixed(1)}deg)`);
   }
   if (g.tint !== 0) {
     parts.push(`hue-rotate(${(g.tint * 0.25).toFixed(1)}deg)`);
@@ -216,23 +251,60 @@ function applyGpuColorOverlays(
   fastPlayback = false
 ) {
   const g = clip.grade;
+  const effFilterId = resolveEffectiveFilterId(clip);
+  const preset = effFilterId !== 'natural' ? getColorFilterPreset(effFilterId) : null;
 
-  // Temperature warmth / coolness via GPU soft-light blending (zero getImageData)
-  if (g.temperature !== 0) {
-    const tAmt = Math.min(0.32, Math.abs(g.temperature) / 260);
+  // 1. Guaranteed Preset Color Wash + Split-Tone Gradient (ensures unmistakable color grading on ALL phones)
+  if (preset && preset.overlayAlpha > 0 && preset.overlayColor !== 'transparent') {
+    ctx.save();
+    ctx.globalCompositeOperation = preset.overlayMode;
+    ctx.fillStyle = preset.overlayColor;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+  if (preset && (preset.splitTopColor || preset.splitBottomColor)) {
+    ctx.save();
+    ctx.globalCompositeOperation = effFilterId === 'dramatic' ? 'multiply' : 'soft-light';
+    const splitGrad = ctx.createLinearGradient(0, 0, 0, h);
+    splitGrad.addColorStop(0, preset.splitTopColor || 'rgba(0,0,0,0)');
+    splitGrad.addColorStop(0.5, 'rgba(0,0,0,0)');
+    splitGrad.addColorStop(1, preset.splitBottomColor || 'rgba(0,0,0,0)');
+    ctx.fillStyle = splitGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Fallback contrast punch for phones/WebViews that ignore ctx.filter
+  const supportsFilter = typeof ctx.filter === 'string';
+  if (!supportsFilter && preset && effFilterId !== 'natural' && effFilterId !== 'vintage') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle =
+      effFilterId === 'dramatic'
+        ? 'rgba(0, 0, 0, 0.16)'
+        : effFilterId === 'vibrant'
+          ? 'rgba(255, 255, 255, 0.10)'
+          : 'rgba(255, 224, 178, 0.08)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // 2. Temperature warmth / coolness via GPU soft-light blending (zero getImageData)
+  if (g.temperature !== 0 && !preset) {
+    const tAmt = Math.min(0.38, Math.abs(g.temperature) / 145);
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     ctx.fillStyle =
       g.temperature > 0
         ? `rgba(255, 178, 92, ${tAmt.toFixed(3)})`
-        : `rgba(104, 174, 255, ${tAmt.toFixed(3)})`;
+        : `rgba(88, 168, 255, ${tAmt.toFixed(3)})`;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 
   // Green / Magenta tint balance via GPU soft-light blending
   if (g.tint !== 0) {
-    const tintAmt = Math.min(0.24, Math.abs(g.tint) / 300);
+    const tintAmt = Math.min(0.28, Math.abs(g.tint) / 220);
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     ctx.fillStyle =
@@ -253,7 +325,7 @@ function applyGpuColorOverlays(
   } else if (g.shadows < 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = `rgba(22, 24, 30, ${Math.min(0.32, Math.abs(g.shadows) / 260).toFixed(3)})`;
+    ctx.fillStyle = `rgba(22, 24, 30, ${Math.min(0.32, Math.abs(g.shadows) / 240).toFixed(3)})`;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
@@ -540,18 +612,25 @@ function renderClipToOffscreen(
   const progress = getClipProgress(clip, timelineTime);
 
   // Always use GPU-accelerated ctx.filter & blend overlays (20x faster on phones, immune to tainted canvas errors)
-  if (applyGrade) {
+  if (applyGrade && typeof oCtx.filter === 'string') {
     oCtx.filter = buildFastCssFilter(clip);
   }
   drawTransformedMedia(oCtx, media, clip, w, h, progress, fastPlayback, extraZoom);
-  oCtx.filter = 'none';
+  if (typeof oCtx.filter === 'string') {
+    oCtx.filter = 'none';
+  }
 
   if (applyGrade) {
     if (clip.chromaKey.enabled) {
       applyChromaKeySafely(oCtx, clip, w, h);
     }
     applyGpuColorOverlays(oCtx, clip, w, h, timelineTime, fastPlayback);
-    drawVignette(oCtx, w, h, clip.grade.vignette);
+    const effPreset = resolveEffectiveFilterId(clip);
+    const vigAmount = Math.max(
+      clip.grade.vignette || 0,
+      effPreset !== 'natural' ? getColorFilterPreset(effPreset).vignette : 0
+    );
+    drawVignette(oCtx, w, h, vigAmount);
   }
   oCtx.restore();
   return off;

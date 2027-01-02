@@ -1,4 +1,5 @@
-import { AspectRatio, CaptionStyleId, TextAnimationId } from '../types/editor';
+import { AspectRatio, CaptionStyleId, ColorFilterId, TextAnimationId, TransitionType } from '../types/editor';
+import { AI_EDIT_PRESETS_EXTRA } from './aiPresetsExtra';
 
 export type AiPresetCategoryId =
   | 'all'
@@ -6,7 +7,10 @@ export type AiPresetCategoryId =
   | 'reels'
   | 'podcast'
   | 'ads'
+  | 'sports'
   | 'edu'
+  | 'vlog'
+  | 'spiritual'
   | 'lyrics';
 
 export interface AiPresetCategory {
@@ -17,12 +21,15 @@ export interface AiPresetCategory {
 
 export const AI_PRESET_CATEGORIES: AiPresetCategory[] = [
   { id: 'all', labelAr: 'الكل', labelEn: 'All' },
-  { id: 'news', labelAr: 'إخباري ووثائقي', labelEn: 'News & Documentary' },
-  { id: 'reels', labelAr: 'ريلز وتيك توك فيروسي', labelEn: 'Viral Reels & TikTok' },
-  { id: 'podcast', labelAr: 'بودكاست ومقابلات', labelEn: 'Podcast & Interviews' },
-  { id: 'ads', labelAr: 'إعلانات وتجارة إلكترونية', labelEn: 'Ads & E-Commerce' },
-  { id: 'edu', labelAr: 'تعليمي وشروحات', labelEn: 'Educational & Tech' },
-  { id: 'lyrics', labelAr: 'أغاني ومشاعر', labelEn: 'Lyrics & Aesthetic' },
+  { id: 'news', labelAr: 'إخباري ووثائقي', labelEn: 'News & Doc' },
+  { id: 'reels', labelAr: 'ريلز وتيك توك فيروسي', labelEn: 'Viral Reels' },
+  { id: 'podcast', labelAr: 'بودكاست ومقابلات', labelEn: 'Podcast' },
+  { id: 'ads', labelAr: 'إعلانات ومتاجر', labelEn: 'Ads & Store' },
+  { id: 'sports', labelAr: 'رياضة وحماس', labelEn: 'Sports & Hype' },
+  { id: 'edu', labelAr: 'تعليم وتقنية', labelEn: 'Edu & Tech' },
+  { id: 'vlog', labelAr: 'فلوق وسفر', labelEn: 'Vlog & Travel' },
+  { id: 'spiritual', labelAr: 'ديني وخواطر', labelEn: 'Spiritual & Quotes' },
+  { id: 'lyrics', labelAr: 'أغاني ومشاعر', labelEn: 'Lyrics & Mood' },
 ];
 
 export type AiPresetIconKey =
@@ -44,7 +51,14 @@ export type AiPresetIconKey =
   | 'utensils'
   | 'film'
   | 'square'
-  | 'music';
+  | 'music'
+  | 'trophy'
+  | 'moon'
+  | 'heart'
+  | 'smartphone'
+  | 'car'
+  | 'tag'
+  | 'globe';
 
 export type AiPresetCameraMotion = 'slow-zoom' | 'punch-zoom' | 'ken-burns' | 'static-steady';
 
@@ -65,9 +79,12 @@ export interface AiPresetConfig {
   addCtaCard: boolean;
   captionStyle: CaptionStyleId | 'auto';
   captionHighlight: string;
+  captionColor?: string;
   captionAnimation: TextAnimationId;
   cameraMotion: AiPresetCameraMotion;
   colorLut: 'none' | 'cinema-amber' | 'desert-gold' | 'nordic-slate' | 'kodak-matte' | 'noir-silver';
+  colorFilter?: ColorFilterId;
+  transitionStyle?: TransitionType;
   musicVolume: number;
   voiceVolume: number;
   editorialNewsMode?: boolean;
@@ -87,11 +104,12 @@ export interface AiEditPreset {
   descEn: string;
   promptAr: string;
   promptEn: string;
+  keywords?: string[];
   config: AiPresetConfig;
 }
 
-export const AI_EDIT_PRESETS: AiEditPreset[] = [
-  // ============ 1. إخباري ووثائقي (News & Documentary — 5 templates) ============
+const AI_EDIT_PRESETS_BASE: AiEditPreset[] = [
+  // ============ 1. إخباري ووثائقي (5 base + 5 extra = 10) ============
   {
     id: 'editorial-news-doc',
     category: 'news',
@@ -108,6 +126,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب العربية الإخباري بمقاس 9:16: ترجمة ذكية من كلمتين إلى 3 كلمات بسطر واحد بالأبيض مع تمييز كلمة مؤثرة بالأحمر #FF3B30 والأرقام بالأزرق #38BDF8، حركة نبضة إخبارية، زووم بطيء (1.0←1.06)، بطاقة متحدث، وموسيقى وثائقية 12% مع صوت ووش ناعم.',
     promptEn:
       'Apply 9:16 Al Arabiya editorial news style: 2-3 word smart captions (white / #FF3B30 red / #38BDF8 blue), news-ticker slide, slow zoom (1.0→1.06), speaker badge, and 12% ducked documentary bed.',
+    keywords: ['إخباري', 'أخبار', 'العربية', 'تقرير', 'وثائقي', 'news', 'broadcast'],
     config: {
       moodAr: 'إخباري رصين',
       moodEn: 'Editorial Broadcast',
@@ -125,9 +144,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'editorial-news',
       captionHighlight: '#FF3B30',
+      captionColor: '#FFFFFF',
       captionAnimation: 'news-ticker',
       cameraMotion: 'slow-zoom',
       colorLut: 'nordic-slate',
+      colorFilter: 'cool',
+      transitionStyle: 'whip-right',
       musicVolume: 0.12,
       voiceVolume: 1.0,
       editorialNewsMode: true,
@@ -149,6 +171,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب تحقيقات غامض بمقاس 9:16: ألوان رمادية باردة وتباين عالٍ، ترجمة 3 كلمات بحد أقصى مع حركة وميض وضبابية حركة، تكبير بطيء يزيد التوتر، وموسيقى تحقيقية خافتة.',
     promptEn:
       'Apply 9:16 mystery investigation style: cold slate high-contrast grade, 3-word blur-flash captions, slow tension zoom, and subtle investigative score.',
+    keywords: ['تحقيق', 'غامض', 'وثائقي', 'قصة', 'إخباري', 'mystery', 'dark'],
     config: {
       moodAr: 'غامض ومشوق',
       moodEn: 'Dark Investigative',
@@ -166,9 +189,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'modern-pill',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'blur-flash',
       cameraMotion: 'slow-zoom',
       colorLut: 'noir-silver',
+      colorFilter: 'dramatic',
+      transitionStyle: 'dip-black',
       musicVolume: 0.14,
       voiceVolume: 1.0,
       editorialNewsMode: false,
@@ -190,6 +216,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع وثائقياً تاريخياً بمقاس 16:9: درجات فيلم كلاسيكية دافئة، حركة Ken Burns هادئة على اللقطات والصور، ترجمة 3 كلمات باللون الذهبي الفاخر مع تباعد حروف ديناميكي، وموسيقى أوركسترالية خفيفة.',
     promptEn:
       'Create 16:9 historical documentary: warm vintage film matte grade, gentle Ken Burns motion, luxury gold 3-word captions with dynamic expand, and soft score.',
+    keywords: ['تاريخ', 'وثائقي', 'تاريخي', 'أرشيف', 'فيلم', 'history', 'documentary'],
     config: {
       moodAr: 'تاريخي دافئ',
       moodEn: 'Vintage Archive',
@@ -207,9 +234,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'cinema',
       captionHighlight: '#E2C275',
+      captionColor: '#FDE68A',
       captionAnimation: 'dynamic-expand',
       cameraMotion: 'ken-burns',
       colorLut: 'kodak-matte',
+      colorFilter: 'vintage',
+      transitionStyle: 'crossfade',
       musicVolume: 0.15,
       voiceVolume: 1.0,
     },
@@ -230,6 +260,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج خبر عاجل بمقاس 9:16: ترجمة حمراء عاجلة من كلمتين إلى 3 كلمات بحركة نبضة إخبارية خاطفة، حذف الصمت بالكامل، زووم سريع على التفاصيل، وموسيقى أخبار متوازنة.',
     promptEn:
       '9:16 breaking news alert: crimson urgent 2-3 word ticker captions, full silence removal, punchy zoom accents, and balanced broadcast bed.',
+    keywords: ['عاجل', 'خبر', 'إخباري', 'أخبار', 'breaking', 'urgent'],
     config: {
       moodAr: 'عاجل ومباشر',
       moodEn: 'Urgent Broadcast',
@@ -247,9 +278,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'breaking-red',
       captionHighlight: '#EF4444',
+      captionColor: '#FFFFFF',
       captionAnimation: 'news-ticker',
       cameraMotion: 'punch-zoom',
       colorLut: 'nordic-slate',
+      colorFilter: 'dramatic',
+      transitionStyle: 'whip-left',
       musicVolume: 0.14,
       voiceVolume: 1.0,
     },
@@ -270,6 +304,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب تقرير اقتصادي بمقاس 9:16: ترجمة 3 كلمات تبرز الأرقام بالأزرق السماوي #38BDF8، حركة انزلاق سينمائي من الأسفل، ألوان باردة متزنة، وموسيقى وثائقية 12%.',
     promptEn:
       'Apply 9:16 economic analysis template: 3-word captions highlighting figures in #38BDF8, smooth slide-up motion, balanced slate grade & 12% bed.',
+    keywords: ['اقتصاد', 'تقرير', 'إخباري', 'مال', 'أسهم', 'economy', 'finance'],
     config: {
       moodAr: 'تحليلي متزن',
       moodEn: 'Crisp Analysis',
@@ -287,16 +322,19 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'editorial-news',
       captionHighlight: '#38BDF8',
+      captionColor: '#FFFFFF',
       captionAnimation: 'smooth-slide-up',
       cameraMotion: 'slow-zoom',
       colorLut: 'nordic-slate',
+      colorFilter: 'cool',
+      transitionStyle: 'crossfade',
       musicVolume: 0.12,
       voiceVolume: 1.0,
       editorialNewsMode: true,
     },
   },
 
-  // ============ 2. ريلز وتيك توك فيروسي (Viral Reels & TikTok — 5 templates) ============
+  // ============ 2. ريلز وتيك توك فيروسي (4 base + 5 extra = 9) ============
   {
     id: 'hormozi-viral',
     category: 'reels',
@@ -313,6 +351,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب هورموزي المتوهج بمقاس 9:16: ترجمة قصيرة من كلمتين إلى 3 كلمات بأسلوب كلمة كلمة المتوهج (#F59E0B)، قفزة مطاطية عند الظهور، زووم إيقاعي خاطف، وتقطيع سريع كل 2.5 ثانية.',
     promptEn:
       'Apply 9:16 Hormozi glowing style: 2-3 word word-pop captions (#F59E0B), elastic pop animation, snappy punch zooms & fast 2.5s pacing.',
+    keywords: ['هورموزي', 'ريلز', 'تيك توك', 'فيروسي', 'كلمة كلمة', 'hormozi', 'viral'],
     config: {
       moodAr: 'حماسي وفيروسي',
       moodEn: 'Viral Energy',
@@ -330,9 +369,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'word-pop',
       captionHighlight: '#F59E0B',
+      captionColor: '#FFFFFF',
       captionAnimation: 'elastic-pop',
       cameraMotion: 'punch-zoom',
       colorLut: 'cinema-amber',
+      colorFilter: 'vibrant',
+      transitionStyle: 'zoom-in',
       musicVolume: 0.18,
       voiceVolume: 1.0,
     },
@@ -353,6 +395,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع ريلز ترند سريع بمقاس 9:16: ترجمة 3 كلمات بكبسولة صفراء متفاعلة، حركة ظهور كلمة بكلمة متزامنة مع الصوت، انتقالات خاطفة، وتباين لوني حيوي.',
     promptEn:
       'Create 9:16 fast trend reel: yellow pop 3-word captions, word-by-word reveal, crisp whip cuts, and vibrant contrast grade.',
+    keywords: ['ترند', 'سريع', 'ريلز', 'تيك توك', 'trend', 'fast'],
     config: {
       moodAr: 'عصري وخاطف',
       moodEn: 'Snappy Trend',
@@ -370,9 +413,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'bold-pop',
       captionHighlight: '#FACC15',
+      captionColor: '#FFFFFF',
       captionAnimation: 'word-reveal',
       cameraMotion: 'punch-zoom',
       colorLut: 'cinema-amber',
+      colorFilter: 'vibrant',
+      transitionStyle: 'whip-right',
       musicVolume: 0.22,
       voiceVolume: 1.0,
     },
@@ -393,6 +439,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع ريلز تحفيزي داكن بمقاس 9:16: فلتر أبيض وأسود عميق، ترجمة ذهبية فاخرة من 3 كلمات بحركة انزلاق سينمائي من الأسفل، زووم بطيء هادئ، وموسيقى ملهمة متزنة.',
     promptEn:
       '9:16 dark motivational reel: deep noir-silver grade, luxury gold 3-word captions, smooth slide-up animation, slow zoom & inspiring music.',
+    keywords: ['تحفيزي', 'تحفيز', 'ملهم', 'داكن', 'أبيض وأسود', 'motivation'],
     config: {
       moodAr: 'ملهم وفاخر',
       moodEn: 'Inspiring Dark',
@@ -410,9 +457,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'luxury-gold',
       captionHighlight: '#E2C275',
+      captionColor: '#E2C275',
       captionAnimation: 'smooth-slide-up',
       cameraMotion: 'slow-zoom',
       colorLut: 'noir-silver',
+      colorFilter: 'bw',
+      transitionStyle: 'dip-black',
       musicVolume: 0.2,
       voiceVolume: 1.0,
     },
@@ -433,6 +483,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج قصة مشوقة بمقاس 9:16: ترجمة 3 كلمات بتدرج ناري بارز، دخول بوميض وضبابية حركة، حركة كاميرا متدرجة تبني التشويق، وموسيقى درامية خفيفة.',
     promptEn:
       '9:16 suspense storytime reel: fire gradient 3-word captions, blur-flash motion, gradual dramatic zoom & subtle tension music.',
+    keywords: ['قصة', 'مشوقة', 'تشويق', 'دراما', 'ريلز', 'story'],
     config: {
       moodAr: 'درامي ومشوق',
       moodEn: 'Dramatic Story',
@@ -450,55 +501,18 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'fire-gradient',
       captionHighlight: '#F97316',
+      captionColor: '#FFFFFF',
       captionAnimation: 'blur-flash',
       cameraMotion: 'ken-burns',
       colorLut: 'cinema-amber',
+      colorFilter: 'cinematic',
+      transitionStyle: 'slide-left',
       musicVolume: 0.16,
       voiceVolume: 1.0,
     },
   },
-  {
-    id: 'action-hype',
-    category: 'reels',
-    aspectRatio: '9:16',
-    suggestedDurationAr: '15 - 30 ث',
-    suggestedDurationEn: '15 - 30s',
-    icon: 'gamepad',
-    accent: '#22C55E',
-    nameAr: 'قالب تحدي ورياضة',
-    nameEn: 'Hype & Sports Cut',
-    descAr: 'أخضر نيون حاد، اهتزاز إيقاعي خفيف مع الكلمات، تقطيع سريع وزووم قوي.',
-    descEn: 'Neon green accents, impact-shake motion, ultra-fast cuts & punch zoom.',
-    promptAr:
-      'مونتاج تحدي ورياضة بمقاس 9:16: تقطيع سريع على الإيقاع، ترجمة 3 كلمات بالأخضر النيون مع اهتزاز إيقاعي خفيف، وزووم مفاجئ في اللحظات الحاسمة.',
-    promptEn:
-      '9:16 hype & sports reel: ultra-fast beat cuts, neon green 3-word captions with impact shake & punch zoom hits.',
-    config: {
-      moodAr: 'ناري وحيوي',
-      moodEn: 'High-Energy Hype',
-      pacing: 'fast',
-      autoCutSilence: true,
-      wordByWord: true,
-      autoPacing: true,
-      autoTransitions: true,
-      autoTransitionSfx: true,
-      autoMotion: true,
-      autoColor: true,
-      autoCaptions: true,
-      autoMusic: true,
-      autoVoiceover: false,
-      addCtaCard: true,
-      captionStyle: 'neon-green',
-      captionHighlight: '#22C55E',
-      captionAnimation: 'impact-shake',
-      cameraMotion: 'punch-zoom',
-      colorLut: 'cinema-amber',
-      musicVolume: 0.24,
-      voiceVolume: 1.0,
-    },
-  },
 
-  // ============ 3. بودكاست ومقابلات (Podcast & Interviews — 4 templates) ============
+  // ============ 3. بودكاست ومقابلات (4 base + 2 extra = 6) ============
   {
     id: 'yt-podcast-interview',
     category: 'podcast',
@@ -515,6 +529,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج بودكاست ذهبي فاخر بمقاس 16:9: حذف فترات الصمت، ترجمة 3 كلمات باللون الذهبي الفاخر مع تباعد حروف ديناميكي، ألوان دافئة متزنة، وصوت نقي مع موسيقى خلفية 10%.',
     promptEn:
       '16:9 luxury gold podcast: trimmed silences, gold 3-word dynamic-expand captions, warm amber grade & clean 100% voice over 10% music.',
+    keywords: ['بودكاست', 'مقابلة', 'حوار', 'ذهبي', 'podcast', 'interview'],
     config: {
       moodAr: 'دافئ وفاخر',
       moodEn: 'Warm Studio',
@@ -532,9 +547,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'luxury-gold',
       captionHighlight: '#E2C275',
+      captionColor: '#E2C275',
       captionAnimation: 'dynamic-expand',
       cameraMotion: 'slow-zoom',
       colorLut: 'desert-gold',
+      colorFilter: 'luxury-gold',
+      transitionStyle: 'crossfade',
       musicVolume: 0.1,
       voiceVolume: 1.0,
     },
@@ -555,6 +573,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج حوار نظيف بمقاس 9:16: كبسولة سوداء شفافة أنيقة لـ 3 كلمات، انزلاق ناعم من الأسفل، إزالة الصمت والتكرار، وألوان استوديو طبيعية متوازنة.',
     promptEn:
       '9:16 clean dialogue clip: sleek dark pill 3-word captions, smooth slide-up entry, trimmed pauses & balanced studio color.',
+    keywords: ['حوار', 'بودكاست', 'مقابلة', 'نظيف', 'dialogue', 'talk'],
     config: {
       moodAr: 'احترافي وهادئ',
       moodEn: 'Clean Studio',
@@ -572,9 +591,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'modern-pill',
       captionHighlight: '#FFFFFF',
+      captionColor: '#FFFFFF',
       captionAnimation: 'smooth-slide-up',
       cameraMotion: 'static-steady',
       colorLut: 'kodak-matte',
+      colorFilter: 'cinematic',
+      transitionStyle: 'crossfade',
       musicVolume: 0.11,
       voiceVolume: 1.0,
     },
@@ -595,6 +617,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع قالب اقتباس صوتي مربع بمقاس 1:1: ترجمة 3 كلمات بارزة في المنتصف بتوهج نيون نابض، حذف الصمت، وألوان داكنة مريحة للعين مع موسيقى خفيفة.',
     promptEn:
       '1:1 audio quote audiogram: centered 3-word neon-pulse captions, silence removal, refined obsidian look & subtle music bed.',
+    keywords: ['اقتباس', 'صوتي', 'بودكاست', 'أوديوجرام', 'audiogram', 'quote'],
     config: {
       moodAr: 'هادئ ومؤثر',
       moodEn: 'Audio Focus',
@@ -612,9 +635,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'neon-glow',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'neon-pulse',
       cameraMotion: 'slow-zoom',
       colorLut: 'desert-gold',
+      colorFilter: 'luxury-gold',
+      transitionStyle: 'crossfade',
       musicVolume: 0.12,
       voiceVolume: 1.0,
     },
@@ -635,6 +661,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'استخرج أقوى مقتطف من المقابلة بمقاس 9:16: شريط تعريفي أنيق مع حد ذهبي، حركة نبضة إخبارية سريعة، زووم بطيء يركز على المتحدث، وصوت صافي تماماً.',
     promptEn:
       '9:16 interview highlight: gold-accent lower-third captions, news-ticker slide, slow speaker zoom & crisp voice mix.',
+    keywords: ['مقتطف', 'مقابلة', 'بودكاست', 'حوار', 'highlight'],
     config: {
       moodAr: 'حواري مركّز',
       moodEn: 'Focused Talk',
@@ -652,15 +679,18 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'lower-third',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'news-ticker',
       cameraMotion: 'slow-zoom',
       colorLut: 'kodak-matte',
+      colorFilter: 'vintage',
+      transitionStyle: 'whip-right',
       musicVolume: 0.11,
       voiceVolume: 1.0,
     },
   },
 
-  // ============ 4. إعلانات وتجارة إلكترونية (Ads & E-Commerce — 5 templates) ============
+  // ============ 4. إعلانات ومتاجر (5 base + 5 extra = 10) ============
   {
     id: 'ecommerce-promo',
     category: 'ads',
@@ -677,6 +707,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج عرض منتج خاطف بمقاس 9:16: إيقاع سريع يبرز التفاصيل بألوان دافئة جذابة، ترجمة 3 كلمات بالذهبي مع قفزة مطاطية، زووم خاطف، وبطاقة دعوة للشراء.',
     promptEn:
       '9:16 snappy product showcase: warm appetizing grade, gold 3-word elastic-pop captions, punch zoom hits & closing buy CTA.',
+    keywords: ['إعلان', 'منتج', 'متجر', 'تسويق', 'ecommerce', 'product', 'ad'],
     config: {
       moodAr: 'تسويقي لامع',
       moodEn: 'Commercial Glow',
@@ -694,9 +725,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'luxury-gold',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'elastic-pop',
       cameraMotion: 'punch-zoom',
       colorLut: 'desert-gold',
+      colorFilter: 'luxury-gold',
+      transitionStyle: 'zoom-in',
       musicVolume: 0.22,
       voiceVolume: 1.0,
     },
@@ -717,6 +751,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع إعلان خصومات وعروض بمقاس 9:16: نصوص حمراء بارزة من 3 كلمات باهتزاز إيقاعي خفيف، إيقاع سريع يخطف الانتباه من أول ثانية، وبطاقة طلب سريعة.',
     promptEn:
       '9:16 flash sale promo: bold red 3-word impact-shake captions, snappy discount pacing, vivid grade & order-now CTA.',
+    keywords: ['خصم', 'تخفيض', 'عروض', 'إعلان', 'متجر', 'sale', 'discount'],
     config: {
       moodAr: 'تخفيضات سريعة',
       moodEn: 'Urgent Promo',
@@ -734,9 +769,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'breaking-red',
       captionHighlight: '#EF4444',
+      captionColor: '#FFFFFF',
       captionAnimation: 'impact-shake',
       cameraMotion: 'punch-zoom',
       colorLut: 'cinema-amber',
+      colorFilter: 'vibrant',
+      transitionStyle: 'whip-left',
       musicVolume: 0.24,
       voiceVolume: 1.0,
     },
@@ -757,6 +795,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج مراجعة سريعة لمنتج بمقاس 9:16: كبسولة بيضاء نظيفة لـ 3 كلمات، دخول بوميض وضبابية حركة، إزالة الوقفات، وإظهار المميزات بوضوح.',
     promptEn:
       '9:16 quick product review: crisp white pill 3-word captions, blur-flash entry, trimmed pauses & clean daylight color.',
+    keywords: ['مراجعة', 'منتج', 'إعلان', 'تقييم', 'review', 'product'],
     config: {
       moodAr: 'نقي وواضح',
       moodEn: 'Clean Retail',
@@ -774,9 +813,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'white-pill',
       captionHighlight: '#FFFFFF',
+      captionColor: '#090A0F',
       captionAnimation: 'blur-flash',
       cameraMotion: 'slow-zoom',
-      colorLut: 'none',
+      colorLut: 'cinema-amber',
+      colorFilter: 'cinematic',
+      transitionStyle: 'slide-left',
       musicVolume: 0.16,
       voiceVolume: 1.0,
     },
@@ -797,6 +839,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'برومو فاخر لعلامة تجارية بمقاس 9:16: ألوان داكنة دافئة بلمسة ذهبية، نصوص قصيرة بتباعد حروف ديناميكي، انتقالات ناعمة وحركة كاميرا متزنة.',
     promptEn:
       '9:16 luxury brand promo: obsidian & warm gold grade, dynamic-expand gold captions, silky fades & refined Ken Burns motion.',
+    keywords: ['فاخر', 'برومو', 'إعلان', 'علامة تجارية', 'ذهبي', 'luxury', 'brand'],
     config: {
       moodAr: 'سينمائي فخم',
       moodEn: 'Luxury Editorial',
@@ -814,9 +857,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'luxury-gold',
       captionHighlight: '#E2C275',
+      captionColor: '#E2C275',
       captionAnimation: 'dynamic-expand',
       cameraMotion: 'ken-burns',
       colorLut: 'cinema-amber',
+      colorFilter: 'luxury-gold',
+      transitionStyle: 'dip-black',
       musicVolume: 0.2,
       voiceVolume: 1.0,
     },
@@ -837,6 +883,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج مقارنة قبل وبعد بمقاس 1:1: انتقال مسح واضح لحظة التحول، ترجمة 3 كلمات بوميض وضبابية حركة، وألوان حيوية للنتيجة النهائية.',
     promptEn:
       '1:1 before & after comparison: crisp wipe reveal, 3-word blur-flash captions & vivid result grading.',
+    keywords: ['قبل وبعد', 'مقارنة', 'إعلان', 'تحول', 'before', 'after'],
     config: {
       moodAr: 'تحوّل مذهل',
       moodEn: 'Reveal & Glow',
@@ -854,15 +901,64 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'cyan-glow',
       captionHighlight: '#0EA5E9',
+      captionColor: '#FFFFFF',
       captionAnimation: 'blur-flash',
       cameraMotion: 'punch-zoom',
       colorLut: 'desert-gold',
+      colorFilter: 'vibrant',
+      transitionStyle: 'wipe-right',
       musicVolume: 0.2,
       voiceVolume: 1.0,
     },
   },
 
-  // ============ 5. تعليمي وشروحات (Educational & Tech — 4 templates) ============
+  // ============ 5. رياضة وحماس (1 base + 4 extra = 5) ============
+  {
+    id: 'action-hype',
+    category: 'sports',
+    aspectRatio: '9:16',
+    suggestedDurationAr: '15 - 30 ث',
+    suggestedDurationEn: '15 - 30s',
+    icon: 'trophy',
+    accent: '#22C55E',
+    nameAr: 'قالب تحدي ورياضة',
+    nameEn: 'Hype & Sports Cut',
+    descAr: 'أخضر نيون حاد، اهتزاز إيقاعي خفيف مع الكلمات، تقطيع سريع وزووم قوي.',
+    descEn: 'Neon green accents, impact-shake motion, ultra-fast cuts & punch zoom.',
+    promptAr:
+      'مونتاج تحدي ورياضة بمقاس 9:16: تقطيع سريع على الإيقاع، ترجمة 3 كلمات بالأخضر النيون مع اهتزاز إيقاعي خفيف، وزووم مفاجئ في اللحظات الحاسمة.',
+    promptEn:
+      '9:16 hype & sports reel: ultra-fast beat cuts, neon green 3-word captions with impact shake & punch zoom hits.',
+    keywords: ['رياضي', 'رياضة', 'تحدي', 'حماس', 'sports', 'hype'],
+    config: {
+      moodAr: 'ناري وحيوي',
+      moodEn: 'High-Energy Hype',
+      pacing: 'fast',
+      autoCutSilence: true,
+      wordByWord: true,
+      autoPacing: true,
+      autoTransitions: true,
+      autoTransitionSfx: true,
+      autoMotion: true,
+      autoColor: true,
+      autoCaptions: true,
+      autoMusic: true,
+      autoVoiceover: false,
+      addCtaCard: true,
+      captionStyle: 'neon-green',
+      captionHighlight: '#22C55E',
+      captionColor: '#FFFFFF',
+      captionAnimation: 'impact-shake',
+      cameraMotion: 'punch-zoom',
+      colorLut: 'cinema-amber',
+      colorFilter: 'vibrant',
+      transitionStyle: 'whip-right',
+      musicVolume: 0.24,
+      voiceVolume: 1.0,
+    },
+  },
+
+  // ============ 6. تعليم وتقنية (4 base + 3 extra = 7) ============
   {
     id: 'yt-tech-review',
     category: 'edu',
@@ -879,6 +975,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج شرح تقني حديث بمقاس 16:9: ترجمة 3 كلمات بأسلوب الزجاج الشفاف ولمسة سماوية تقنية، حركة وميض وضبابية حركة ناعمة، وحذف الصمت لتسريع المعلومة.',
     promptEn:
       '16:9 modern tech guide: frosted glass 3-word captions with cyan accent, soft blur-flash entry & tight informative pacing.',
+    keywords: ['تقني', 'تقنية', 'شرح', 'تعليم', 'tech', 'tutorial'],
     config: {
       moodAr: 'تقني نظيف',
       moodEn: 'Modern Tech',
@@ -896,9 +993,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'frosted-glass',
       captionHighlight: '#0EA5E9',
+      captionColor: '#FFFFFF',
       captionAnimation: 'blur-flash',
       cameraMotion: 'slow-zoom',
       colorLut: 'nordic-slate',
+      colorFilter: 'cool',
+      transitionStyle: 'slide-left',
       musicVolume: 0.12,
       voiceVolume: 1.0,
     },
@@ -919,6 +1019,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'حوّل الفيديو إلى نصيحة في 15 ثانية بمقاس 9:16: احذف كل الصمت، أظهر 3 كلمات فقط في كل شريحة بحركة ظهور كلمة بكلمة، مع عنوان علوي خاطف.',
     promptEn:
       '15s 9:16 quick tip: strip all silences, 3-word word-reveal captions, top hook title & crisp fast pacing.',
+    keywords: ['نصيحة', 'تعليم', 'معلومة', 'سريع', 'tip', 'edu'],
     config: {
       moodAr: 'سريع ومفيد',
       moodEn: 'Crisp Micro-Edu',
@@ -936,9 +1037,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'bold-pop',
       captionHighlight: '#FACC15',
+      captionColor: '#FFFFFF',
       captionAnimation: 'word-reveal',
       cameraMotion: 'punch-zoom',
-      colorLut: 'none',
+      colorLut: 'cinema-amber',
+      colorFilter: 'cinematic',
+      transitionStyle: 'zoom-in',
       musicVolume: 0.14,
       voiceVolume: 1.0,
     },
@@ -959,6 +1063,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج خطوات مرقمة بمقاس 9:16: أبرز أرقام الخطوات تلقائياً بالأزرق السماوي #38BDF8، ترجمة 3 كلمات بحركة نبضة إخبارية واضحة، وموسيقى هادئة جداً.',
     promptEn:
       '9:16 numbered steps tutorial: auto-highlight step numbers in #38BDF8, 3-word news-ticker captions & calm background bed.',
+    keywords: ['خطوات', 'مرقمة', 'تعليم', 'شرح', 'steps', 'guide'],
     config: {
       moodAr: 'منظّم وواضح',
       moodEn: 'Structured Guide',
@@ -976,9 +1081,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'editorial-news',
       captionHighlight: '#38BDF8',
+      captionColor: '#FFFFFF',
       captionAnimation: 'news-ticker',
       cameraMotion: 'static-steady',
       colorLut: 'nordic-slate',
+      colorFilter: 'cool',
+      transitionStyle: 'wipe-up',
       musicVolume: 0.11,
       voiceVolume: 1.0,
     },
@@ -999,6 +1107,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'مونتاج شرح وتعليم مبسط بمقاس 9:16: نصوص بيضاء عريضة بحد أسود واضح فوق أي خلفية، انزلاق ناعم من الأسفل، حذف الوقفات، وصوت صافي تماماً.',
     promptEn:
       '9:16 clean explainer: heavy-stroke white 3-word captions, smooth slide-up animation, trimmed pauses & crisp voice mix.',
+    keywords: ['شرح', 'تعليم', 'مبسط', 'دروس', 'explainer', 'course'],
     config: {
       moodAr: 'تعليمي سهل',
       moodEn: 'Clear Explainer',
@@ -1016,15 +1125,64 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: true,
       captionStyle: 'bold-stroke',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'smooth-slide-up',
       cameraMotion: 'static-steady',
-      colorLut: 'none',
+      colorLut: 'cinema-amber',
+      colorFilter: 'cinematic',
+      transitionStyle: 'crossfade',
       musicVolume: 0.1,
       voiceVolume: 1.0,
     },
   },
 
-  // ============ 6. أغاني ومشاعر (Lyrics & Aesthetic — 4 templates) ============
+  // ============ 7. فلوق وسفر (1 base + 4 extra = 5) ============
+  {
+    id: 'travel-aesthetic',
+    category: 'vlog',
+    aspectRatio: '9:16',
+    suggestedDurationAr: '20 - 45 ث',
+    suggestedDurationEn: '20 - 45s',
+    icon: 'plane',
+    accent: '#38BDF8',
+    nameAr: 'قالب سفر ومشاهد هادئة',
+    nameEn: 'Travel Aesthetic',
+    descAr: 'درجات ذهبية دافئة، ظهور كلمة بكلمة سلس، انتقالات انسيابية، وحركة Ken Burns.',
+    descEn: 'Desert-gold travel tones, smooth word-reveal captions & airy Ken Burns motion.',
+    promptAr:
+      'اصنع ريلز سفر ومشاهد هادئة بمقاس 9:16: ألوان ذهبية دافئة وساحرة، انتقالات انسيابية، كلمات قصيرة بظهور سلس، وموسيقى هادئة تتماشى مع اللقطات.',
+    promptEn:
+      '9:16 travel aesthetic reel: warm desert-gold tones, silky fades, smooth word-reveal 3-word lines & scenic Ken Burns motion.',
+    keywords: ['سفر', 'فلوق', 'سياحة', 'رحلة', 'travel', 'vlog'],
+    config: {
+      moodAr: 'سفر وأجواء دافئة',
+      moodEn: 'Scenic Warmth',
+      pacing: 'medium',
+      autoCutSilence: false,
+      wordByWord: false,
+      autoPacing: true,
+      autoTransitions: true,
+      autoTransitionSfx: false,
+      autoMotion: true,
+      autoColor: true,
+      autoCaptions: true,
+      autoMusic: true,
+      autoVoiceover: false,
+      addCtaCard: false,
+      captionStyle: 'cinema',
+      captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
+      captionAnimation: 'word-reveal',
+      cameraMotion: 'ken-burns',
+      colorLut: 'desert-gold',
+      colorFilter: 'luxury-gold',
+      transitionStyle: 'crossfade',
+      musicVolume: 0.28,
+      voiceVolume: 1.0,
+    },
+  },
+
+  // ============ 8. أغاني ومشاعر (3 base + 1 extra = 4) ============
   {
     id: 'lyrics-cinema',
     category: 'lyrics',
@@ -1041,6 +1199,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب كلمات أغاني سينمائي بمقاس 9:16: تفريغ دقيق للكلمات المغناة إلى شرائح من كلمتين إلى 3 كلمات متزامنة مع الغناء، خط سينمائي نقي مع تباعد حروف ديناميكي، ألوان كهرمان دافئة، وحركة بطيئة حالمة.',
     promptEn:
       'Apply 9:16 cinematic lyrics style: precision 2-3 word sung lyrics, dynamic-expand motion, cinema-amber grade & dreamy slow motion.',
+    keywords: ['أغاني', 'كلمات', 'مشاعر', 'سينمائي', 'music', 'lyrics'],
     config: {
       moodAr: 'شاعري وسينمائي',
       moodEn: 'Poetic Cinema',
@@ -1058,9 +1217,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'cinema',
       captionHighlight: '#E2C275',
+      captionColor: '#FFFFFF',
       captionAnimation: 'dynamic-expand',
       cameraMotion: 'ken-burns',
       colorLut: 'cinema-amber',
+      colorFilter: 'cinematic',
+      transitionStyle: 'crossfade',
       musicVolume: 0.35,
       voiceVolume: 1.0,
     },
@@ -1081,6 +1243,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'اصنع فيديو ذكريات دافئ بمقاس 9:16: درجات فيلم دافئة وحالمة، ترجمة 3 كلمات بانزلاق سينمائي ناعم من الأسفل، انتقالات تلاشي بطيئة، وحركة كاميرا مريحة.',
     promptEn:
       '9:16 warm memories reel: nostalgic kodak-matte look, smooth slide-up 3-word lines, silky crossfades & gentle camera drift.',
+    keywords: ['ذكريات', 'دافئ', 'مشاعر', 'حنين', 'أغاني', 'memories'],
     config: {
       moodAr: 'حنين دافئ',
       moodEn: 'Warm Nostalgia',
@@ -1098,9 +1261,12 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'minimal',
       captionHighlight: '#E2C275',
+      captionColor: '#FEF3C7',
       captionAnimation: 'smooth-slide-up',
       cameraMotion: 'ken-burns',
       colorLut: 'kodak-matte',
+      colorFilter: 'vintage',
+      transitionStyle: 'crossfade',
       musicVolume: 0.3,
       voiceVolume: 1.0,
     },
@@ -1121,6 +1287,7 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       'طبّق قالب ليلي هادئ بمقاس 9:16: ألوان ليلية باردة، كلمات أغاني 3 كلمات بتوهج نيون نابض، وزووم بطيء هادئ يناسب الأجواء المسائية.',
     promptEn:
       '9:16 late night aesthetic: cool midnight slate grade, neon-pulse glowing 3-word lyrics & hypnotic slow zoom.',
+    keywords: ['ليلي', 'هادئ', 'أغاني', 'مشاعر', 'نيون', 'night', 'chill'],
     config: {
       moodAr: 'ليلي حالم',
       moodEn: 'Midnight Glow',
@@ -1138,51 +1305,19 @@ export const AI_EDIT_PRESETS: AiEditPreset[] = [
       addCtaCard: false,
       captionStyle: 'neon-glow',
       captionHighlight: '#A855F7',
+      captionColor: '#FFFFFF',
       captionAnimation: 'neon-pulse',
       cameraMotion: 'slow-zoom',
       colorLut: 'nordic-slate',
+      colorFilter: 'cool',
+      transitionStyle: 'dip-black',
       musicVolume: 0.35,
       voiceVolume: 1.0,
     },
   },
-  {
-    id: 'travel-aesthetic',
-    category: 'lyrics',
-    aspectRatio: '9:16',
-    suggestedDurationAr: '20 - 45 ث',
-    suggestedDurationEn: '20 - 45s',
-    icon: 'plane',
-    accent: '#38BDF8',
-    nameAr: 'قالب سفر ومشاهد هادئة',
-    nameEn: 'Travel Aesthetic',
-    descAr: 'درجات ذهبية دافئة، ظهور كلمة بكلمة سلس، انتقالات انسيابية، وحركة Ken Burns.',
-    descEn: 'Desert-gold travel tones, smooth word-reveal captions & airy Ken Burns motion.',
-    promptAr:
-      'اصنع ريلز سفر ومشاهد هادئة بمقاس 9:16: ألوان ذهبية دافئة وساحرة، انتقالات انسيابية، كلمات قصيرة بظهور سلس، وموسيقى هادئة تتماشى مع اللقطات.',
-    promptEn:
-      '9:16 travel aesthetic reel: warm desert-gold tones, silky fades, smooth word-reveal 3-word lines & scenic Ken Burns motion.',
-    config: {
-      moodAr: 'سفر وأجواء دافئة',
-      moodEn: 'Scenic Warmth',
-      pacing: 'medium',
-      autoCutSilence: false,
-      wordByWord: false,
-      autoPacing: true,
-      autoTransitions: true,
-      autoTransitionSfx: false,
-      autoMotion: true,
-      autoColor: true,
-      autoCaptions: true,
-      autoMusic: true,
-      autoVoiceover: false,
-      addCtaCard: false,
-      captionStyle: 'cinema',
-      captionHighlight: '#E2C275',
-      captionAnimation: 'word-reveal',
-      cameraMotion: 'ken-burns',
-      colorLut: 'desert-gold',
-      musicVolume: 0.28,
-      voiceVolume: 1.0,
-    },
-  },
+];
+
+export const AI_EDIT_PRESETS: AiEditPreset[] = [
+  ...AI_EDIT_PRESETS_BASE,
+  ...AI_EDIT_PRESETS_EXTRA,
 ];

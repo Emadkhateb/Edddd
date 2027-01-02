@@ -18,6 +18,7 @@ import {
   BLEND_MODES,
   DEFAULT_GRADE,
   LUT_PRESETS,
+  mapLutToColorFilter,
   SPEED_PRESETS,
   TRANSITION_OPTIONS,
   UI_COPY,
@@ -528,7 +529,13 @@ export function InspectorPanel({
                   </button>
                   <button
                     type="button"
-                    onClick={() => patchGrade({ ...DEFAULT_GRADE })}
+                    onClick={() =>
+                      onUpdateClip(clip.id, (c) => ({
+                        ...c,
+                        colorFilter: 'natural',
+                        grade: { ...DEFAULT_GRADE },
+                      }))
+                    }
                     title={copy.resetGrade}
                     className="p-1 text-[#98A3B3] hover:text-[#E2E8F0]"
                   >
@@ -544,7 +551,13 @@ export function InspectorPanel({
                     key={lut.id}
                     type="button"
                     title={isAr ? lut.labelAr : lut.labelEn}
-                    onClick={() => patchGrade({ ...DEFAULT_GRADE, ...lut.values, lutId: lut.id })}
+                    onClick={() =>
+                      onUpdateClip(clip.id, (c) => ({
+                        ...c,
+                        colorFilter: mapLutToColorFilter(lut.id),
+                        grade: { ...DEFAULT_GRADE, ...lut.values, lutId: lut.id },
+                      }))
+                    }
                     className={`h-6 rounded-sm border transition-all ${
                       clip.grade.lutId === lut.id
                         ? 'border-[#E88224] ring-1 ring-[#E88224]'

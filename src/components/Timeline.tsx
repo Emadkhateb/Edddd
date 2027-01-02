@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Camera,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -93,6 +94,8 @@ interface TimelineProps {
   onToggleMuteVideoTrack?: () => void;
   onUpdateAudio?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
   onUpdateAudio2?: (updater: (audio: AudioTrackState) => AudioTrackState) => void;
+  onShiftAllCaptions?: (updates: { id: string; start: number; end: number }[]) => void;
+  onUpdateCaption?: (id: string, patch: Partial<CaptionItem>) => void;
 }
 
 type DragState = {
@@ -163,7 +166,62 @@ export function Timeline({
   onToggleMuteVideoTrack,
   onUpdateAudio,
   onUpdateAudio2,
+  onShiftAllCaptions,
+  onUpdateCaption,
 }: TimelineProps) {
+  const [syncBarOpen, setSyncBarOpen] = useState(false);
+  const [syncCustomVal, setSyncCustomVal] = useState('0');
+  const [syncTotal, setSyncTotal] = useState(0);
+  const syncOrigRef = useRef<Map<string, { start: number; end: number }>>(new Map());
+
+  const toggleSyncBar = () => {
+    setSyncBarOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const snap = new Map<string, { start: number; end: number }>();
+        captions.forEach((c) => snap.set(c.id, { start: c.start, end: c.end }));
+        syncOrigRef.current = snap;
+        setSyncTotal(0);
+        setSyncCustomVal('0');
+      }
+      return next;
+    });
+  };
+
+  const applySyncShift = (deltaSec: number) => {
+    if (!Number.isFinite(deltaSec) || captions.length === 0) return;
+    const d = Number(Math.max(-10, Math.min(10, deltaSec)).toFixed(3));
+    const maxDur = Math.max(duration, 1);
+    const updates = captions.map((c) => {
+      const span = Math.max(0.08, c.end - c.start);
+      const nextStart = Number(Math.max(0, Math.min(maxDur - 0.05, c.start + d)).toFixed(3));
+      const nextEnd = Number(Math.min(maxDur, Math.max(nextStart + 0.08, nextStart + span)).toFixed(3));
+      return { id: c.id, start: nextStart, end: nextEnd };
+    });
+    if (onShiftAllCaptions) {
+      onShiftAllCaptions(updates);
+    } else if (onUpdateCaption) {
+      updates.forEach((u) => onUpdateCaption(u.id, { start: u.start, end: u.end }));
+    }
+    setSyncTotal((prev) => Number((prev + d).toFixed(2)));
+  };
+
+  const resetSyncShift = () => {
+    if (!syncOrigRef.current.size || !captions.length) return;
+    const updates: { id: string; start: number; end: number }[] = [];
+    captions.forEach((c) => {
+      const orig = syncOrigRef.current.get(c.id);
+      if (orig) updates.push({ id: c.id, start: orig.start, end: orig.end });
+    });
+    if (!updates.length) return;
+    if (onShiftAllCaptions) {
+      onShiftAllCaptions(updates);
+    } else if (onUpdateCaption) {
+      updates.forEach((u) => onUpdateCaption(u.id, { start: u.start, end: u.end }));
+    }
+    setSyncTotal(0);
+    setSyncCustomVal('0');
+  };
   const copy = UI_COPY[locale];
   const isAr = locale === 'ar';
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -563,6 +621,21 @@ export function Timeline({
               <span>{isAr ? 'صوت 2' : 'Audio 2'}</span>
             </button>
           )}
+
+          {captions.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleSyncBar}
+              title={isAr ? 'ضبط تزامن جميع الترجمات مع الصوت' : 'Adjust caption sync'}
+              className={`flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-sm border whitespace-nowrap transition-colors ${
+                syncBarOpen
+                  ? 'bg-[#E2C275] border-[#E2C275] text-[#090A0F]'
+                  : 'bg-[#13151D] border-[#E2C275]/50 text-[#E2C275] hover:bg-[#E2C275]/15'
+              }`}
+            >
+              <span>⏱️ {isAr ? 'ضبط التزامن' : 'Sync'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -610,6 +683,75 @@ export function Timeline({
           </div>
         </div>
       </div>
+
+      {syncBarOpen && captions.length > 0 && (
+        <div className="px-3 py-2 bg-[#13151D] border-b border-[#E2C275]/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 text-[#E2C275] font-bold">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>{isAr ? 'تزامن مسار النصوص:' : 'Caption Sync:'}</span>
+            <span dir="ltr" className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#090A0F] border border-[#E2C275]/35 text-[#FDE68A]">
+              {syncTotal > 0 ? `+${syncTotal.toFixed(2)}s` : `${syncTotal.toFixed(2)}s`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => applySyncShift(-0.5)}
+              className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
+            >
+              -0.5s
+            </button>
+            <button
+              type="button"
+              onClick={() => applySyncShift(0.5)}
+              className="h-6 px-2 rounded bg-[#090A0F] hover:bg-[#E2C275] hover:text-[#090A0F] border border-[#E2C275]/40 text-white font-mono text-[10.5px] font-bold"
+            >
+              +0.5s
+            </button>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const val = Number(syncCustomVal);
+                if (Number.isFinite(val) && val !== 0) applySyncShift(val);
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="number"
+                step="0.05"
+                min={-10}
+                max={10}
+                dir="ltr"
+                value={syncCustomVal}
+                onChange={(e) => setSyncCustomVal(e.target.value)}
+                className="w-16 h-6 px-1.5 rounded bg-[#090A0F] border border-white/15 focus:border-[#E2C275] text-white font-mono text-[10.5px] text-center outline-none"
+              />
+              <button
+                type="submit"
+                className="h-6 px-2 rounded bg-[#E2C275] hover:bg-[#ECD08B] text-[#090A0F] font-extrabold text-[10.5px]"
+              >
+                {isAr ? 'تطبيق' : 'Apply'}
+              </button>
+            </form>
+            <button
+              type="button"
+              disabled={syncTotal === 0}
+              onClick={resetSyncShift}
+              className="h-6 px-2 rounded bg-white/[0.06] hover:bg-white/15 text-[#C5CBD9] text-[10.5px] font-bold disabled:opacity-35"
+            >
+              {isAr ? 'تصفير' : 'Reset'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncBarOpen(false)}
+              className="w-6 h-6 rounded bg-white/[0.05] hover:bg-white/15 text-[#98A0B3] hover:text-white flex items-center justify-center"
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Multi-Track Headers + Classic Horizontal Scrollable Tracks */}
       <div className="flex">
